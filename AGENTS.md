@@ -355,6 +355,29 @@ These rules come from confirmed design decisions and must not be changed acciden
 - Do not add prototype links to primary design documents.
 - Do not use the old prototype as the implementation baseline.
 
+## Git working rules
+
+- `main` is the shared default branch. Never force-push to it or rewrite history that has already been published.
+- Before starting work, run `git status` and update the current branch with `git pull --ff-only`.
+- Work in small commits. Each commit must represent one logical change.
+- Commit after completing one implementation-checklist item or one coherent slice of work, not after an entire large feature.
+- Use Conventional Commit prefixes: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `build:`, `ci:`, `chore:`.
+- Commit messages use the imperative mood and state what changed. Explain why when the reason is not obvious from the diff.
+- When a code change alters documented behavior, include the corresponding documentation update in the same commit. Pure design-document changes may be separate commits.
+- Review `git status` and `git diff` before every commit. Do not stage unrelated files.
+- Never commit secrets, tokens, credentials, SQLite databases, Data Protection keys, build output, `node_modules`, or local tool caches.
+- For non-trivial feature work, create a feature branch, commit incrementally, push the branch, and open a pull request. Commit directly to `main` only when the user explicitly requests it or for a trivial documentation fix.
+- Do not amend a commit that has already been pushed to a shared branch. Add a new commit or use `git revert`.
+- Do not rebase or reset a shared branch without explicit coordination.
+- After pushing, verify the remote branch and check CI or repository checks.
+
+## License conventions
+
+- Anex is licensed under Apache License 2.0.
+- New source files must include the Apache 2.0 copyright and license header.
+- Modified files must retain existing copyright, patent, trademark, and attribution notices and must carry a prominent notice that they were modified.
+- Do not remove or alter the root `LICENSE` file.
+
 ## Completion checklist for code changes
 
 Before considering a change complete, verify:
@@ -370,3 +393,5 @@ Before considering a change complete, verify:
 - [ ] OpenTelemetry remains optional and off by default.
 - [ ] Appropriate unit, integration, API, CLI, desktop, or E2E tests were added.
 - [ ] The relevant target build/test/lint commands pass.
+- [ ] Commits follow the small-commit and Conventional Commit rules.
+- [ ] New source files include the Apache License 2.0 header, and modified files retain required notices.
