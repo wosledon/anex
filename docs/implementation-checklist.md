@@ -49,6 +49,8 @@
 
 ### 2.1 解决方案和目录（P0）
 
+- [ ] 确认根目录 `LICENSE` 为 Apache License 2.0。
+- [ ] 新建源文件时添加 Apache 2.0 版权和许可头。
 - [ ] 创建 `src/shared/Anex.Core`。
 - [ ] 创建 `src/shared/Anex.Contracts`。
 - [ ] 创建 `src/shared/Anex.Protocol`。
