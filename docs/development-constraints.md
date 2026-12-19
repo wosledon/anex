@@ -1,0 +1,343 @@
+# Anex 前后端开发约束
+
+> 状态：强制开发规范
+>
+> 适用对象：所有参与 Anex 管理端、员工端、模型网关和后台服务开发的成员。
+>
+> 本文是代码评审和合并检查的一部分。违反本文约束的代码不应合并。
+
+## 1. 开发前必读
+
+### 1.1 前端必读
+
+开始任何前端开发前，必须先阅读：
+
+- `src/components/ui` 下的现有组件。
+- `src/theme` 下的主题配置。
+- 相邻页面中已有组件的使用示例。
+- `docs/technology-and-project-design.md`。
+- `docs/prototype-menu-and-page-inventory.md` 中对应页面的功能说明。
+
+如果 `src/components/ui` 或 `src/theme` 尚未创建，必须先按技术设计文档建立基础体系和主题，再开始业务页面开发。
+
+### 1.2 后端必读
+
+开始任何后端开发前，必须先阅读：
+
+- `docs/technology-and-project-design.md`。
+- `docs/enterprise-ai-gateway-features.md` 中对应需求。
+- `docs/employee-auth-and-telemetry-design.md` 中涉及员工授权、凭证、事件和审批的约束。
+- 相邻业务模块的 Controller、Application Service、Domain 实体和 EF Core 配置示例。
+
+## 2. 技术栈约束
+
+### 2.1 前端固定技术栈
+
+本项目前端使用：
+
+- React。
+- TypeScript。
+- MUI。
+- Vite。
+- React Router。
+- TanStack Query。
+- React Hook Form + Zod。
+- MUI X DataGrid / Charts。
+- SignalR .NET Client。
+
+未经技术方案评审，不允许替换为 Vue、Angular、Tailwind、Ant Design、Next.js 或其他平行 UI 体系。
+
+### 2.2 后端固定技术栈
+
+本项目后端使用：
+
+- .NET 11。
+- ASP.NET Core 11。
+- EF Core。
+- SQLite 优先，PostgreSQL 通过 Provider 抽象切换。
+- OpenIddict + JWT Bearer + Refresh Token 轮转。
+- SignalR。
+- Hangfire。
+- Serilog。
+- OpenTelemetry（可选，默认关闭）。
+
+未经技术方案评审，不允许替换为其他运行时、ORM、认证方案或后台任务框架。
+
+### 2.3 桌面端固定技术栈
+
+Anex Desktop 使用：
+
+- .NET 11。
+- Avalonia 11。
+- Material.Avalonia。
+- CommunityToolkit.Mvvm。
+- DryIoc。
+- ASP.NET Core Data Protection + 系统凭据管理器。
+- 共享 `Anex.Client.Core`。
+
+未经技术方案评审，不允许替换为 WinForms、WPF、Electron、Qt 或其他桌面 UI 体系。
+
+## 3. 前端 UI 组件约束
+
+### 3.1 唯一 UI 来源
+
+- `src/components/ui` 是基础 UI 组件的唯一来源。
+- 页面和业务组件必须复用现有基础组件。
+- 禁止创建与现有组件功能重复的平行组件。
+- 禁止在页面目录中私自封装新的 TextField、Select、DatePicker、Checkbox、Radio、Switch 或 Button。
+
+### 3.2 表单控件强制映射
+
+| 需求 | 必须使用 |
+| --- | --- |
+| 单行文本输入 | `AppTextField` |
+| 多行文本输入 | `AppTextField` 的多行模式 |
+| 下拉选择 | `AppSelect` |
+| 日期选择 | `AppDatePicker` |
+| 开关 | `AppSwitch` |
+| 单选 | `AppRadioGroup` |
+| 多选 | `AppCheckboxGroup` |
+| 按钮 | `AppButton` |
+| 表格 | `AppDataGrid` 或项目已有表格组件 |
+
+如果现有组件不满足需求：
+
+1. 先阅读现有组件的 Props、样式和状态管理方式。
+2. 优先扩展现有组件。
+3. 不允许新建另一个输入框组件。
+4. 扩展时必须保持所有页面原有外观和行为一致。
+
+### 3.3 禁止直接使用的控件
+
+页面代码禁止直接使用：
+
+- 原生 `<input>`。
+- 原生 `<textarea>`。
+- 原生 `<select>`。
+- MUI `TextField`。
+- MUI `Select`。
+- MUI `Checkbox`。
+- MUI `Radio`。
+- MUI `Switch`。
+
+上述控件只能出现在 `src/components/ui` 的基础组件实现内部。
+
+### 3.4 外观所有权
+
+以下属性只能由 UI 组件和主题统一管理：
+
+- 尺寸。
+- 颜色。
+- 圆角。
+- 间距。
+- 字体。
+- 焦点状态。
+- hover 状态。
+- disabled 状态。
+- error 状态。
+- 错误提示。
+- 辅助文本。
+
+页面禁止使用 `sx`、`styled` 或内联样式覆盖 `AppTextField`、`AppSelect`、`AppDatePicker` 等基础组件的核心外观。
+
+页面可以使用 `sx` 控制布局位置、宽度比例、显隐和间距排列，但不能改变基础组件的设计语言。
+
+### 3.5 禁止浏览器默认样式
+
+- 不允许使用浏览器默认样式的原生表单控件。
+- 不允许通过 CSS 单独“修复”原生控件外观。
+- 不允许使用 `outline: none` 等方式移除统一焦点样式。
+
+### 3.6 复用优先级
+
+修改页面时，按以下顺序选择组件：
+
+1. 相邻页面已经使用过的组件。
+2. `src/components/ui` 中功能匹配的现有组件。
+3. 扩展现有组件。
+4. 仅在确实不存在同类组件时，申请新增基础组件。
+
+## 4. 前端布局约束
+
+### 4.1 允许直接使用的布局工具
+
+可以直接使用：
+
+- MUI `Stack`。
+- MUI `Box`。
+- MUI `Grid`。
+- HTML 语义化标签，例如 `main`、`section`、`form`、`label`、`header`、`nav`、`article`。
+
+### 4.2 禁止绕过 UI 规范
+
+- 不允许因为布局方便而绕过基础 UI 组件规范。
+- 不允许用 `Box` 手工拼出一个新的输入框、下拉框或按钮。
+- 不允许在页面中硬编码主题颜色、间距、圆角和字体。
+- 颜色、间距、圆角、字体必须来自 `src/theme` 或设计令牌。
+- 布局间距应通过 MUI spacing token、Grid gap 或 Stack gap 表达。
+
+### 4.3 页面一致性
+
+- 管理端和员工端共用主题和基础 UI 组件。
+- 相同业务含义的组件必须使用相同实现。
+- 页面级差异只能通过 Props、variant 或主题扩展表达，不能复制一套组件。
+
+## 5. 前端完成前自查
+
+提交代码前必须逐项确认：
+
+- [ ] 是否出现原生 `input`、`textarea`、`select`？
+- [ ] 是否出现页面直接导入 MUI `TextField`、`Select`、`Checkbox`、`Radio`、`Switch`？
+- [ ] 是否新增了与现有组件功能重复的组件？
+- [ ] 是否用 `sx` 或内联样式破坏了统一外观？
+- [ ] 是否复用了项目中已有的组件？
+- [ ] 是否硬编码了主题颜色、间距、圆角或字体？
+- [ ] 是否阅读了 `src/components/ui`、`src/theme` 和相邻页面示例？
+- [ ] 表单校验、错误提示、禁用和加载状态是否由基础组件统一管理？
+
+## 6. 后端架构约束
+
+### 6.1 分层约束
+
+- `Anex.Domain` 不依赖 ASP.NET Core、EF Core、HTTP、Vault/KMS 或具体基础设施。
+- `Anex.Application` 负责用例编排、事务、校验和权限上下文，不直接访问数据库。
+- `Anex.Infrastructure` 实现 EF Core、Data Protection、外部 HTTP、Hangfire、SignalR 持久化和事件存储。
+- `Anex.Gateway` 只负责传输、认证、模型绑定、流式输出、实时通信和后台任务入口。
+- 禁止在 Controller 中直接写业务逻辑或直接操作 `DbContext`。
+- 禁止跨模块直接操作其他模块的数据表，优先使用领域事件或应用服务接口。
+
+### 6.2 数据库约束
+
+- 所有持久化必须通过 EF Core。
+- 业务代码不得出现 SQLite 或 PostgreSQL 专属 API。
+- Provider 专属 SQL 必须封装在基础设施层，并提供抽象接口。
+- 模型变更必须同时提供 SQLite 和 PostgreSQL 迁移。
+- 禁止在仓库中提交开发数据库文件、Data Protection 密钥或本机连接字符串。
+- SQLite 用于本地开发和最小部署；并发和复杂查询验证必须使用 PostgreSQL。
+
+### 6.3 认证与权限约束
+
+- 所有 API 必须经过统一认证中间件。
+- 每个接口必须校验身份、角色、数据范围和字段权限。
+- 前端隐藏按钮不能替代后端鉴权。
+- 员工接口只能访问本人数据或公司只读模型、默认供应商和组织配额信息。
+- 管理接口按平台管理员、组织管理员、节点管理员和安全审计人员的数据范围授权。
+- 工作负载调用使用工作负载身份或 mTLS，不使用长期静态 API Key。
+
+### 6.4 秘密与凭据约束
+
+- 禁止把 Token、IdP Client Secret、数据库密码或供应商凭据写入代码、前端、日志和命令行参数。
+- 本地开发使用 User Secrets 和系统凭据管理器。
+- 部署秘密通过环境变量或部署平台 Secret 注入。
+- 需要落盘加密的凭据使用 ASP.NET Core Data Protection。
+- Data Protection 密钥环放在 `keys` 目录或持久卷，不得提交到仓库。
+- 供应商凭据只写不可读，页面不得回显明文。
+- KMS/Vault 只能作为可选适配，不能成为最小部署的强制依赖。
+
+### 6.5 可观测性约束
+
+- Serilog 基础日志始终启用。
+- OpenTelemetry 外部遥测默认关闭。
+- 只有 `Observability:Enabled=true` 时才注册 Exporter 和连接外部系统。
+- 日志和指标禁止包含 Token、供应商凭据、原始提示词和响应内容。
+- 不允许因为开启可观测性而引入额外的部署依赖。
+
+### 6.6 API 与兼容接口约束
+
+- 管理 API 和员工 API 使用 `/api/v1` 版本前缀。
+- 错误响应使用 Problem Details，并返回 `traceId`。
+- OpenAI、OpenAI Responses、Anthropic Messages 兼容接口必须保持原生协议。
+- 不提供 OpenAI 与 Anthropic 协议互转。
+- 模型调用必须写入 Trace、Token、费用、状态和资源使用关系。
+
+### 6.7 后台任务约束
+
+- 定时任务统一使用 Hangfire。
+- 不允许在请求处理中执行长时间同步、健康检查、清理或通知任务。
+- 后台任务必须支持幂等、重试、并发控制和失败日志。
+- 第一阶段后台任务与 API 同进程运行，不单独部署 Worker 服务。
+
+### 6.8 测试约束
+
+- Domain 和 Application 变更必须包含单元测试。
+- EF Core 查询和迁移必须包含 PostgreSQL 集成测试。
+- 认证、权限、错误模型和流式接口必须包含 API 测试。
+- 前端组件和表单校验必须包含 Vitest 测试。
+- 关键用户流程必须包含 Playwright 端到端测试。
+
+### 6.9 Anex CLI 约束
+
+- CLI 必须使用 .NET 11 + System.CommandLine，与后端保持同一语言和发布生态。
+- 命令名称和参数必须保持稳定：`anex login`、`anex logout`、`anex status`、`anex token --print`、`anex connect copilot`、`anex connect zcode`、`anex proxy`、`anex doctor`。
+- CLI 不得保存长期 Anex 身份 API Key。
+- Refresh Token 必须保存到系统凭据管理器，不得写入普通配置文件、日志或 Shell 历史。
+- `anex token --print` 只能输出到 stdout，禁止重定向到文件或日志。
+- 本地连接器默认只能监听 `127.0.0.1`，禁止绑定公网地址。
+- 本地代理日志必须脱敏，不得记录 Authorization 头、Token 或原始请求体。
+- CLI 发布必须支持 Windows、macOS 和 Linux，并优先提供单文件、自包含产物。
+- CLI 命令、Token 轮转、安全存储和代理转发必须包含自动化测试。
+
+### 6.10 Anex Desktop 约束
+
+- 桌面端必须使用 Avalonia 11 + Material.Avalonia，不引入 WinForms、WPF 或第二套 UI 控件体系。
+- 桌面端与 Anex CLI 必须共享 `Anex.Client.Core`，不允许各自实现一套认证、Token 轮转或本地连接器。
+- MVVM 使用 CommunityToolkit.Mvvm，依赖注入使用 Avalonia 默认 DryIoc。
+- 基础控件必须使用 Material.Avalonia 的 TextBox、ComboBox、DatePicker、CheckBox、RadioButton、Switch 和 Button。
+- 禁止创建与 Material.Avalonia 基础控件功能重复的桌面控件。
+- 尺寸、颜色、圆角、焦点、错误和禁用状态由 Material.Avalonia 主题统一管理。
+- 页面禁止硬编码主题颜色、间距、圆角和字体。
+- Refresh Token 必须保存到系统凭据管理器，不得写入普通配置文件、日志或缓存文件。
+- 本地连接器默认只能监听 `127.0.0.1`，禁止绑定公网地址。
+- 桌面端不保存长期 Anex 身份 API Key。
+- 必须支持 Windows、macOS 和 Linux，并提供自包含发布产物。
+- ViewModel、登录流程、Token 状态、客户端配置和诊断必须包含 Avalonia Headless 测试。
+
+### 6.11 共享代码约束
+
+- `Anex.Core`、`Anex.Contracts`、`Anex.Protocol` 必须位于 `src/shared`，不得放在某个后端或客户端项目内。
+- `Anex.Core` 和 `Anex.Contracts` 不得依赖 ASP.NET Core、EF Core、Avalonia、System.CommandLine 或 Spectre.Console。
+- `Anex.Protocol` 可以包含 HTTP/SSE 和模型协议适配，但不得依赖后端业务模块。
+- CLI 和桌面端只能引用 `Anex.Client.Core` 与共享层，禁止引用 `Anex.Domain`、`Anex.Application`、`Anex.Infrastructure` 或 `Anex.Gateway`。
+- 后端可以引用共享层，但共享层不得反向引用后端。
+- 前端 TypeScript 类型必须由 OpenAPI 生成，禁止手写第二份 DTO。
+- 共享契约变更必须保持向后兼容，或通过 API 版本升级处理。
+- 禁止在共享层中存放数据库实体、EF Core 配置或具体基础设施实现。
+
+## 7. 后端完成前自查
+
+- [ ] 是否遵守 Domain、Application、Infrastructure、Gateway 分层？
+- [ ] 是否在 Controller 中直接操作数据库或写业务逻辑？
+- [ ] 是否引入了 Provider 专属 SQL 或未提供 PostgreSQL 迁移？
+- [ ] 是否在所有 API 中执行了身份、角色和数据范围校验？
+- [ ] 是否把秘密、Token 或凭据写入代码、日志或前端？
+- [ ] 供应商凭据是否只写不可读？
+- [ ] OpenTelemetry 是否按开关启用，默认是否关闭？
+- [ ] 后台任务是否使用 Hangfire，并具备重试和幂等？
+- [ ] 模型兼容接口是否保持原生协议？
+- [ ] Anex CLI 是否使用系统凭据管理器，并避免记录 Token？
+- [ ] Anex Desktop 是否复用 Material.Avalonia 和 `Anex.Client.Core`？
+- [ ] 共享层是否位于 `src/shared`，且没有引用后端或客户端项目？
+- [ ] CLI 和桌面端是否只引用共享层与 `Anex.Client.Core`？
+- [ ] 本地连接器是否只监听回环地址？
+- [ ] 是否补充了 Domain、Application、API、CLI、Desktop 或集成测试？
+
+## 8. 评审拒绝条款
+
+以下情况直接拒绝合并：
+
+- 页面直接使用原生表单控件。
+- 页面直接使用 MUI 表单控件。
+- 新增与 `src/components/ui` 现有组件重复的组件。
+- 用 `sx` 或内联样式覆盖基础组件的核心外观。
+- 在页面中硬编码主题颜色、间距、圆角或字体。
+- Controller 直接访问数据库或绕过 Application 层。
+- 提交数据库文件、密钥、Token 或明文凭据。
+- 将 OpenTelemetry 或 KMS/Vault 设为最小部署的强制依赖。
+- 新增后台任务服务而没有明确性能和部署收益。
+- CLI 将 Token 写入日志、配置文件或 Shell 历史。
+- 本地连接器绑定公网地址或远程设备可访问。
+- 桌面端使用 WinForms、WPF 或自造平行基础控件。
+- 桌面端与 CLI 分别实现一套认证、Token 存储或本地连接器。
+- 共享契约放在后端或某个客户端项目内。
+- CLI 或桌面端引用后端 Domain、Application、Infrastructure 或 Gateway 项目。
+- 前端手写与 OpenAPI 重复的 DTO。

@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="page-type" content="software" />
+  <meta name="site-kind" content="software" />
+  <title>Anex · 员工端</title>
+  <link rel="stylesheet" href="./assets/user.css?v=10" />
+</head>
+<body>
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="u-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="u-cube" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 8 9 5 9-5"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></symbol>
+    <symbol id="u-bolt" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 9-12h-7l1-8Z"/></symbol>
+    <symbol id="u-device" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="u-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="u-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="u-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></symbol>
+    <symbol id="u-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="u-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 8.5c-.7-1-1.8-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.8 3 2.2 3 1 3 2.3-1.3 2.3-3 2.3c-1.3 0-2.4-.5-3.2-1.6M12 6v12"/></symbol>
+    <symbol id="u-logout" viewBox="0 0 24 24"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H8"/></symbol>
+    <symbol id="u-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="u-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="u-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="u-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="u-route" viewBox="0 0 24 24"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h6a4 4 0 0 1 4 4v4"/><path d="m14 14 3 3-3 3"/></symbol>
+    <symbol id="u-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></symbol>
+    <symbol id="u-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+
+  <section id="login-view" class="login-view">
+    <div class="login-story">
+      <div class="login-brand"><span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="6" cy="6" r="2.3"/><circle cx="18" cy="6" r="2.3"/><circle cx="12" cy="18" r="2.3"/><path d="M8.3 6h7.4M7.2 8l3.6 7.8M16.8 8l-3.6 7.8"/></svg></span><span>Anex</span></div>
+      <div class="login-story-copy"><span class="eyebrow">企业内网 AI 管理网关</span><h1>让每一次 AI 调用，<br/>都属于真实的你。</h1><p>统一身份登录，短期凭证自动续期。你的模型、工作区和设备安全，由 Anex 统一守护。</p></div>
+      <div class="login-network" aria-hidden="true"><svg viewBox="0 0 520 210"><path d="M40 105h150M190 105h80M270 52h90M270 158h90M360 52h100M360 158h100"/><circle cx="40" cy="105" r="14"/><circle cx="190" cy="105" r="18"/><circle cx="270" cy="52" r="12"/><circle cx="270" cy="158" r="12"/><circle cx="360" cy="52" r="18"/><circle cx="360" cy="158" r="18"/><circle cx="460" cy="52" r="12"/><circle cx="460" cy="158" r="12"/></svg><span>员工</span><span>Anex</span><span>模型与工具</span></div>
+      <div class="login-story-foot"><span class="dot"></span>公司统一身份 · 无长期 API Key</div>
+    </div>
+    <div class="login-panel">
+      <div class="login-card">
+        <div class="login-card-icon"><svg class="icon"><use href="#u-lock"/></svg></div>
+        <h2>登录 Anex</h2>
+        <p>使用公司账号继续，无需创建新密码。</p>
+        <button id="start-login" class="btn btn-primary btn-full">使用公司账号登录</button>
+        <div class="login-divider"><span>或</span></div>
+        <div class="login-client-row"><span class="client-icon"><svg class="icon"><use href="#u-device"/></svg></span><div><strong>已在客户端中？</strong><span>Code CLI、桌面 Agent 和 IDE 插件会自动打开登录页。</span></div></div>
+        <div class="login-security"><svg class="icon"><use href="#u-shield"/></svg><span>登录即表示你同意 Anex 按企业安全策略记录必要元数据。</span></div>
+      </div>
+      <div class="login-panel-foot">Anex 员工端 · 企业内网原型</div>
+    </div>
+  </section>
+
+  <section id="auth-view" class="auth-view" hidden>
+    <div class="auth-card">
+      <div class="auth-brand"><span class="brand-mark small"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="6" cy="6" r="2.3"/><circle cx="18" cy="6" r="2.3"/><circle cx="12" cy="18" r="2.3"/><path d="M8.3 6h7.4M7.2 8l3.6 7.8M16.8 8l-3.6 7.8"/></svg></span><span>Anex</span></div>
+      <div id="auth-steps" class="auth-steps"><span class="active">1 公司身份</span><span>2 安全验证</span><span>3 授权确认</span></div>
+      <div id="sso-step">
+        <h1>公司身份验证</h1>
+        <p>正在跳转到企业统一身份平台。</p>
+        <div class="sso-preview">
+          <div class="sso-logo">SSO</div>
+          <strong>企业统一身份平台</strong>
+          <span>陈曦 · 交易平台组</span>
+          <div class="sso-status"><span class="dot"></span>已通过公司身份认证</div>
+        </div>
+        <button id="to-mfa" class="btn btn-primary btn-full">继续安全验证</button>
+      </div>
+        <div id="mfa-step" hidden>
+        <h1>完成多因素认证</h1>
+        <p>请输入身份验证器中的 6 位动态码。</p>
+        <label class="field"><span>动态验证码</span><input id="mfa-code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code"/></label>
+        <button id="verify-mfa" class="btn btn-primary btn-full">验证并继续</button>
+        <div class="auth-hint">演示环境可输入任意 6 位数字。</div>
+      </div>
+      <div id="consent-step" hidden>
+        <h1>确认访问授权</h1>
+        <p>Anex 请求以下权限，用于模型调用与安全审计。</p>
+        <div class="scope-list">
+          <div><span class="scope-icon"><svg class="icon"><use href="#u-cube"/></svg></span><div><strong>调用模型</strong><span>model:invoke</span></div><svg class="icon check"><use href="#u-check"/></svg></div>
+          <div><span class="scope-icon"><svg class="icon"><use href="#u-device"/></svg></span><div><strong>上报工作区</strong><span>workspace:report</span></div><svg class="icon check"><use href="#u-check"/></svg></div>
+          <div><span class="scope-icon"><svg class="icon"><use href="#u-bolt"/></svg></span><div><strong>上报资源使用</strong><span>telemetry:write</span></div><svg class="icon check"><use href="#u-check"/></svg></div>
+          <div><span class="scope-icon"><svg class="icon"><use href="#u-shield"/></svg></span><div><strong>上报工具与 MCP 审计</strong><span>tool:report · mcp:report</span></div><svg class="icon check"><use href="#u-check"/></svg></div>
+        </div>
+        <button id="accept-auth" class="btn btn-primary btn-full">同意并登录</button>
+        <button id="reject-auth" class="btn btn-ghost btn-full">拒绝</button>
+      </div>
+      <div class="auth-foot"><svg class="icon"><use href="#u-shield"/></svg>凭证自动轮转 · 不保存长期 API Key</div>
+    </div>
+  </section>
+
+  <div id="user-app" class="user-app" hidden>
+    <aside class="user-sidebar">
+      <div class="login-brand"><span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><circle cx="6" cy="6" r="2.3"/><circle cx="18" cy="6" r="2.3"/><circle cx="12" cy="18" r="2.3"/><path d="M8.3 6h7.4M7.2 8l3.6 7.8M16.8 8l-3.6 7.8"/></svg></span><span>Anex</span></div>
+      <nav aria-label="员工端导航">
+        <span class="nav-label">工作台</span>
+        <button class="nav-item active" data-view="dashboard"><svg class="icon"><use href="#u-grid"/></svg><span>概览</span></button>
+        <button class="nav-item" data-view="models"><svg class="icon"><use href="#u-cube"/></svg><span>模型中心</span></button>
+        <button class="nav-item" data-view="routing"><svg class="icon"><use href="#u-route"/></svg><span>路由 DAG</span></button>
+        <button class="nav-item" data-view="suppliers"><svg class="icon"><use href="#u-server"/></svg><span>供应商配置</span></button>
+        <button class="nav-item" data-view="usage"><svg class="icon"><use href="#u-clock"/></svg><span>使用记录</span></button>
+        <button class="nav-item" data-view="quota"><svg class="icon"><use href="#u-coin"/></svg><span>配额与费用</span></button>
+        <button class="nav-item" data-view="devices"><svg class="icon"><use href="#u-device"/></svg><span>登录设备</span></button>
+        <button class="nav-item" data-view="help"><svg class="icon"><use href="#u-shield"/></svg><span>接入与帮助</span></button>
+      </nav>
+      <div class="sidebar-note"><svg class="icon"><use href="#u-shield"/></svg><div><strong>公司安全连接</strong><span>Token 有效期 15 分钟，自动续期</span></div></div>
+    </aside>
+    <main class="user-main">
+      <header class="user-topbar"><div class="breadcrumb"><span>Anex</span><svg class="icon"><use href="#u-chevron"/></svg><strong id="view-name">概览</strong></div><div class="topbar-right"><span class="pill green">已连接</span><button id="logout" class="btn btn-sm"><svg class="icon"><use href="#u-logout"/></svg>退出登录</button></div></header>
+      <div class="user-content">
+        <section id="view-dashboard" class="view active">
+          <div class="page-head"><div><span class="eyebrow">交易平台组 · 陈曦</span><h1>下午好，陈曦</h1><p>你的 AI 工作区运行正常，今天已有 4 个智能体完成任务。</p></div><div class="session-badge"><span class="dot"></span><div><strong>当前会话正常</strong><span>Code CLI · 工作机 A</span></div></div></div>
+          <div class="stats-grid">
+            <div class="card stat"><div class="stat-top"><span>今日 Token</span><svg class="icon"><use href="#u-bolt"/></svg></div><div class="stat-value">12.8M</div><div class="stat-foot"><span class="trend-up">↑ 12.4%</span><span>较昨日</span></div></div>
+            <div class="card stat"><div class="stat-top"><span>今日预估成本</span><svg class="icon"><use href="#u-coin"/></svg></div><div class="stat-value">¥3,420</div><div class="stat-foot"><span>本月预算剩余 57.4%</span></div></div>
+            <div class="card stat"><div class="stat-top"><span>可用模型</span><svg class="icon"><use href="#u-cube"/></svg></div><div class="stat-value">4 <small>个</small></div><div class="stat-foot"><span>2 个主用 · 2 个备用</span></div></div>
+          </div>
+          <div class="dashboard-grid">
+            <div class="card"><div class="card-head"><div><h2>快速开始</h2><p>选择模型继续工作</p></div><button class="link-btn" data-go="models">全部模型<svg class="icon sm"><use href="#u-chevron"/></svg></button></div><div class="quick-grid">
+              <button class="quick-model" data-model="company-default"><span class="model-logo teal">A</span><div><strong>company-default</strong><span>组织默认模型 · 自动路由</span></div><svg class="icon"><use href="#u-arrow"/></svg></button>
+              <button class="quick-model" data-model="code-model"><span class="model-logo blue">C</span><div><strong>code-model</strong><span>代码任务优先</span></div><svg class="icon"><use href="#u-arrow"/></svg></button>
+              <button class="quick-model" data-model="deepseek-v4-flash"><span class="model-logo amber">D</span><div><strong>deepseek-v4-flash</strong><span>高并发通用模型</span></div><svg class="icon"><use href="#u-arrow"/></svg></button>
+              <button class="quick-model" data-model="claude-sonnet-5"><span class="model-logo dark">A</span><div><strong>claude-sonnet-5</strong><span>长文本与复杂推理</span></div><svg class="icon"><use href="#u-arrow"/></svg></button>
+            </div></div>
+            <div class="card"><div class="card-head"><div><h2>最近活动</h2><p>今天的使用记录</p></div><span class="pill blue">实时</span></div><div class="activity-list">
+              <div><span class="activity-icon teal"><svg class="icon sm"><use href="#u-cube"/></svg></span><div><strong>代码审查提示词</strong><span>company-default · 交易平台组</span></div><time>09:42</time></div>
+              <div><span class="activity-icon blue"><svg class="icon sm"><use href="#u-bolt"/></svg></span><div><strong>数据库迁移 SKILL</strong><span>code-model · 基础架构组</span></div><time>08:56</time></div>
+              <div><span class="activity-icon amber"><svg class="icon sm"><use href="#u-shield"/></svg></span><div><strong>知识库 MCP 查询</strong><span>Anthropic · 智能客服组</span></div><time>08:31</time></div>
+            </div></div>
+          </div>
+        </section>
+
+        <section id="view-models" class="view">
+          <div class="page-head model-page-head">
+            <div><span class="eyebrow">模型中心</span><h1>找到适合任务的模型</h1><p>查看公司已授权的模型，选择后直接用于当前工作区。</p></div>
+            <button class="btn" data-go="routing"><svg class="icon"><use href="#u-route"/></svg>管理个人路由</button>
+          </div>
+          <div class="model-summary">
+            <div><span class="summary-icon teal"><svg class="icon"><use href="#u-cube"/></svg></span><strong>4</strong><span>个公司模型</span></div>
+            <button type="button" data-go="routing"><span class="summary-icon blue"><svg class="icon"><use href="#u-bolt"/></svg></span><strong id="mine-count">2</strong><span>条个人路由</span></button>
+            <div><span class="summary-icon amber"><svg class="icon"><use href="#u-shield"/></svg></span><strong id="model-supplier-count">1</strong><span>个可用供应商</span></div>
+          </div>
+          <div class="model-panel">
+            <div class="model-toolbar">
+              <label class="model-search"><svg class="icon"><use href="#u-search"/></svg><input id="model-search" type="search" placeholder="搜索模型名称、能力或用途" /></label>
+              <div class="model-filters" role="group" aria-label="按模型能力筛选">
+                <button class="active" data-model-filter="all">全部</button>
+                <button data-model-filter="general">通用</button>
+                <button data-model-filter="code">代码</button>
+                <button data-model-filter="reasoning">推理</button>
+              </div>
+            </div>
+            <div class="model-grid">
+              <article class="card model-card" data-model-category="general" data-model-name="company-default">
+                <div class="model-card-head"><span class="model-logo teal">A</span><div><h2>company-default</h2><span>组织默认模型</span></div><span class="pill green">可用</span></div>
+                <p>适合日常问答、内容生成和工具调用，是大多数任务的默认选择。</p>
+                <div class="tags"><span>通用问答</span><span>工具调用</span><span>结构化输出</span></div>
+                <div class="model-metrics"><div><strong>99.2%</strong><span>成功率</span></div><div><strong>420ms</strong><span>平均延迟</span></div><div><strong>1,284</strong><span>今日调用</span></div></div>
+                <div class="model-card-actions"><button class="btn btn-primary btn-sm" data-use-model="company-default">使用模型</button><button class="btn btn-sm" data-test-model="company-default">测试调用</button></div>
+              </article>
+              <article class="card model-card" data-model-category="code" data-model-name="code-model">
+                <div class="model-card-head"><span class="model-logo blue">C</span><div><h2>code-model</h2><span>代码任务模型</span></div><span class="pill green">可用</span></div>
+                <p>适合代码生成、代码审查和调试任务，支持仓库上下文。</p>
+                <div class="tags"><span>代码生成</span><span>代码审查</span><span>调试</span></div>
+                <div class="model-metrics"><div><strong>98.7%</strong><span>成功率</span></div><div><strong>680ms</strong><span>平均延迟</span></div><div><strong>642</strong><span>今日调用</span></div></div>
+                <div class="model-card-actions"><button class="btn btn-primary btn-sm" data-use-model="code-model">使用模型</button><button class="btn btn-sm" data-test-model="code-model">测试调用</button></div>
+              </article>
+              <article class="card model-card" data-model-category="general" data-model-name="deepseek-v4-flash">
+                <div class="model-card-head"><span class="model-logo amber">D</span><div><h2>deepseek-v4-flash</h2><span>通用高并发模型</span></div><span class="pill green">可用</span></div>
+                <p>适合高并发通用任务和日常问答，响应速度快。</p>
+                <div class="tags"><span>通用问答</span><span>低延迟</span><span>高并发</span></div>
+                <div class="model-metrics"><div><strong>99.5%</strong><span>成功率</span></div><div><strong>260ms</strong><span>平均延迟</span></div><div><strong>986</strong><span>今日调用</span></div></div>
+                <div class="model-card-actions"><button class="btn btn-primary btn-sm" data-use-model="deepseek-v4-flash">使用模型</button><button class="btn btn-sm" data-test-model="deepseek-v4-flash">测试调用</button></div>
+              </article>
+              <article class="card model-card" data-model-category="reasoning" data-model-name="claude-sonnet-5">
+                <div class="model-card-head"><span class="model-logo dark">A</span><div><h2>claude-sonnet-5</h2><span>复杂推理模型</span></div><span class="pill green">可用</span></div>
+                <p>适合长文本分析、复杂推理和高质量内容生成。</p>
+                <div class="tags"><span>长上下文</span><span>复杂推理</span><span>结构化输出</span></div>
+                <div class="model-metrics"><div><strong>98.9%</strong><span>成功率</span></div><div><strong>1.1s</strong><span>平均延迟</span></div><div><strong>318</strong><span>今日调用</span></div></div>
+                <div class="model-card-actions"><button class="btn btn-primary btn-sm" data-use-model="claude-sonnet-5">使用模型</button><button class="btn btn-sm" data-test-model="claude-sonnet-5">测试调用</button></div>
+              </article>
+            </div>
+            <div class="model-empty" id="model-empty" hidden>没有找到匹配的模型，请尝试其他关键词或能力筛选。</div>
+            <div class="model-boundary"><svg class="icon"><use href="#u-shield"/></svg><span>公司模型由平台统一提供，员工侧不展示公司路由、上游供应商和组织路由策略。</span></div>
+          </div>
+        </section>
+
+        <section id="view-routing" class="view">
+          <div class="page-head">
+            <div><span class="eyebrow">个人模型路由</span><h1>我的路由 DAG</h1><p>管理你个人的路由拓扑：模型 → 模型路由策略 → 供应商。</p></div>
+            <button class="btn btn-primary" id="create-route-from-dag"><svg class="icon"><use href="#u-plus"/></svg>新建个人路由</button>
+          </div>
+          <div class="card route-dag-card">
+            <div class="route-dag-head">
+              <div><h2>个人路由拓扑</h2><p>点击节点选择路由，即可启停、编辑或删除。</p></div>
+              <div class="route-dag-tools"><button class="btn btn-sm" id="edit-selected-route">编辑选中</button><button class="btn btn-sm danger" id="delete-selected-route">删除选中</button><button class="btn btn-sm" id="rerender-route-dag"><svg class="icon sm"><use href="#u-grid"/></svg>重新布局</button></div>
+            </div>
+            <div class="route-dag-scroll">
+              <div class="route-dag-stage" id="route-dag-stage">
+                <div class="route-dag-metrics" id="route-dag-metrics"></div>
+                <svg class="route-dag-edges" id="route-dag-edges" aria-hidden="true"></svg>
+                <div id="route-dag-nodes"></div>
+                <div class="route-dag-empty" id="route-dag-empty" hidden>还没有个人路由，去“模型中心”创建第一条。</div>
+                <div class="route-dag-footer">
+                  <span><b>组织条件</b> 无</span>
+                  <span><b>供应商凭据</b> 平台统一托管</span>
+                  <span><b>配额约束</b> 组织安全策略</span>
+                  <span style="margin-left:auto"><i class="dot"></i>仅本人可见</span>
+                </div>
+              </div>
+            </div>
+            <div class="route-selection" id="route-selection">
+              <div class="route-selection-empty" id="route-selection-empty">点击 DAG 中的节点，选择一条个人路由。</div>
+              <div class="route-selection-detail" id="route-selection-detail" hidden>
+                <div class="route-selection-title"><strong id="selected-route-name"></strong><span id="selected-route-slug"></span></div>
+                <div class="route-selection-meta"><span>策略 <b id="selected-route-strategy"></b></span><span>主上游 <b id="selected-route-primary"></b></span><span>备用 <b id="selected-route-backup"></b></span></div>
+                <div class="route-selection-actions"><button class="btn btn-sm" id="toggle-selected-route">停用</button><button class="btn btn-sm" id="edit-selected-route-bottom">编辑</button><button class="btn btn-sm danger" id="delete-selected-route-bottom">删除</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="notice">员工端 DAG 不展示公司路由、组织路由策略或供应商凭据；这里就是你的个人模型路由管理界面。</div>
+          <div class="modal-backdrop" id="personal-model-modal" role="dialog" aria-modal="true" aria-labelledby="personal-model-title">
+            <div class="modal">
+              <div class="modal-head"><svg class="icon"><use href="#u-cube"/></svg><h2 id="personal-model-title">新建个人路由</h2><button class="icon-btn" data-overlay-close aria-label="关闭"><svg class="icon"><use href="#u-close"/></svg></button></div>
+              <div class="modal-body">
+                <div class="route-flow" aria-label="个人路由结构：模型、路由策略、供应商">
+                  <div><span>1</span><strong>模型</strong><small>个人逻辑模型</small></div>
+                  <svg class="icon"><use href="#u-arrow"/></svg>
+                  <div><span>2</span><strong>路由策略</strong><small>决定调用方式</small></div>
+                  <svg class="icon"><use href="#u-arrow"/></svg>
+                  <div><span>3</span><strong>供应商</strong><small>已授权上游</small></div>
+                </div>
+                <div class="modal-form">
+                  <div class="field"><label for="personal-model-name">模型名称</label><input id="personal-model-name" placeholder="例如：我的代码助手" /></div>
+                  <div class="field"><label for="personal-strategy">模型路由策略</label><select id="personal-strategy"><option>优先级故障转移</option><option>加权负载均衡</option><option>最低成本路由</option><option>最低延迟路由</option></select></div>
+                  <div class="field"><label for="personal-supplier">供应商 / 模型</label><select id="personal-supplier"><option>企业私有模型 · qwen3-coder</option><option>Anthropic · claude-sonnet-5</option><option>OpenAI · gpt-5-mini</option><option>DeepSeek · deepseek-v4-flash</option></select></div>
+                  <div class="field"><label for="personal-backup">备用供应商 / 模型</label><select id="personal-backup"><option>无备用</option><option>企业私有模型 · qwen3-coder</option><option>Anthropic · claude-sonnet-5</option><option>OpenAI · gpt-5-mini</option><option>DeepSeek · deepseek-v4-flash</option></select></div>
+                  <div class="field"><label for="personal-status">状态</label><select id="personal-status"><option>启用</option><option>停用</option></select></div>
+                </div>
+              </div>
+              <div class="modal-foot"><button class="btn" data-overlay-close>取消</button><button class="btn btn-primary" id="save-personal-model">创建路由</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-suppliers" class="view">
+          <div class="page-head">
+            <div><span class="eyebrow">个人路由依赖</span><h1>供应商配置</h1><p>默认提供企业供应商，也可以添加自己的供应商并维护凭据。</p></div>
+            <button class="btn btn-primary" id="add-personal-supplier"><svg class="icon"><use href="#u-plus"/></svg>添加个人供应商</button>
+          </div>
+          <div class="stats-grid">
+            <div class="card stat"><div class="stat-top"><span>企业默认供应商</span><svg class="icon"><use href="#u-shield"/></svg></div><div class="stat-value">1 <small>个</small></div><div class="stat-foot"><span>由公司统一提供</span></div></div>
+            <div class="card stat"><div class="stat-top"><span>我的供应商</span><svg class="icon"><use href="#u-server"/></svg></div><div class="stat-value" id="personal-supplier-count">0 <small>个</small></div><div class="stat-foot"><span>仅用于个人路由</span></div></div>
+            <div class="card stat"><div class="stat-top"><span>可路由模型</span><svg class="icon"><use href="#u-cube"/></svg></div><div class="stat-value" id="supplier-model-count">4 <small>个</small></div><div class="stat-foot"><span>来自全部已启用供应商</span></div></div>
+          </div>
+          <div class="card supplier-card-list">
+            <div class="card-head"><div><h2>供应商列表</h2><p>企业供应商不可删除；个人供应商凭据由 Anex 加密托管。</p></div><span class="pill green">连接正常</span></div>
+            <div class="card-body"><div id="employee-supplier-list" class="employee-supplier-list"></div></div>
+          </div>
+          <div class="notice">个人供应商凭据由 Anex 加密保存，页面不回显明文；凭据只用于你创建的个人路由，不会修改公司模型或公司路由。</div>
+          <div class="modal-backdrop" id="supplier-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-modal-title">
+            <div class="modal">
+              <div class="modal-head"><svg class="icon"><use href="#u-server"/></svg><h2 id="supplier-modal-title">添加个人供应商</h2><button class="icon-btn" data-overlay-close aria-label="关闭"><svg class="icon"><use href="#u-close"/></svg></button></div>
+              <div class="modal-body"><div class="modal-form">
+                <div class="field"><label for="supplier-name">供应商名称</label><input id="supplier-name" placeholder="例如：我的团队模型服务" /></div>
+                <div class="field"><label for="supplier-protocol">接口协议</label><select id="supplier-protocol"><option>OpenAI 兼容</option><option>Anthropic Messages</option></select></div>
+                <div class="field"><label for="supplier-endpoint">Endpoint</label><input id="supplier-endpoint" placeholder="https://model.example.com/v1" /></div>
+                <div class="field"><label for="supplier-auth">认证方式</label><select id="supplier-auth"><option>Bearer Token</option><option>API Key</option><option>mTLS</option></select></div>
+                <div class="field"><label for="supplier-credential">供应商凭据</label><input id="supplier-credential" type="password" placeholder="凭据将加密保存，不回显明文" /></div>
+                <div class="field"><label for="supplier-models">提供的模型</label><input id="supplier-models" placeholder="多个模型用英文逗号分隔，例如：qwen3-coder, text-embedding-4" /></div>
+                <div class="field"><label for="supplier-status">状态</label><select id="supplier-status"><option>启用</option><option>停用</option></select></div>
+              </div></div>
+              <div class="modal-foot"><button class="btn" id="test-personal-supplier">测试连接</button><button class="btn" data-overlay-close>取消</button><button class="btn btn-primary" id="save-personal-supplier">保存供应商</button></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-usage" class="view">
+          <div class="page-head"><div><span class="eyebrow">个人使用</span><h1>使用记录</h1><p>查看你通过 Anex 发起的模型、工具和 MCP 调用。</p></div><div class="page-actions"><button class="btn" data-toast="使用记录已导出"><svg class="icon"><use href="#u-arrow"/></svg>导出记录</button></div></div>
+          <div class="stats-grid">
+            <div class="card stat"><div class="stat-top"><span>今日调用</span><svg class="icon"><use href="#u-bolt"/></svg></div><div class="stat-value">186</div><div class="stat-foot"><span class="trend-up">↑ 8.2%</span><span>较昨日</span></div></div>
+            <div class="card stat"><div class="stat-top"><span>成功率</span><svg class="icon"><use href="#u-shield"/></svg></div><div class="stat-value">98.2<small>%</small></div><div class="stat-foot"><span>3 次失败均可追溯</span></div></div>
+            <div class="card stat"><div class="stat-top"><span>今日费用</span><svg class="icon"><use href="#u-coin"/></svg></div><div class="stat-value">¥3,420</div><div class="stat-foot"><span>个人配额剩余 62%</span></div></div>
+          </div>
+          <div class="card"><div class="card-head"><div><h2>最近调用</h2><p>按时间倒序展示，保留完整 Trace ID</p></div><div class="segmented"><button class="active" data-usage-filter="all">全部</button><button data-usage-filter="success">成功</button><button data-usage-filter="failed">失败</button></div></div><div class="card-body flush"><table><thead><tr><th>时间</th><th>模型 / 资源</th><th>类型</th><th>状态</th><th>Token</th><th>费用</th><th>Trace ID</th></tr></thead><tbody>
+            <tr data-call-status="success"><td class="muted">今天 09:42</td><td><strong>company-default</strong></td><td>模型调用</td><td><span class="pill green">成功</span></td><td>8,240</td><td>¥1.12</td><td class="mono">8f2a…91c4</td></tr>
+            <tr data-call-status="success"><td class="muted">今天 09:15</td><td><strong>code-model</strong></td><td>模型调用</td><td><span class="pill green">成功</span></td><td>12,806</td><td>¥2.46</td><td class="mono">3c7d…22a1</td></tr>
+            <tr data-call-status="success"><td class="muted">今天 08:56</td><td><strong>知识库 MCP</strong></td><td>MCP 调用</td><td><span class="pill green">成功</span></td><td>1,204</td><td>¥0.18</td><td class="mono">9b1e…47f0</td></tr>
+            <tr data-call-status="success"><td class="muted">今天 08:31</td><td><strong>SQL Console</strong></td><td>工具调用</td><td><span class="pill green">成功</span></td><td>2,418</td><td>¥0.36</td><td class="mono">77de…10b3</td></tr>
+            <tr data-call-status="failed"><td class="muted">今天 08:02</td><td><strong>company-default</strong></td><td>模型调用</td><td><span class="pill red">失败</span></td><td>0</td><td>¥0.00</td><td class="mono">a81f…22c9</td></tr>
+            <tr data-call-status="success"><td class="muted">昨天 18:20</td><td><strong>deepseek-v4-flash</strong></td><td>模型调用</td><td><span class="pill green">成功</span></td><td>6,512</td><td>¥0.88</td><td class="mono">c092…8f11</td></tr>
+          </tbody></table></div></div>
+        </section>
+
+        <section id="view-quota" class="view">
+          <div class="page-head"><div><span class="eyebrow">额度与账单</span><h1>配额与费用</h1><p>查看个人和组织配额、费用估算与模型成本分布。</p></div><div class="page-actions"><button class="btn" data-toast="费用明细已导出"><svg class="icon"><use href="#u-arrow"/></svg>导出明细</button></div></div>
+          <div class="quota-grid">
+            <div class="card quota-card"><div class="quota-head"><span>个人 Token 配额</span><svg class="icon"><use href="#u-bolt"/></svg></div><div class="quota-value">12.8M <small>/ 35M</small></div><div class="progress"><i style="width:36.6%"></i></div><div class="quota-foot"><span>已使用 36.6%</span><b>剩余 22.2M</b></div></div>
+            <div class="card quota-card"><div class="quota-head"><span>组织月度预算</span><svg class="icon"><use href="#u-coin"/></svg></div><div class="quota-value">¥68,400 <small>/ ¥120,000</small></div><div class="progress"><i style="width:57%"></i></div><div class="quota-foot"><span>已使用 57.0%</span><b>剩余 ¥51,600</b></div></div>
+            <div class="card quota-card"><div class="quota-head"><span>当前账期</span><svg class="icon"><use href="#u-clock"/></svg></div><div class="quota-value">12 月 <small>2026</small></div><div class="quota-foot" style="margin-top:18px"><span>下次刷新</span><b>2027-01-01</b></div><div class="quota-foot"><span>计费方式</span><b>按实际用量</b></div></div>
+          </div>
+          <div class="card" style="margin-top:18px"><div class="card-head"><div><h2>今日费用分布</h2><p>按模型统计的预估费用</p></div><span class="pill blue">实时估算</span></div><div class="card-body">
+            <div class="cost-row"><div><strong>company-default</strong><span>自动路由 · 68 次调用</span></div><b>¥1,452</b><div class="progress"><i style="width:42.5%"></i></div></div>
+            <div class="cost-row"><div><strong>code-model</strong><span>代码任务 · 24 次调用</span></div><b>¥986</b><div class="progress"><i style="width:28.8%"></i></div></div>
+            <div class="cost-row"><div><strong>deepseek-v4-flash</strong><span>通用模型 · 76 次调用</span></div><b>¥612</b><div class="progress"><i style="width:17.9%"></i></div></div>
+            <div class="cost-row"><div><strong>claude-sonnet-5</strong><span>复杂推理 · 18 次调用</span></div><b>¥370</b><div class="progress"><i style="width:10.8%"></i></div></div>
+          </div></div>
+          <div class="notice">配额和预算由组织管理员统一设置。接近上限时，Anex 会限制非关键请求并通知你；不会自动产生额外费用。</div>
+        </section>
+
+        <section id="view-help" class="view">
+          <div class="page-head"><div><span class="eyebrow">员工指南</span><h1>接入与帮助</h1><p>使用公司账号登录你熟悉的工具，无需配置服务端密钥。</p></div></div>
+          <div class="help-grid">
+            <div class="card help-card"><div class="help-icon"><svg class="icon"><use href="#u-code"/></svg></div><h2>Code CLI</h2><p>安装公司 CLI 后，使用公司账号完成设备授权。</p><div class="help-steps"><div><span>1</span>安装公司 CLI</div><div><span>2</span>运行 <code>anex login</code></div><div><span>3</span>在公司页面完成 MFA</div></div><button class="btn btn-sm" data-copy="anex login">复制登录命令</button></div>
+            <div class="card help-card"><div class="help-icon"><svg class="icon"><use href="#u-grid"/></svg></div><h2>桌面 Agent</h2><p>打开桌面 Agent，点击“使用公司账号登录”，在浏览器中完成认证。</p><div class="help-steps"><div><span>1</span>打开桌面 Agent</div><div><span>2</span>点击公司登录</div><div><span>3</span>完成 MFA 并返回</div></div><button class="btn btn-sm" data-copy="打开桌面 Agent → 使用公司账号登录">复制操作步骤</button></div>
+            <div class="card help-card"><div class="help-icon"><svg class="icon"><use href="#u-device"/></svg></div><h2>IDE 插件</h2><p>安装公司 IDE 插件，使用系统浏览器完成一次登录即可长期自动续期。</p><div class="help-steps"><div><span>1</span>安装 IDE 插件</div><div><span>2</span>打开登录面板</div><div><span>3</span>完成公司认证</div></div><button class="btn btn-sm" data-copy="安装 IDE 插件 → 打开登录面板">复制操作步骤</button></div>
+          </div>
+          <div class="card faq-card"><div class="card-head"><div><h2>常见问题</h2><p>关于登录、凭证和设备</p></div></div><div class="card-body faq-list">
+            <details><summary>我需要填写 API Key 吗？</summary><p>不需要。Anex 使用公司统一身份签发短期令牌，员工侧不保存长期 API Key。</p></details>
+            <details><summary>令牌会过期吗？</summary><p>Access Token 默认 15 分钟，客户端会在到期前自动续期；Refresh Token 每次使用后轮转。</p></details>
+            <details><summary>换设备后需要重新登录吗？</summary><p>需要。每个设备独立建立会话，你可以在“登录设备”中查看或退出其他设备。</p></details>
+            <details><summary>设备丢失怎么办？</summary><p>立即在“登录设备”中退出该设备，或联系管理员禁用账号。相关凭证会立即失效。</p></details>
+          </div></div>
+        </section>
+
+        <section id="view-devices" class="view">
+          <div class="page-head"><div><span class="eyebrow">登录设备</span><h1>当前设备与会话</h1><p>短期凭证绑定设备和会话，可随时退出其他设备。</p></div></div>
+          <div class="card"><div class="card-head"><div><h2>活跃会话</h2><p>当前账号共有 3 个活跃设备</p></div><span class="pill green">凭证轮转正常</span></div><div class="card-body flush"><table><thead><tr><th>设备</th><th>客户端</th><th>位置</th><th>最近活动</th><th>状态</th><th></th></tr></thead><tbody>
+            <tr><td><div class="cell-main"><span class="mini-avatar">陈</span><div><strong>MacBook Pro</strong><span>工作机 A</span></div></div></td><td>Code CLI</td><td>内网 · 上海</td><td>刚刚</td><td><span class="pill green">当前设备</span></td><td></td></tr>
+            <tr><td><div class="cell-main"><span class="mini-avatar">Windows</span><div><strong>Windows 工作站</strong><span>研发工位 12</span></div></div></td><td>桌面 Agent</td><td>内网 · 上海</td><td>18 分钟前</td><td><span class="pill green">活跃</span></td><td><button class="btn btn-sm danger" data-logout-device="Windows 工作站">退出</button></td></tr>
+            <tr><td><div class="cell-main"><span class="mini-avatar">VS</span><div><strong>开发机</strong><span>VS Code</span></div></div></td><td>IDE 插件</td><td>内网 · 杭州</td><td>1 小时前</td><td><span class="pill gray">空闲</span></td><td><button class="btn btn-sm danger" data-logout-device="开发机">退出</button></td></tr>
+          </tbody></table></div></div>
+          <div class="notice">Access Token 15 分钟自动续期，Refresh Token 每次使用后轮转。退出设备后，相关凭证立即失效。</div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="./assets/user.js?v=11"></script>
+</body>
+</html>
