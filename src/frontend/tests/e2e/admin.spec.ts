@@ -34,6 +34,23 @@ test('admin overview shows live operations metrics and scoped governance signals
   ).toBeLessThanOrEqual(2)
 })
 
+test('supplier catalog groups models and opens the combined configuration flow', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.getByRole('link', { name: 'Suppliers & models' }).click()
+  await expect(page.getByRole('heading', { name: 'Suppliers & models' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'Northstar Inference' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'Aurora 4.1' }).first()).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Models', exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Unified list' }).click()
+  await expect(page.getByRole('columnheader', { name: 'Supplier / model' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add supplier & model' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByRole('dialog').getByLabel('Supplier name')).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Actual model ID' })).toBeVisible()
+})
+
 test('call analysis filters by Trace ID and opens request details', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.getByRole('link', { name: 'Call analysis' }).click()

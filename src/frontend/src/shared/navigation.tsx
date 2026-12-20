@@ -56,9 +56,6 @@ export const adminNavigation: NavSection[] = [
         path: '/admin/suppliers',
         icon: HubOutlinedIcon,
         permission: 'models:manage',
-        children: [
-          { label: 'Models', path: '/admin/models', icon: QueryStatsOutlinedIcon, permission: 'models:manage' },
-        ],
       },
       {
         label: 'Routing & reliability',

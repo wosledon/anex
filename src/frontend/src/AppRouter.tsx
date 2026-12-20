@@ -19,7 +19,6 @@ import { can, type Permission } from './shared/permissions'
 import { OverviewPage } from './admin/pages/OverviewPage'
 import { CallsPage } from './admin/pages/CallsPage'
 import { SuppliersPage } from './admin/pages/SuppliersPage'
-import { ModelsPage } from './admin/pages/ModelsPage'
 import { RoutingPage } from './admin/pages/RoutingPage'
 import { OrganizationsPage } from './admin/pages/OrganizationsPage'
 import { UsersPage } from './admin/pages/UsersPage'
@@ -135,14 +134,7 @@ export function AppRouter() {
             </PermissionRoute>
           }
         />
-        <Route
-          path="/admin/models"
-          element={
-            <PermissionRoute permission="models:manage">
-              <ModelsPage />
-            </PermissionRoute>
-          }
-        />
+        <Route path="/admin/models" element={<Navigate to="/admin/suppliers" replace />} />
         <Route
           path="/admin/routing"
           element={

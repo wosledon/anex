@@ -10,7 +10,7 @@
 // limitations under the License.
 
 import { describe, expect, it } from 'vitest'
-import { personalRouteSchema, personalSupplierSchema, quotaSchema, alertRuleSchema } from './schemas'
+import { personalRouteSchema, personalSupplierSchema, quotaSchema, alertRuleSchema, supplierModelSchema } from './schemas'
 
 const route = {
   name: 'Coding',
@@ -24,6 +24,28 @@ const route = {
 }
 
 describe('frontend form schemas', () => {
+  it('requires supplier connection and model mapping fields together', () => {
+    const catalog = {
+      name: 'Northstar',
+      supplierProtocol: 'openai',
+      protocol: 'openai-responses',
+      modelName: 'Northstar reasoning',
+      endpoint: 'https://northstar.example/v1',
+      region: 'cn-east',
+      credential: '',
+      code: 'northstar-model',
+      contextLength: 128000,
+      capabilities: ['text'],
+      inputPrice: 1,
+      outputPrice: 2,
+      currency: 'USD',
+      status: 'active',
+    }
+    expect(supplierModelSchema.safeParse(catalog).success).toBe(true)
+    expect(supplierModelSchema.safeParse({ ...catalog, endpoint: '' }).success).toBe(false)
+    expect(supplierModelSchema.safeParse({ ...catalog, modelName: '' }).success).toBe(false)
+  })
+
   it('accepts a personal route without organization conditions', () => {
     expect(personalRouteSchema.safeParse(route).success).toBe(true)
   })
