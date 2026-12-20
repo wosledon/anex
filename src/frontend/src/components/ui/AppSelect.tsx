@@ -13,6 +13,7 @@ import { forwardRef, type ReactNode } from 'react'
 import TextField, { type TextFieldProps } from '@mui/material/TextField'
 import MenuItem from '@mui/material/MenuItem'
 import { useI18n } from '../../shared/i18n'
+import { tokens } from '../../theme/tokens'
 
 export type AppSelectOption = {
   value: string
@@ -26,25 +27,38 @@ export type AppSelectProps = Omit<TextFieldProps, 'select' | 'children'> & {
 }
 
 export const AppSelect = forwardRef<HTMLDivElement, AppSelectProps>(function AppSelect(
-  { options, placeholder, ...props },
+  { options, placeholder, SelectProps, ...props },
   ref,
 ) {
   const { t } = useI18n()
+  const menuListSx = SelectProps?.MenuProps?.MenuListProps?.sx
+  const menuListStyles = Array.isArray(menuListSx) ? menuListSx : [menuListSx]
   return (
     <TextField
       {...props}
       ref={ref}
       select
+      SelectProps={{
+        ...SelectProps,
+        MenuProps: {
+          ...SelectProps?.MenuProps,
+          MenuListProps: {
+            ...SelectProps?.MenuProps?.MenuListProps,
+            dense: true,
+            sx: [{ py: 0.5 }, ...menuListStyles],
+          },
+        },
+      }}
       label={typeof props.label === 'string' ? t(props.label) : props.label}
       helperText={typeof props.helperText === 'string' ? t(props.helperText) : props.helperText}
     >
       {placeholder ? (
-        <MenuItem value="" disabled>
+        <MenuItem value="" disabled dense sx={{ minHeight: tokens.controlHeightSmall }}>
           {typeof placeholder === 'string' ? t(placeholder) : placeholder}
         </MenuItem>
       ) : null}
       {options.map((option) => (
-        <MenuItem key={option.value} value={option.value} disabled={option.disabled}>
+        <MenuItem key={option.value} value={option.value} disabled={option.disabled} dense sx={{ minHeight: tokens.controlHeightSmall }}>
           {typeof option.label === 'string' ? t(option.label) : option.label}
         </MenuItem>
       ))}

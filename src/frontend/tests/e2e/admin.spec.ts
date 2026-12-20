@@ -53,6 +53,27 @@ test('admin overview shows live operations metrics and scoped governance signals
   ).toBeLessThanOrEqual(2)
 })
 
+test('select menus fit their options without empty space', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await loginAs(page, 'admin')
+  await page.getByRole('button', { name: 'Switch to 简体中文' }).click()
+  await expect(page.getByRole('heading', { name: '运营总览' })).toBeVisible()
+  await page.getByRole('combobox', { name: /时间范围/ }).click()
+
+  const dimensions = await page.getByRole('listbox').evaluate((element) => {
+    const paper = element.closest('.MuiMenu-paper')
+    const options = [...element.querySelectorAll('[role="option"]')]
+    return {
+      paperHeight: paper?.getBoundingClientRect().height ?? 0,
+      optionHeights: options.map((option) => option.getBoundingClientRect().height),
+    }
+  })
+  const optionsHeight = dimensions.optionHeights.reduce((total, height) => total + height, 0)
+  expect(dimensions.optionHeights).toHaveLength(3)
+  expect(dimensions.optionHeights.every((height) => height <= 36)).toBe(true)
+  expect(dimensions.paperHeight - optionsHeight).toBeLessThanOrEqual(12)
+})
+
 test('supplier catalog groups models and opens the combined configuration flow', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.getByRole('link', { name: 'Suppliers & models' }).click()
