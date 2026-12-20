@@ -58,7 +58,11 @@ test('select menus fit their options without empty space', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.getByRole('button', { name: 'Switch to 简体中文' }).click()
   await expect(page.getByRole('heading', { name: '运营总览' })).toBeVisible()
-  await page.getByRole('combobox', { name: /时间范围/ }).click()
+  const combobox = page.getByRole('combobox', { name: /时间范围/ })
+  const selectBox = await combobox.boundingBox()
+  expect(selectBox?.height).toBeGreaterThanOrEqual(38)
+  expect(selectBox?.height).toBeLessThanOrEqual(40)
+  await combobox.click()
 
   const dimensions = await page.getByRole('listbox').evaluate((element) => {
     const paper = element.closest('.MuiMenu-paper')

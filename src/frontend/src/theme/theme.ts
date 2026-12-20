@@ -184,6 +184,8 @@ const theme = createTheme({
     MuiSelect: {
       styleOverrides: {
         select: {
+          boxSizing: 'border-box',
+          height: tokens.controlHeight,
           minHeight: tokens.controlHeight,
           borderRadius: tokens.radius.small,
         },
