@@ -122,13 +122,14 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
   return (
     <>
       <ListItemButton
-        component={Link}
-        to={item.path}
+        {...(item.children
+          ? { component: 'button' as const, type: 'button' as const }
+          : { component: Link, to: item.path })}
         onClick={() => {
           if (item.children) setOpen((value) => !value)
-          onNavigate?.()
+          else onNavigate?.()
         }}
-        aria-current={active ? 'page' : undefined}
+        aria-current={!item.children && active ? 'page' : undefined}
         aria-expanded={item.children ? open : undefined}
         sx={{
           mx: 1,

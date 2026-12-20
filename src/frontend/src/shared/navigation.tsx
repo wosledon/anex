@@ -69,6 +69,12 @@ export const adminNavigation: NavSection[] = [
         icon: GroupsOutlinedIcon,
         permission: 'organizations:manage',
         children: [
+          {
+            label: 'Organizations',
+            path: '/admin/organizations',
+            icon: GroupsOutlinedIcon,
+            permission: 'organizations:manage',
+          },
           { label: 'Users', path: '/admin/users', icon: GroupsOutlinedIcon, permission: 'users:manage' },
           {
             label: 'Migration',
@@ -91,6 +97,12 @@ export const adminNavigation: NavSection[] = [
         permission: 'permissions:manage',
         children: [
           {
+            label: 'Permissions',
+            path: '/admin/permissions',
+            icon: AdminPanelSettingsOutlinedIcon,
+            permission: 'permissions:manage',
+          },
+          {
             label: 'Workload identities',
             path: '/admin/workloads',
             icon: KeyOutlinedIcon,
@@ -110,6 +122,12 @@ export const adminNavigation: NavSection[] = [
         icon: AutoAwesomeOutlinedIcon,
         permission: 'assets:manage',
         children: [
+          {
+            label: 'Asset insights',
+            path: '/admin/assets/insights',
+            icon: AutoAwesomeOutlinedIcon,
+            permission: 'assets:manage',
+          },
           {
             label: 'Enterprise assets',
             path: '/admin/assets/catalog',
@@ -162,6 +180,7 @@ export const adminNavigation: NavSection[] = [
         icon: PaidOutlinedIcon,
         permission: 'costs:read',
         children: [
+          { label: 'Costs', path: '/admin/costs', icon: PaidOutlinedIcon, permission: 'costs:read' },
           { label: 'Budgets', path: '/admin/budgets', icon: QueryStatsOutlinedIcon, permission: 'budgets:manage' },
         ],
       },
@@ -171,6 +190,7 @@ export const adminNavigation: NavSection[] = [
         icon: SpeedOutlinedIcon,
         permission: 'quotas:manage',
         children: [
+          { label: 'Quotas', path: '/admin/quotas', icon: SpeedOutlinedIcon, permission: 'quotas:manage' },
           {
             label: 'Rate limits',
             path: '/admin/rate-limits',
@@ -185,6 +205,12 @@ export const adminNavigation: NavSection[] = [
         icon: SecurityOutlinedIcon,
         permission: 'security:read',
         children: [
+          {
+            label: 'Security center',
+            path: '/admin/security',
+            icon: SecurityOutlinedIcon,
+            permission: 'security:read',
+          },
           {
             label: 'Retention & deletion',
             path: '/admin/retention',
@@ -265,11 +291,17 @@ export const employeeNavigation: NavSection[] = [
         permission: 'personal-suppliers:write',
       },
       {
-        label: 'Usage records',
+        label: 'Usage & approvals',
         path: '/employee/usage',
         icon: InsightsOutlinedIcon,
         permission: 'usage:read-self',
         children: [
+          {
+            label: 'Usage records',
+            path: '/employee/usage',
+            icon: InsightsOutlinedIcon,
+            permission: 'usage:read-self',
+          },
           {
             label: 'Approval events',
             path: '/employee/approval-events',
@@ -284,6 +316,12 @@ export const employeeNavigation: NavSection[] = [
         icon: PaidOutlinedIcon,
         permission: 'quotas:read-self',
         children: [
+          {
+            label: 'Quotas',
+            path: '/employee/quotas',
+            icon: PaidOutlinedIcon,
+            permission: 'quotas:read-self',
+          },
           {
             label: 'Cost details',
             path: '/employee/costs',
@@ -304,7 +342,7 @@ export const employeeNavigation: NavSection[] = [
 ]
 
 export function flattenNavigation(sections: NavSection[]): NavItem[] {
-  return sections.flatMap((section) => section.items.flatMap((item) => [item, ...(item.children ?? [])]))
+  return sections.flatMap((section) => section.items.flatMap((item) => (item.children?.length ? item.children : [item])))
 }
 
 export function findNavigationItem(sections: NavSection[], pathname: string) {
