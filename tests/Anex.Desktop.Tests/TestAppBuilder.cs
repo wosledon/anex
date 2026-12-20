@@ -12,6 +12,9 @@
 using Avalonia;
 using Avalonia.Headless;
 
+[assembly: AvaloniaTestApplication(typeof(global::Anex.Desktop.Tests.TestAppBuilder))]
+[assembly: AvaloniaTestIsolation(AvaloniaTestIsolationLevel.PerAssembly)]
+
 namespace Anex.Desktop.Tests;
 
 public static class TestAppBuilder

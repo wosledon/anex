@@ -150,15 +150,14 @@ public sealed class ShellViewModelTests
             browser ?? new FakeBrowserService(),
             new Uri("https://anex.corp.example"));
 
-    private static async Task RunHeadless(Func<Task> action)
-    {
-        using var session = HeadlessUnitTestSession.StartNew(typeof(TestAppBuilder), AvaloniaTestIsolationLevel.PerTest);
-        await session.Dispatch(async () =>
+    private static readonly HeadlessUnitTestSession Session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(ShellViewModelTests).Assembly);
+
+    private static Task RunHeadless(Func<Task> action) =>
+        Session.Dispatch(async () =>
         {
             await action();
             return true;
         }, CancellationToken.None);
-    }
 
     private sealed class FakeTokenService : ITokenService
     {
