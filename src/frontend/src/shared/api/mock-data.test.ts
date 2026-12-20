@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { describe, expect, it } from 'vitest'
 import { getMockResponse } from './mock-data'
@@ -58,6 +59,20 @@ describe('mock API fixture coverage', () => {
     const result = getMockResponse<Record<string, unknown>>(path)
     expect(result).toBeDefined()
     expect(Object.keys(result).length).toBeGreaterThan(0)
+  })
+
+  it('builds overview fixtures for each requested time range', () => {
+    const today = getMockResponse<{ trend: { requests: number }[] }>('/api/v1/admin/overview?range=today')
+    const week = getMockResponse<{ trend: { requests: number }[] }>('/api/v1/admin/overview?range=7d')
+    const month = getMockResponse<{ trend: { requests: number }[] }>('/api/v1/admin/overview?range=30d')
+    const explicitWindow = getMockResponse<{ trend: { label: string }[] }>(
+      '/api/v1/admin/overview?from=2026-12-13T00%3A00%3A00Z&to=2026-12-20T00%3A00%3A00Z',
+    )
+
+    expect(today.trend).toHaveLength(1)
+    expect(week.trend).toHaveLength(7)
+    expect(month.trend).toHaveLength(30)
+    expect(explicitWindow.trend.at(-1)?.label).toBe('20 Dec')
   })
 
   it('returns route simulation results and mutation acknowledgements', () => {
