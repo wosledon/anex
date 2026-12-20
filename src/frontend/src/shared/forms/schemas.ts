@@ -20,7 +20,7 @@ export const supplierSchema = z.object({
   protocol: z.enum(['openai', 'openai-responses', 'anthropic']),
   endpoint: z.string().url('Enter a valid HTTPS endpoint.'),
   region: z.string().trim().min(1, 'Enter a region.'),
-  credential: z.string().min(8, 'Enter a credential or managed reference.').optional(),
+  credential: z.union([z.string().min(8, 'Enter at least 8 characters.'), z.literal('')]).optional(),
 })
 
 export const personalSupplierSchema = supplierSchema.extend({
@@ -111,7 +111,16 @@ export const modelSchema = z.object({
   status: z.enum(['active', 'maintenance', 'disabled']),
 })
 
+export const supplierModelSchema = supplierSchema
+  .omit({ protocol: true })
+  .extend({
+    supplierProtocol: supplierSchema.shape.protocol,
+    modelName: modelSchema.shape.name,
+  })
+  .extend(modelSchema.omit({ supplierId: true, name: true }).shape)
+
 export type SupplierFormValues = z.infer<typeof supplierSchema>
+export type SupplierModelFormValues = z.infer<typeof supplierModelSchema>
 export type ModelFormValues = z.infer<typeof modelSchema>
 export type PersonalSupplierFormValues = z.infer<typeof personalSupplierSchema>
 export type PersonalRouteFormValues = z.infer<typeof personalRouteSchema>

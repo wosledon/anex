@@ -75,6 +75,10 @@ type ModelWire = Omit<
   successRate?: number | null
   averageLatencyMilliseconds?: number | null
 }
+type ModelDetailWire = {
+  model: ModelWire
+  prices: Schema['ModelPrice'][]
+}
 type CallWire = {
   id: string
   traceId: string
@@ -360,20 +364,21 @@ function mapSupplier(value: SupplierWire): SupplierView {
   }
 }
 
-function mapModel(value: ModelWire): ModelView {
+function mapModel(value: ModelWire, detail?: ModelDetailWire | null): ModelView {
   references.models.set(value.id, value.logicalName)
+  const price = detail?.prices[0]
   return {
     id: value.id,
     name: value.logicalName,
-    code: value.logicalName,
+    code: value.upstreamModelId,
     supplierId: value.supplierId,
     supplierName: name(references.suppliers, value.supplierId),
     protocol: protocol(value.protocol),
     capabilities: capabilities(value.capabilities),
     contextLength: numeric(value.capabilities.contextWindow),
-    inputPrice: 0,
-    outputPrice: 0,
-    currency: 'CNY',
+    inputPrice: numeric(price?.inputPerMillionTokens),
+    outputPrice: numeric(price?.outputPerMillionTokens),
+    currency: text(price?.currency, 'CNY'),
     health: 'healthy',
     successRate: percentValue(value.successRate, 100),
     latency: numeric(value.averageLatencyMilliseconds),
@@ -1172,9 +1177,20 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
     case '/api/v1/admin/suppliers':
       adapted = { items: items<SupplierWire>(payload).map(mapSupplier), total: numeric(record(payload).totalCount) }
       break
-    case '/api/v1/admin/models':
-      adapted = { items: items<ModelWire>(payload).map(mapModel), total: numeric(record(payload).totalCount) }
+    case '/api/v1/admin/models': {
+      await ensureReferences(request)
+      const modelItems = items<ModelWire>(payload)
+      const details = await Promise.all(
+        modelItems.map((model) =>
+          request<ModelDetailWire>(`/api/v1/admin/models/${model.id}`).catch(() => null),
+        ),
+      )
+      adapted = {
+        items: modelItems.map((model, index) => mapModel(model, details[index])),
+        total: numeric(record(payload).totalCount),
+      }
       break
+    }
     case '/api/v1/admin/calls':
       await ensureReferences(request)
       adapted = { items: items<CallWire>(payload).map(mapCall), total: numeric(record(payload).totalCount) }

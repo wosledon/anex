@@ -54,6 +54,21 @@ const request = async <T>(path: string): Promise<T> => {
       ],
     } as T
   if (path === '/api/v1/admin/models') return { items: [] } as T
+  if (path === '/api/v1/admin/models/model-1')
+    return {
+      model: {},
+      prices: [
+        {
+          id: 'price-1',
+          modelId: 'model-1',
+          inputPerMillionTokens: 2.5,
+          outputPerMillionTokens: 10,
+          cachedInputPerMillionTokens: null,
+          currency: 'USD',
+          effectiveFrom: '2026-12-20T00:00:00Z',
+        },
+      ],
+    } as T
   if (path === '/api/v1/admin/organizations')
     return {
       items: [{ id: 'org-1', name: 'Engineering', status: 'active', memberCount: 10, descendantMemberCount: 10 }],
@@ -399,7 +414,7 @@ describe('live API adapters', () => {
             {
               id: 'model-1',
               logicalName: 'aurora',
-              upstreamModelId: 'aurora',
+              upstreamModelId: 'aurora-upstream',
               supplierId: 'sup-1',
               protocol: 'openAiResponses',
               capabilities,
@@ -411,7 +426,19 @@ describe('live API adapters', () => {
         },
         request,
       ),
-    ).resolves.toMatchObject({ items: [{ name: 'aurora', supplierName: 'Northstar', successRate: 99 }] })
+    ).resolves.toMatchObject({
+      items: [
+        {
+          name: 'aurora',
+          code: 'aurora-upstream',
+          supplierName: 'Northstar',
+          successRate: 99,
+          inputPrice: 2.5,
+          outputPrice: 10,
+          currency: 'USD',
+        },
+      ],
+    })
     await expect(
       adaptLiveResponse<unknown>(
         '/api/v1/admin/organizations',
