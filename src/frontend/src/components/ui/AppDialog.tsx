@@ -9,7 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import Dialog, { type DialogProps } from '@mui/material/Dialog'
 import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
@@ -27,16 +27,34 @@ export type AppDialogProps = Omit<DialogProps, 'title' | 'children'> & {
 
 export function AppDialog({ title, description, children, actions, onClose, ...props }: AppDialogProps) {
   const { t } = useI18n()
+  const titleId = useId()
+  const descriptionId = useId()
   return (
-    <Dialog {...props} onClose={onClose} aria-labelledby="app-dialog-title" aria-describedby={description ? 'app-dialog-description' : undefined}>
-      <DialogTitle id="app-dialog-title">
+    <Dialog
+      {...props}
+      onClose={onClose}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
+    >
+      <DialogTitle id={titleId} sx={{ pr: 6 }}>
         {t(title)}
-        <IconButton aria-label={t('Close')} onClick={() => onClose?.({}, 'escapeKeyDown')} sx={{ position: 'absolute', right: 12, top: 12 }}>
+        <IconButton
+          aria-label={t('Close')}
+          onClick={() => onClose?.({}, 'escapeKeyDown')}
+          sx={{ position: 'absolute', right: 12, top: 12 }}
+        >
           <CloseIcon fontSize="small" />
         </IconButton>
       </DialogTitle>
-      {description ? <DialogContent><p id="app-dialog-description">{t(description)}</p>{children}</DialogContent> : <DialogContent>{children}</DialogContent>}
-      {actions ? <DialogActions>{actions}</DialogActions> : null}
+      <DialogContent sx={{ px: 3, pb: description ? 1 : 3 }}>
+        {description ? (
+          <p id={descriptionId} style={{ marginTop: 0 }}>
+            {t(description)}
+          </p>
+        ) : null}
+        {children}
+      </DialogContent>
+      {actions ? <DialogActions sx={{ px: 3, pb: 2.5 }}>{actions}</DialogActions> : null}
     </Dialog>
   )
 }

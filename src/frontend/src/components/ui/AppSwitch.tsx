@@ -35,5 +35,13 @@ export const AppSwitch = forwardRef<HTMLButtonElement, AppSwitchProps>(function 
       slotProps={{ input: inputProps }}
     />
   )
-  return label ? <FormControlLabel control={control} label={typeof label === 'string' ? t(label) : label} labelPlacement={labelPlacement} /> : control
+  return label ? (
+    <FormControlLabel
+      control={control}
+      label={typeof label === 'string' ? t(label) : label}
+      labelPlacement={labelPlacement}
+    />
+  ) : (
+    control
+  )
 })

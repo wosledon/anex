@@ -11,14 +11,45 @@
 
 import { AppDialog } from '../../components/ui/AppDialog'
 import { AppButton } from '../../components/ui/AppButton'
+import { useI18n } from '../i18n'
 
-export function ConfirmDialog({ open, title, description, confirmLabel = 'Confirm', tone = 'primary', loading, onConfirm, onClose }: { open: boolean; title: string; description: string; confirmLabel?: string; tone?: 'primary' | 'error'; loading?: boolean; onConfirm: () => void; onClose: () => void }) {
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = 'Confirm',
+  tone = 'primary',
+  loading,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean
+  title: string
+  description: string
+  confirmLabel?: string
+  tone?: 'primary' | 'error'
+  loading?: boolean
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  const { t } = useI18n()
   return (
-    <AppDialog open={open} onClose={onClose} title={title} description={description} maxWidth="xs" actions={
-      <>
-        <AppButton color="inherit" onClick={onClose}>Cancel</AppButton>
-        <AppButton color={tone} variant="contained" loading={loading} onClick={onConfirm}>{confirmLabel}</AppButton>
-      </>
-    } />
+    <AppDialog
+      open={open}
+      onClose={onClose}
+      title={t(title)}
+      description={t(description)}
+      maxWidth="xs"
+      actions={
+        <>
+          <AppButton color="inherit" onClick={onClose}>
+            {t('Cancel')}
+          </AppButton>
+          <AppButton color={tone} variant="contained" loading={loading} onClick={onConfirm}>
+            {t(confirmLabel)}
+          </AppButton>
+        </>
+      }
+    />
   )
 }

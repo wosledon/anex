@@ -31,7 +31,13 @@ export const AppSelect = forwardRef<HTMLDivElement, AppSelectProps>(function App
 ) {
   const { t } = useI18n()
   return (
-    <TextField {...props} ref={ref} select label={typeof props.label === 'string' ? t(props.label) : props.label} helperText={typeof props.helperText === 'string' ? t(props.helperText) : props.helperText}>
+    <TextField
+      {...props}
+      ref={ref}
+      select
+      label={typeof props.label === 'string' ? t(props.label) : props.label}
+      helperText={typeof props.helperText === 'string' ? t(props.helperText) : props.helperText}
+    >
       {placeholder ? (
         <MenuItem value="" disabled>
           {typeof placeholder === 'string' ? t(placeholder) : placeholder}

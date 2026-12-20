@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
@@ -35,6 +36,8 @@ import type { DagNode, OrganizationView, QueryPage, RouteGraphView } from '../..
 import { routePublishRequest, routeSimulationRequest } from '../../shared/api/payloads'
 
 export function RoutingPage() {
+  const { t } = useI18n()
+
   const [nodes, setNodes] = useState<DagNode[]>([])
   const [edges, setEdges] = useState<RouteGraphView['edges']>([])
   const [selected, setSelected] = useState<DagNode | null>(null)
@@ -44,38 +47,112 @@ export function RoutingPage() {
   const [simulation, setSimulation] = useState<{ path: string[]; final: string; reason: string } | null>(null)
   const [autoHealthCheck, setAutoHealthCheck] = useState(true)
   const { showSnackbar } = useSnackbar()
-  const { data, isLoading, isError, refetch } = useApiQuery<RouteGraphView>(queryKeys.admin('routing'), '/api/v1/admin/routing')
-  const organizations = useApiQuery<QueryPage<OrganizationView>>(queryKeys.admin('organizations'), '/api/v1/admin/organizations')
-  const publish = useApiMutation<ReturnType<typeof routePublishRequest> & { id: string }>({ path: (body) => `/api/v1/admin/routing/${(body as { id?: string }).id}/publish`, method: 'POST', invalidate: [queryKeys.admin('routing')] })
-  const simulate = useApiMutation<ReturnType<typeof routeSimulationRequest>, { pathNodeIds: string[]; finalModelId?: string | null; finalSupplierId?: string | null; explanation: string }>({ path: '/api/v1/admin/routing/simulate', method: 'POST' })
-  const simulator = useForm<SimulateRouteFormValues>({ resolver: zodResolver(simulateRouteSchema), defaultValues: { model: 'aurora-4.1', organization: 'Platform Engineering', tags: 'core,region:cn-east' } })
-  const nodeForm = useForm<{ kind: DagNode['kind']; label: string; subtitle: string }>({ defaultValues: { kind: 'model', label: '', subtitle: '' } })
-  const issues = useMemo(() => validateDag(nodes.length ? nodes : data?.nodes ?? [], edges.length ? edges : data?.edges ?? []), [nodes, edges, data])
+  const { data, isLoading, isError, refetch } = useApiQuery<RouteGraphView>(
+    queryKeys.admin('routing'),
+    '/api/v1/admin/routing',
+  )
+  const organizations = useApiQuery<QueryPage<OrganizationView>>(
+    queryKeys.admin('organizations'),
+    '/api/v1/admin/organizations',
+  )
+  const publish = useApiMutation<ReturnType<typeof routePublishRequest> & { id: string }>({
+    path: (body) => `/api/v1/admin/routing/${(body as { id?: string }).id}/publish`,
+    method: 'POST',
+    invalidate: [queryKeys.admin('routing')],
+  })
+  const simulate = useApiMutation<
+    ReturnType<typeof routeSimulationRequest>,
+    { pathNodeIds: string[]; finalModelId?: string | null; finalSupplierId?: string | null; explanation: string }
+  >({ path: '/api/v1/admin/routing/simulate', method: 'POST' })
+  const simulator = useForm<SimulateRouteFormValues>({
+    resolver: zodResolver(simulateRouteSchema),
+    defaultValues: { model: 'aurora-4.1', organization: 'Platform Engineering', tags: 'core,region:cn-east' },
+  })
+  const nodeForm = useForm<{ kind: DagNode['kind']; label: string; subtitle: string }>({
+    defaultValues: { kind: 'model', label: '', subtitle: '' },
+  })
+  const issues = useMemo(
+    () => validateDag(nodes.length ? nodes : (data?.nodes ?? []), edges.length ? edges : (data?.edges ?? [])),
+    [nodes, edges, data],
+  )
 
-  const activeNodes = nodes.length ? nodes : data?.nodes ?? []
-  const activeEdges = edges.length ? edges : data?.edges ?? []
+  const activeNodes = nodes.length ? nodes : (data?.nodes ?? [])
+  const activeEdges = edges.length ? edges : (data?.edges ?? [])
 
   const addNode = (values: { kind: DagNode['kind']; label: string; subtitle: string }) => {
     const id = `${values.kind}-${activeNodes.length + 1}-${values.label.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`
-    const node: DagNode = { id, kind: values.kind, label: values.label, subtitle: values.subtitle, status: 'active', metric: 'new' }
+    const node: DagNode = {
+      id,
+      kind: values.kind,
+      label: values.label,
+      subtitle: values.subtitle,
+      status: 'active',
+      metric: 'new',
+    }
     setNodes([...activeNodes, node])
     setEdges([...activeEdges, { id: `edge-${id}`, source: selected?.id ?? 'gateway', target: id, weight: 50 }])
     setAddOpen(false)
     nodeForm.reset()
-    showSnackbar(`${values.kind[0].toUpperCase()}${values.kind.slice(1)} node added. Review and validate before publishing.`)
+    showSnackbar(
+      t('{kind} node added. Review and validate before publishing.', {
+        kind: `${values.kind[0].toUpperCase()}${values.kind.slice(1)}`,
+      }),
+    )
   }
 
   return (
     <>
-      <PageHeader title="Routing & reliability" description="Edit the complete enterprise topology, validate decisions and simulate a request before publishing." meta={<Stack direction="row" spacing={1} alignItems="center"><StatusChip label={data?.published ? 'Published' : 'Draft'} /><Typography variant="caption" color="text.secondary">Version {data?.version ?? '—'}</Typography></Stack>} actions={
-        <>
-          <AppButton variant="outlined" onClick={() => setAddOpen(true)}>Add node</AppButton>
-          <AppButton variant="outlined" onClick={() => { setSimulateOpen(true); setSimulation(null) }}>Simulate request</AppButton>
-          <AppButton variant="outlined" onClick={() => { const result = validateDag(activeNodes, activeEdges); showSnackbar(result.length ? result[0].message : 'Route graph is valid and ready to publish.', result.length ? 'error' : 'success') }}>Validate</AppButton>
-          <AppButton variant="contained" onClick={() => setPublishOpen(true)}>Publish</AppButton>
-        </>
-      } />
-      {isLoading ? <LoadingState label="Loading route graph…" /> : isError || !data ? <ErrorState onRetry={() => void refetch()} /> : (
+      <PageHeader
+        title={t('Routing & reliability')}
+        description={t(
+          'Edit the complete enterprise topology, validate decisions and simulate a request before publishing.',
+        )}
+        meta={
+          <Stack direction="row" spacing={1} alignItems="center">
+            <StatusChip label={data?.published ? t('Published') : t('Draft')} />
+            <Typography variant="caption" color="text.secondary">
+              {t('Version')}
+              {data?.version ?? '—'}
+            </Typography>
+          </Stack>
+        }
+        actions={
+          <>
+            <AppButton variant="outlined" onClick={() => setAddOpen(true)}>
+              {t('Add node')}
+            </AppButton>
+            <AppButton
+              variant="outlined"
+              onClick={() => {
+                setSimulateOpen(true)
+                setSimulation(null)
+              }}
+            >
+              {t('Simulate request')}
+            </AppButton>
+            <AppButton
+              variant="outlined"
+              onClick={() => {
+                const result = validateDag(activeNodes, activeEdges)
+                showSnackbar(
+                  result.length ? result[0].message : 'Route graph is valid and ready to publish.',
+                  result.length ? 'error' : 'success',
+                )
+              }}
+            >
+              {t('Validate')}
+            </AppButton>
+            <AppButton variant="contained" onClick={() => setPublishOpen(true)}>
+              {t('Publish')}
+            </AppButton>
+          </>
+        }
+      />
+      {isLoading ? (
+        <LoadingState label={t('Loading route graph…')} />
+      ) : isError || !data ? (
+        <ErrorState onRetry={() => void refetch()} />
+      ) : (
         <RouteDag
           nodes={activeNodes}
           edges={activeEdges}
@@ -85,53 +162,308 @@ export function RoutingPage() {
           ariaLabel="Enterprise route DAG editor"
           overlay={
             <Stack spacing={1.5} sx={{ maxWidth: 780 }}>
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(5, 1fr)' }, bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: 'repeat(2, 1fr)', md: 'repeat(5, 1fr)' },
+                  bgcolor: 'background.paper',
+                  border: 1,
+                  borderColor: 'divider',
+                  borderRadius: 1.5,
+                  overflow: 'hidden',
+                }}
+              >
                 {[
                   ['Models', data.metrics.models],
                   ['Strategies', data.metrics.strategies],
-                  ['Healthy upstreams', `${data.metrics.healthyUpstreams}/${data.nodes.filter((node) => node.kind === 'supplier').length}`],
+                  [
+                    'Healthy upstreams',
+                    `${data.metrics.healthyUpstreams}/${data.nodes.filter((node) => node.kind === 'supplier').length}`,
+                  ],
                   ['Success rate', `${data.metrics.successRate}%`],
                   ['Failovers today', data.metrics.failovers],
-                ].map(([label, value]) => <Box key={String(label)} sx={{ p: 1.25, borderRight: 1, borderColor: 'divider' }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="h4">{value}</Typography></Box>)}
+                ].map(([label, value]) => (
+                  <Box key={String(label)} sx={{ p: 1.25, borderRight: 1, borderColor: 'divider' }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {label}
+                    </Typography>
+                    <Typography variant="h4">{value}</Typography>
+                  </Box>
+                ))}
               </Box>
-              <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1.5, p: 1.5, display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-                <Typography variant="body2" fontWeight={600}>Reliability</Typography>
-                <AppSelect label="Retries" value={String(data.reliability.retries)} onChange={() => undefined} options={['0', '1', '2', '3'].map((value) => ({ value, label: value }))} sx={{ width: 90 }} />
-                <AppTextField label="Connect timeout (s)" value={data.reliability.connectionTimeout} type="number" onChange={() => undefined} sx={{ width: 150 }} />
-                <AppTextField label="First token (s)" value={data.reliability.firstTokenTimeout} type="number" onChange={() => undefined} sx={{ width: 140 }} />
-                <AppSwitch checked={autoHealthCheck} onChange={setAutoHealthCheck} label="Auto health checks" />
-                <Typography variant="caption" color="text.secondary">Circuit breaker {data.reliability.circuitBreaker}% · {data.reliability.degradation}</Typography>
+              <Box
+                sx={{
+                  bgcolor: 'background.paper',
+                  border: 1,
+                  borderColor: 'divider',
+                  borderRadius: 1.5,
+                  p: 1.5,
+                  display: 'flex',
+                  gap: 2,
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                }}
+              >
+                <Typography variant="body2" fontWeight={600}>
+                  {t('Reliability')}
+                </Typography>
+                <AppSelect
+                  label={t('Retries')}
+                  value={String(data.reliability.retries)}
+                  onChange={() => undefined}
+                  options={['0', '1', '2', '3'].map((value) => ({ value, label: value }))}
+                  sx={{ width: 90 }}
+                />
+                <AppTextField
+                  label={t('Connect timeout (s)')}
+                  value={data.reliability.connectionTimeout}
+                  type="number"
+                  onChange={() => undefined}
+                  sx={{ width: 150 }}
+                />
+                <AppTextField
+                  label={t('First token (s)')}
+                  value={data.reliability.firstTokenTimeout}
+                  type="number"
+                  onChange={() => undefined}
+                  sx={{ width: 140 }}
+                />
+                <AppSwitch checked={autoHealthCheck} onChange={setAutoHealthCheck} label={t('Auto health checks')} />
+                <Typography variant="caption" color="text.secondary">
+                  {t('Circuit breaker')}
+                  {data.reliability.circuitBreaker}% · {data.reliability.degradation}
+                </Typography>
               </Box>
-              {selected ? <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'primary.main', borderRadius: 1.5, p: 1.5, maxWidth: 420 }}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="h4">{selected.label}</Typography><StatusChip label={selected.status ?? 'active'} variant="outlined" /></Stack>
-                <Typography variant="body2" color="text.secondary">{selected.subtitle}</Typography>
-                <Divider sx={{ my: 1 }} />
-                <Stack direction="row" spacing={1}>
-                  <AppButton size="small" onClick={() => showSnackbar('Node inspector opened. Weight, priority and conditions are editable in the configuration release draft.')}>Edit conditions</AppButton>
-                  <AppButton size="small" color="error" onClick={() => { setNodes(activeNodes.filter((node) => node.id !== selected.id)); setEdges(activeEdges.filter((edge) => edge.source !== selected.id && edge.target !== selected.id)); setSelected(null); showSnackbar('Node removed from draft.') }}>Remove</AppButton>
-                </Stack>
-              </Box> : null}
+              {selected ? (
+                <Box
+                  sx={{
+                    bgcolor: 'background.paper',
+                    border: 1,
+                    borderColor: 'primary.main',
+                    borderRadius: 1.5,
+                    p: 1.5,
+                    maxWidth: 420,
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                    <Typography variant="h4">{selected.label}</Typography>
+                    <StatusChip label={selected.status ?? 'active'} variant="outlined" />
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary">
+                    {selected.subtitle}
+                  </Typography>
+                  <Divider sx={{ my: 1 }} />
+                  <Stack direction="row" spacing={1}>
+                    <AppButton
+                      size="small"
+                      onClick={() =>
+                        showSnackbar(
+                          t(
+                            'Node inspector opened. Weight, priority and conditions are editable in the configuration release draft.',
+                          ),
+                        )
+                      }
+                    >
+                      {t('Edit conditions')}
+                    </AppButton>
+                    <AppButton
+                      size="small"
+                      color="error"
+                      onClick={() => {
+                        setNodes(activeNodes.filter((node) => node.id !== selected.id))
+                        setEdges(
+                          activeEdges.filter((edge) => edge.source !== selected.id && edge.target !== selected.id),
+                        )
+                        setSelected(null)
+                        showSnackbar(t('Node removed from draft.'))
+                      }}
+                    >
+                      {t('Remove')}
+                    </AppButton>
+                  </Stack>
+                </Box>
+              ) : null}
             </Stack>
           }
         />
       )}
-      <AppDialog open={addOpen} onClose={() => setAddOpen(false)} title="Add route node" maxWidth="sm" actions={<><AppButton color="inherit" onClick={() => setAddOpen(false)}>Cancel</AppButton><AppButton variant="contained" onClick={nodeForm.handleSubmit(addNode)}>Add node</AppButton></>}>
+      <AppDialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title={t('Add route node')}
+        maxWidth="sm"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setAddOpen(false)}>
+              {t('Cancel')}
+            </AppButton>
+            <AppButton variant="contained" onClick={nodeForm.handleSubmit(addNode)}>
+              {t('Add node')}
+            </AppButton>
+          </>
+        }
+      >
         <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
-          <Controller name="kind" control={nodeForm.control} render={({ field }) => <AppSelect {...field} label="Node type" options={[{ value: 'model', label: 'Public model' }, { value: 'strategy', label: 'Strategy / condition' }, { value: 'supplier', label: 'Supplier / upstream model' }]} />} />
-          <Controller name="label" control={nodeForm.control} render={({ field, fieldState }) => <AppTextField {...field} label="Node label" error={fieldState.invalid} helperText={fieldState.error?.message} autoFocus />} />
-          <Controller name="subtitle" control={nodeForm.control} render={({ field }) => <AppTextField {...field} label="Description" />} />
+          <Controller
+            name="kind"
+            control={nodeForm.control}
+            render={({ field }) => (
+              <AppSelect
+                {...field}
+                label={t('Node type')}
+                options={[
+                  { value: 'model', label: t('Public model') },
+                  { value: 'strategy', label: t('Strategy / condition') },
+                  { value: 'supplier', label: t('Supplier / upstream model') },
+                ]}
+              />
+            )}
+          />
+          <Controller
+            name="label"
+            control={nodeForm.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Node label')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                autoFocus
+              />
+            )}
+          />
+          <Controller
+            name="subtitle"
+            control={nodeForm.control}
+            render={({ field }) => <AppTextField {...field} label={t('Description')} />}
+          />
         </Stack>
       </AppDialog>
-      <AppDialog open={simulateOpen} onClose={() => setSimulateOpen(false)} title="Route simulator" description="Preview the decision path without sending an upstream request." maxWidth="sm" actions={<><AppButton color="inherit" onClick={() => setSimulateOpen(false)}>Close</AppButton><AppButton variant="contained" loading={simulate.isPending} onClick={simulator.handleSubmit(async (values) => { const modelNode = activeNodes.find((node) => node.kind === 'model' && node.label === values.model); const organization = organizations.data?.items.find((item) => item.name === values.organization); if (!modelNode?.modelId || !organization || !data?.routeId) { showSnackbar('Select a model and organization with a published route.', 'error'); return } const result = await simulate.mutateAsync(routeSimulationRequest(values, data.routeId, modelNode.modelId, organization.id)); const path = result.pathNodeIds.map((id) => activeNodes.find((node) => node.id === id)?.label ?? id); setSimulation({ path, final: `${result.finalModelId ?? values.model} @ ${result.finalSupplierId ?? 'resolved upstream'}`, reason: result.explanation }) })}>Run simulation</AppButton></>}>
+      <AppDialog
+        open={simulateOpen}
+        onClose={() => setSimulateOpen(false)}
+        title={t('Route simulator')}
+        description={t('Preview the decision path without sending an upstream request.')}
+        maxWidth="sm"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setSimulateOpen(false)}>
+              {t('Close')}
+            </AppButton>
+            <AppButton
+              variant="contained"
+              loading={simulate.isPending}
+              onClick={simulator.handleSubmit(async (values) => {
+                const modelNode = activeNodes.find((node) => node.kind === 'model' && node.label === values.model)
+                const organization = organizations.data?.items.find((item) => item.name === values.organization)
+                if (!modelNode?.modelId || !organization || !data?.routeId) {
+                  showSnackbar(t('Select a model and organization with a published route.'), 'error')
+                  return
+                }
+                const result = await simulate.mutateAsync(
+                  routeSimulationRequest(values, data.routeId, modelNode.modelId, organization.id),
+                )
+                const path = result.pathNodeIds.map((id) => activeNodes.find((node) => node.id === id)?.label ?? id)
+                setSimulation({
+                  path,
+                  final: `${result.finalModelId ?? values.model} @ ${result.finalSupplierId ?? 'resolved upstream'}`,
+                  reason: result.explanation,
+                })
+              })}
+            >
+              {t('Run simulation')}
+            </AppButton>
+          </>
+        }
+      >
         <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
-          <Controller name="model" control={simulator.control} render={({ field, fieldState }) => <AppSelect {...field} label="Public model" error={fieldState.invalid} helperText={fieldState.error?.message} options={activeNodes.filter((node) => node.kind === 'model').map((node) => ({ value: node.label, label: node.label }))} />} />
-          <Controller name="organization" control={simulator.control} render={({ field, fieldState }) => <AppSelect {...field} label="Request organization" error={fieldState.invalid} helperText={fieldState.error?.message} options={organizations.data?.items.map((item) => ({ value: item.name, label: item.name })) ?? []} />} />
-          <Controller name="tags" control={simulator.control} render={({ field }) => <AppTextField {...field} label="Request tags" helperText="Comma-separated labels, for example core,region:cn-east." />} />
-          {simulation ? <Box sx={{ p: 2, bgcolor: 'background.default', borderRadius: 1.5 }}><Typography variant="h4">Matched path</Typography><Stack direction="row" spacing={1} flexWrap="wrap" sx={{ my: 1 }}>{simulation.path.map((step) => <StatusChip key={step} label={step} tone="info" variant="outlined" />)}</Stack><Typography variant="body2"><strong>Final upstream:</strong> {simulation.final}</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{simulation.reason}</Typography></Box> : null}
+          <Controller
+            name="model"
+            control={simulator.control}
+            render={({ field, fieldState }) => (
+              <AppSelect
+                {...field}
+                label={t('Public model')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                options={activeNodes
+                  .filter((node) => node.kind === 'model')
+                  .map((node) => ({ value: node.label, label: node.label }))}
+              />
+            )}
+          />
+          <Controller
+            name="organization"
+            control={simulator.control}
+            render={({ field, fieldState }) => (
+              <AppSelect
+                {...field}
+                label={t('Request organization')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                options={organizations.data?.items.map((item) => ({ value: item.name, label: item.name })) ?? []}
+              />
+            )}
+          />
+          <Controller
+            name="tags"
+            control={simulator.control}
+            render={({ field }) => (
+              <AppTextField
+                {...field}
+                label={t('Request tags')}
+                helperText={t('Comma-separated labels, for example core,region:cn-east.')}
+              />
+            )}
+          />
+          {simulation ? (
+            <Box sx={{ p: 2, bgcolor: 'background.default', borderRadius: 1.5 }}>
+              <Typography variant="h4">{t('Matched path')}</Typography>
+              <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ my: 1 }}>
+                {simulation.path.map((step) => (
+                  <StatusChip key={step} label={step} tone="info" variant="outlined" />
+                ))}
+              </Stack>
+              <Typography variant="body2">
+                <strong>{t('Final upstream:')}</strong> {simulation.final}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                {simulation.reason}
+              </Typography>
+            </Box>
+          ) : null}
         </Stack>
       </AppDialog>
-      <ConfirmDialog open={publishOpen} onClose={() => setPublishOpen(false)} title="Publish route graph?" description={`Version ${data?.version ?? 'draft'} will be validated, audited and released to the configured scope. You can roll back from Config releases.`} confirmLabel="Publish graph" loading={publish.isPending} onConfirm={async () => { if (!data?.routeId) { showSnackbar('No published route is available to version.', 'error'); return } await publish.mutateAsync({ id: data.routeId, ...routePublishRequest(Number(data.version.replace('v', '')) || 0) }); setPublishOpen(false); showSnackbar('Route graph published.') }} />
-      {issues.length ? <Box sx={{ mt: 2 }}><Typography variant="body2" color="error.main">{issues[0].message}</Typography></Box> : null}
+      <ConfirmDialog
+        open={publishOpen}
+        onClose={() => setPublishOpen(false)}
+        title={t('Publish route graph?')}
+        description={t(
+          'Version {version} will be validated, audited and released to the configured scope. You can roll back from Config releases.',
+          { version: data?.version ?? t('Draft') },
+        )}
+        confirmLabel={t('Publish graph')}
+        loading={publish.isPending}
+        onConfirm={async () => {
+          if (!data?.routeId) {
+            showSnackbar(t('No published route is available to version.'), 'error')
+            return
+          }
+          await publish.mutateAsync({
+            id: data.routeId,
+            ...routePublishRequest(Number(data.version.replace('v', '')) || 0),
+          })
+          setPublishOpen(false)
+          showSnackbar(t('Route graph published.'))
+        }}
+      />
+      {issues.length ? (
+        <Box sx={{ mt: 2 }}>
+          <Typography variant="body2" color="error.main">
+            {issues[0].message}
+          </Typography>
+        </Box>
+      ) : null}
     </>
   )
 }

@@ -103,7 +103,13 @@ export type RouteGraphView = {
   version: string
   published: boolean
   metrics: { models: number; strategies: number; healthyUpstreams: number; successRate: number; failovers: number }
-  reliability: { retries: number; connectionTimeout: number; firstTokenTimeout: number; circuitBreaker: number; degradation: string }
+  reliability: {
+    retries: number
+    connectionTimeout: number
+    firstTokenTimeout: number
+    circuitBreaker: number
+    degradation: string
+  }
 }
 
 export type PersonalRouteView = {
@@ -319,7 +325,13 @@ export type EmployeeOverviewView = {
   name: string
   organization: string
   session: { client: string; device: string; status: string }
-  workspace: { name: string; projectCode: string; lastSeen: string; status: 'healthy' | 'missing' | 'stale'; reportedPath: boolean }
+  workspace: {
+    name: string
+    projectCode: string
+    lastSeen: string
+    status: 'healthy' | 'missing' | 'stale'
+    reportedPath: boolean
+  }
   metrics: { tokensToday: number; costToday: number; budgetRemaining: number; availableModels: number }
   recent: { resource: string; type: string; occurredAt: string; traceId: string }[]
   favoriteModels: { code: string; name: string }[]

@@ -11,6 +11,7 @@
 // limitations under the License.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { zhExtra } from './zh-extra'
 
 export type Locale = 'en' | 'zh-CN'
 
@@ -22,6 +23,16 @@ type I18nContextValue = {
 
 const I18nContext = createContext<I18nContextValue>({ locale: 'en', setLocale: () => undefined, t: (source) => source })
 const LOCALE_KEY = 'anex.locale'
+let activeLocale: Locale =
+  typeof localStorage !== 'undefined' && localStorage.getItem('anex.locale') === 'zh-CN' ? 'zh-CN' : 'en'
+
+export function getLocale(): Locale {
+  return activeLocale
+}
+
+export function localeTag(locale: Locale = activeLocale) {
+  return locale === 'zh-CN' ? 'zh-CN' : 'en-US'
+}
 
 const zh: Record<string, string> = {
   Workbench: '工作台',
@@ -99,9 +110,12 @@ const zh: Record<string, string> = {
   'Good afternoon': '下午好',
   'Sign in to Anex': '登录 Anex',
   'One signal desk for enterprise AI.': '一个统一的企业 AI 信号台。',
-  'Trace every request, govern every route and keep personal workspaces private.': '追踪每次请求，治理每条路由，并保护个人工作区隐私。',
-  'Use your company identity. MFA and conditional access stay with your identity provider.': '使用公司身份登录。MFA 和条件访问由身份提供商负责。',
-  'Demo sessions use local mock data. Configure OIDC and live API variables to connect your deployment.': '演示会话使用本地模拟数据。配置 OIDC 和实时 API 变量即可连接部署。',
+  'Trace every request, govern every route and keep personal workspaces private.':
+    '追踪每次请求，治理每条路由，并保护个人工作区隐私。',
+  'Use your company identity. MFA and conditional access stay with your identity provider.':
+    '使用公司身份登录。MFA 和条件访问由身份提供商负责。',
+  'Demo sessions use local mock data. Configure OIDC and live API variables to connect your deployment.':
+    '演示会话使用本地模拟数据。配置 OIDC 和实时 API 变量即可连接部署。',
   'Continue with company SSO': '使用公司单点登录',
   'Development admin sign-in': '开发管理员登录',
   'Development employee sign-in': '开发员工登录',
@@ -260,7 +274,7 @@ const zh: Record<string, string> = {
   Capabilities: '能力',
   'Input price': '输入价格',
   'Output price': '输出价格',
-  'Search': '搜索',
+  Search: '搜索',
   'Actor, trace, model or supplier': '调用方、Trace、模型或供应商',
   'Resource or Trace ID': '资源或 Trace ID',
   'Model, capability or use case': '模型、能力或用途',
@@ -349,7 +363,14 @@ const zh: Record<string, string> = {
 
 function interpolate(template: string, variables?: Record<string, string | number>) {
   if (!variables) return template
-  return Object.entries(variables).reduce((result, [key, value]) => result.replaceAll(`{${key}}`, String(value)), template)
+  return Object.entries(variables).reduce(
+    (result, [key, value]) => result.replaceAll(`{${key}}`, String(value)),
+    template,
+  )
+}
+
+export function translate(source: string, locale: Locale = activeLocale, variables?: Record<string, string | number>) {
+  return interpolate(locale === 'zh-CN' ? (zh[source] ?? zhExtra[source] ?? source) : source, variables)
 }
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
@@ -359,12 +380,23 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   })
 
   useEffect(() => {
+    activeLocale = locale
     localStorage.setItem(LOCALE_KEY, locale)
-    document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en'
+    document.documentElement.lang = locale
+    document.title = translate('Enterprise AI operations console', locale)
+    document
+      .querySelector('meta[name="description"]')
+      ?.setAttribute('content', translate('One signal desk for enterprise AI.', locale))
   }, [locale])
 
-  const setLocale = useCallback((next: Locale) => setLocaleState(next), [])
-  const t = useCallback((source: string, variables?: Record<string, string | number>) => interpolate(locale === 'zh-CN' ? zh[source] ?? source : source, variables), [locale])
+  const setLocale = useCallback((next: Locale) => {
+    activeLocale = next
+    setLocaleState(next)
+  }, [])
+  const t = useCallback(
+    (source: string, variables?: Record<string, string | number>) => translate(source, locale, variables),
+    [locale],
+  )
   const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t])
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }

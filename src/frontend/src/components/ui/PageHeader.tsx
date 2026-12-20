@@ -25,13 +25,35 @@ export type PageHeaderProps = {
 export function PageHeader({ title, description, actions, meta }: PageHeaderProps) {
   const { t } = useI18n()
   return (
-    <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'flex-start' }} spacing={2} sx={{ mb: 3 }}>
-      <Box>
-        <Typography variant="h1" component="h1">{t(title)}</Typography>
-        {description ? <Typography color="text.secondary" sx={{ mt: 1, maxWidth: 760 }}>{t(description)}</Typography> : null}
+    <Stack
+      direction={{ xs: 'column', md: 'row' }}
+      justifyContent="space-between"
+      alignItems={{ md: 'flex-start' }}
+      spacing={2}
+      sx={{ mb: { xs: 2.5, md: 3.5 } }}
+    >
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography variant="h1" component="h1">
+          {t(title)}
+        </Typography>
+        {description ? (
+          <Typography color="text.secondary" sx={{ mt: 1, maxWidth: 760 }}>
+            {t(description)}
+          </Typography>
+        ) : null}
         {meta ? <Box sx={{ mt: 1.5 }}>{meta}</Box> : null}
       </Box>
-      {actions ? <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end">{actions}</Stack> : null}
+      {actions ? (
+        <Stack
+          direction="row"
+          spacing={1}
+          flexWrap="wrap"
+          justifyContent={{ xs: 'flex-start', md: 'flex-end' }}
+          sx={{ flexShrink: 0, maxWidth: '100%' }}
+        >
+          {actions}
+        </Stack>
+      ) : null}
     </Stack>
   )
 }

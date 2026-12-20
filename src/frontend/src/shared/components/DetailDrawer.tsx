@@ -18,19 +18,51 @@ import Stack from '@mui/material/Stack'
 import CloseIcon from '@mui/icons-material/Close'
 import { useI18n } from '../i18n'
 
-export function DetailDrawer({ open, title, subtitle, onClose, children, actions }: { open: boolean; title: string; subtitle?: string; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+export function DetailDrawer({
+  open,
+  title,
+  subtitle,
+  onClose,
+  children,
+  actions,
+}: {
+  open: boolean
+  title: string
+  subtitle?: string
+  onClose: () => void
+  children: ReactNode
+  actions?: ReactNode
+}) {
   const { t } = useI18n()
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} PaperProps={{ sx: { width: { xs: '100%', sm: 460 }, p: 3 } }} aria-label={title}>
+    <Drawer
+      anchor="right"
+      open={open}
+      onClose={onClose}
+      PaperProps={{ sx: { width: { xs: '100%', sm: 460 }, p: 3 } }}
+      aria-label={t(title)}
+    >
       <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2} sx={{ mb: 3 }}>
         <Box>
-          <Typography variant="h2" component="h2">{t(title)}</Typography>
-          {subtitle ? <Typography color="text.secondary" variant="body2" sx={{ mt: 0.5 }}>{subtitle}</Typography> : null}
+          <Typography variant="h2" component="h2">
+            {t(title)}
+          </Typography>
+          {subtitle ? (
+            <Typography color="text.secondary" variant="body2" sx={{ mt: 0.5 }}>
+              {t(subtitle)}
+            </Typography>
+          ) : null}
         </Box>
-        <IconButton onClick={onClose} aria-label={t('Close')}><CloseIcon /></IconButton>
+        <IconButton onClick={onClose} aria-label={t('Close')}>
+          <CloseIcon />
+        </IconButton>
       </Stack>
       {children}
-      {actions ? <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 4 }}>{actions}</Stack> : null}
+      {actions ? (
+        <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 4 }}>
+          {actions}
+        </Stack>
+      ) : null}
     </Drawer>
   )
 }

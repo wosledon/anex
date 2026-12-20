@@ -30,7 +30,13 @@ const enumString = <T>(value: string) => value as unknown as T
 export function supplierRequest(values: SupplierFormValues): Schema['CreateSupplierRequest'] {
   return {
     name: values.name,
-    protocol: enumString(values.protocol === 'openai' ? 'openAiChatCompletions' : values.protocol === 'openai-responses' ? 'openAiResponses' : 'anthropicMessages'),
+    protocol: enumString(
+      values.protocol === 'openai'
+        ? 'openAiChatCompletions'
+        : values.protocol === 'openai-responses'
+          ? 'openAiResponses'
+          : 'anthropicMessages',
+    ),
     endpoint: values.endpoint,
     region: values.region,
     authenticationMethod: enumString(values.credential ? 'apiKeyHeader' : 'bearerToken'),
@@ -45,7 +51,13 @@ export function modelRequest(values: ModelFormValues): Schema['CreateModelReques
     supplierId: values.supplierId,
     logicalName: values.name,
     upstreamModelId: values.code,
-    protocol: enumString(values.protocol === 'openai' ? 'openAiChatCompletions' : values.protocol === 'openai-responses' ? 'openAiResponses' : 'anthropicMessages'),
+    protocol: enumString(
+      values.protocol === 'openai'
+        ? 'openAiChatCompletions'
+        : values.protocol === 'openai-responses'
+          ? 'openAiResponses'
+          : 'anthropicMessages',
+    ),
     version: null,
     aliases: [],
     capabilities: {
@@ -65,12 +77,29 @@ export function modelRequest(values: ModelFormValues): Schema['CreateModelReques
     },
     status: enumString(values.status),
     description: null,
-    price: { id: '', modelId: '', inputPerMillionTokens: values.inputPrice, outputPerMillionTokens: values.outputPrice, cachedInputPerMillionTokens: null, currency: values.currency, effectiveFrom: new Date().toISOString(), effectiveTo: null, exchangeRateToDefaultCurrency: null },
+    price: {
+      id: '',
+      modelId: '',
+      inputPerMillionTokens: values.inputPrice,
+      outputPerMillionTokens: values.outputPrice,
+      cachedInputPerMillionTokens: null,
+      currency: values.currency,
+      effectiveFrom: new Date().toISOString(),
+      effectiveTo: null,
+      exchangeRateToDefaultCurrency: null,
+    },
   }
 }
 
 export function organizationRequest(values: OrganizationFormValues): Schema['CreateOrganizationNodeRequest'] {
-  return { parentId: values.parentId || null, name: values.name, code: null, managerEmployeeId: values.owner || null, sortOrder: 0, inheritancePolicy: null }
+  return {
+    parentId: values.parentId || null,
+    name: values.name,
+    code: null,
+    managerEmployeeId: values.owner || null,
+    sortOrder: 0,
+    inheritancePolicy: null,
+  }
 }
 
 export function budgetRequest(values: BudgetFormValues): Schema['CreateBudgetRequest'] {
@@ -90,13 +119,27 @@ export function quotaRequest(values: QuotaFormValues): Schema['CreateQuotaReques
     subjectType: 'employee',
     subjectId: values.scope,
     orgNodeId: null,
-    dimension: enumString(values.dimension === 'tokens' ? 'totalTokens' : values.dimension === 'concurrency' ? 'concurrentRequests' : values.dimension),
+    dimension: enumString(
+      values.dimension === 'tokens'
+        ? 'totalTokens'
+        : values.dimension === 'concurrency'
+          ? 'concurrentRequests'
+          : values.dimension,
+    ),
     limit: values.limit,
     currency: null,
     period: enumString(values.period),
     customPeriodStart: null,
     customPeriodEnd: null,
-    overQuotaPolicy: enumString(values.overagePolicy === 'reject' ? 'deny' : values.overagePolicy === 'read-only' ? 'readOnly' : values.overagePolicy === 'notify-and-allow' ? 'notifyThenAllow' : values.overagePolicy),
+    overQuotaPolicy: enumString(
+      values.overagePolicy === 'reject'
+        ? 'deny'
+        : values.overagePolicy === 'read-only'
+          ? 'readOnly'
+          : values.overagePolicy === 'notify-and-allow'
+            ? 'notifyThenAllow'
+            : values.overagePolicy,
+    ),
   }
 }
 
@@ -114,10 +157,20 @@ export function alertRuleRequest(values: AlertRuleFormValues): Schema['CreateAle
   }
 }
 
-export function personalRouteRequest(values: PersonalRouteFormValues, modelId: string, editing = false): Schema['CreatePersonalRouteRequest'] | Schema['UpdatePersonalRouteRequest'] {
+export function personalRouteRequest(
+  values: PersonalRouteFormValues,
+  modelId: string,
+  editing = false,
+): Schema['CreatePersonalRouteRequest'] | Schema['UpdatePersonalRouteRequest'] {
   const common = {
     modelName: values.name,
-    strategy: enumString<Schema['PersonalRouteStrategy']>(values.strategy === 'lowest-cost' ? 'lowestCost' : values.strategy === 'lowest-latency' ? 'lowestLatency' : 'priority'),
+    strategy: enumString<Schema['PersonalRouteStrategy']>(
+      values.strategy === 'lowest-cost'
+        ? 'lowestCost'
+        : values.strategy === 'lowest-latency'
+          ? 'lowestLatency'
+          : 'priority',
+    ),
     primarySupplierId: values.primarySupplierId,
     primaryModelId: values.primaryModel,
     backupSupplierId: values.backupSupplierId || null,
@@ -127,22 +180,37 @@ export function personalRouteRequest(values: PersonalRouteFormValues, modelId: s
   return editing ? common : { ...common, modelId }
 }
 
-export function personalSupplierRequest(values: PersonalSupplierFormValues, editing = false): Schema['CreatePersonalSupplierRequest'] | Schema['UpdatePersonalSupplierRequest'] {
+export function personalSupplierRequest(
+  values: PersonalSupplierFormValues,
+  editing = false,
+): Schema['CreatePersonalSupplierRequest'] | Schema['UpdatePersonalSupplierRequest'] {
   const common = {
     name: values.name,
-    protocol: enumString<Schema['ModelProtocol']>(values.protocol === 'anthropic' ? 'anthropicMessages' : 'openAiChatCompletions'),
+    protocol: enumString<Schema['ModelProtocol']>(
+      values.protocol === 'anthropic' ? 'anthropicMessages' : 'openAiChatCompletions',
+    ),
     endpoint: values.endpoint,
     authenticationMethod: enumString<Schema['SupplierAuthenticationMethod']>('apiKeyHeader'),
     region: values.region || null,
     secret: values.credential || null,
-    models: values.models.map((modelId) => ({ modelId, displayName: modelId, price: null as Schema['PersonalSupplierModel']['price'] })),
+    models: values.models.map((modelId) => ({
+      modelId,
+      displayName: modelId,
+      price: null as Schema['PersonalSupplierModel']['price'],
+    })),
     dataPolicyAccepted: values.dataPolicyAccepted,
   }
-  return editing ? { ...common, status: enumString<Schema['EntityStatus']>(values.enabled ? 'active' : 'inactive') } : common
+  return editing
+    ? { ...common, status: enumString<Schema['EntityStatus']>(values.enabled ? 'active' : 'inactive') }
+    : common
 }
 
 export function userStatusRequest(active: boolean): Schema['SetUserStatusRequest'] {
-  return { status: enumString(active ? 'active' : 'disabled'), reason: active ? null : 'Disabled from administration console', confirmationToken: 'console-confirmed' }
+  return {
+    status: enumString(active ? 'active' : 'disabled'),
+    reason: active ? null : 'Disabled from administration console',
+    confirmationToken: 'console-confirmed',
+  }
 }
 
 export function modelStatusRequest(active: boolean): Schema['SetModelStatusRequest'] {
@@ -157,9 +225,17 @@ export function routePublishRequest(expectedVersion: number): Schema['PublishRou
   return { expectedVersion, confirmationToken: 'console-confirmed', releaseNotes: 'Published from Anex route editor' }
 }
 
-export function routeSimulationRequest(values: SimulateRouteFormValues, routeDefinitionId: string, modelId: string, organizationId: string): Schema['RouteSimulationRequest'] {
+export function routeSimulationRequest(
+  values: SimulateRouteFormValues,
+  routeDefinitionId: string,
+  modelId: string,
+  organizationId: string,
+): Schema['RouteSimulationRequest'] {
   const requestTags: Record<string, string> = {}
-  for (const tag of (values.tags ?? '').split(',').map((item) => item.trim()).filter(Boolean)) {
+  for (const tag of (values.tags ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)) {
     const [key, value = 'true'] = tag.split(':')
     requestTags[key] = value
   }
@@ -168,9 +244,38 @@ export function routeSimulationRequest(values: SimulateRouteFormValues, routeDef
 
 export function settingsRequest(values: SettingsFormValues): Schema['UpdateSystemSettingsRequest'] {
   return {
-    runtime: { internalBaseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:5022', logLevel: values.logLevel, featureFlags: {}, debugMode: false, operatingMode: enumString('normal') },
-    organizationSync: { source: values.syncSource, frequency: values.syncFrequency, scope: 'enterprise', authenticationMethod: 'bearer', credentialReference: null, retryPolicy: 'exponentialBackoff', conflictResolution: enumString('authoritativeSourceWins'), enabled: true },
-    security: { secretProtection: 'dataProtection', retention: { rawPromptRetention: values.promptRetention === 'none' ? 'none' : 'securityEvents', rawResponseRetention: values.promptRetention === 'none' ? 'none' : 'securityEvents', securityContextRetentionDays: values.securityRetentionDays, auditRetentionDays: values.auditRetentionDays, resourceContentRetentionDays: null, zeroDataRetentionPrecedence: true, legalHoldPrecedence: true }, accessTokenMinutes: values.accessTokenMinutes, refreshTokenHours: values.refreshTokenHours, defaultClassification: enumString('internal') },
+    runtime: {
+      internalBaseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:5022',
+      logLevel: values.logLevel,
+      featureFlags: {},
+      debugMode: false,
+      operatingMode: enumString('normal'),
+    },
+    organizationSync: {
+      source: values.syncSource,
+      frequency: values.syncFrequency,
+      scope: 'enterprise',
+      authenticationMethod: 'bearer',
+      credentialReference: null,
+      retryPolicy: 'exponentialBackoff',
+      conflictResolution: enumString('authoritativeSourceWins'),
+      enabled: true,
+    },
+    security: {
+      secretProtection: 'dataProtection',
+      retention: {
+        rawPromptRetention: values.promptRetention === 'none' ? 'none' : 'securityEvents',
+        rawResponseRetention: values.promptRetention === 'none' ? 'none' : 'securityEvents',
+        securityContextRetentionDays: values.securityRetentionDays,
+        auditRetentionDays: values.auditRetentionDays,
+        resourceContentRetentionDays: null,
+        zeroDataRetentionPrecedence: true,
+        legalHoldPrecedence: true,
+      },
+      accessTokenMinutes: values.accessTokenMinutes,
+      refreshTokenHours: values.refreshTokenHours,
+      defaultClassification: enumString('internal'),
+    },
     notifications: { channels: [], defaultRecipientEmployeeIds: [] },
     observability: { enabled: false, otlpEndpoint: null, metricPushIntervalSeconds: 5 },
     keyManagement: { provider: 'none', enabled: false, credentialReference: null, accessPolicy: null },
@@ -180,14 +285,28 @@ export function settingsRequest(values: SettingsFormValues): Schema['UpdateSyste
 }
 
 export function configPublishRequest(configVersionId: string, trafficPercent = 100): Schema['PublishConfigRequest'] {
-  return { configVersionId, target: { organizationNodeIds: [], employeeIds: [], modelIds: [], trafficPercent }, confirmationToken: 'console-confirmed', canaryDurationMinutes: 0 }
+  return {
+    configVersionId,
+    target: { organizationNodeIds: [], employeeIds: [], modelIds: [], trafficPercent },
+    confirmationToken: 'console-confirmed',
+    canaryDurationMinutes: 0,
+  }
 }
 
 export function configRollbackRequest(releaseId: string, targetVersion: number): Schema['RollbackConfigRequest'] {
-  return { releaseId, targetVersion, reason: 'Rolled back from Anex web console', confirmationToken: 'console-confirmed' }
+  return {
+    releaseId,
+    targetVersion,
+    reason: 'Rolled back from Anex web console',
+    confirmationToken: 'console-confirmed',
+  }
 }
 
-export function securityPolicyRequest(input: { name: string; classification?: string; zeroDataRetention?: boolean }): Schema['CreateSecurityPolicyRequest'] {
+export function securityPolicyRequest(input: {
+  name: string
+  classification?: string
+  zeroDataRetention?: boolean
+}): Schema['CreateSecurityPolicyRequest'] {
   return {
     name: input.name,
     orgNodeIds: [],
@@ -204,7 +323,11 @@ export function securityPolicyRequest(input: { name: string; classification?: st
   }
 }
 
-export function legalHoldRequest(resourceType: string, resourceId: string, reason: string): Schema['CreateLegalHoldRequest'] {
+export function legalHoldRequest(
+  resourceType: string,
+  resourceId: string,
+  reason: string,
+): Schema['CreateLegalHoldRequest'] {
   return { resourceType, resourceId, reason, confirmationToken: 'console-confirmed', expiresAt: null }
 }
 
@@ -213,26 +336,73 @@ export function releaseLegalHoldRequest(holdId: string): Schema['ReleaseLegalHol
 }
 
 export function dataDeletionRequest(resourceIds: string[] = []): Schema['DataDeletionRequest'] {
-  return { resourceType: 'security-context', resourceIds, reason: 'Verified deletion from Anex web console', confirmationToken: 'console-confirmed' }
+  return {
+    resourceType: 'security-context',
+    resourceIds,
+    reason: 'Verified deletion from Anex web console',
+    confirmationToken: 'console-confirmed',
+  }
 }
 
 export function complianceRequest(standard: string, period: string): Schema['ComplianceReportRequest'] {
   const year = period.slice(0, 4)
   const quarter = Number(period.slice(1, 2)) || 1
   const startMonth = (quarter - 1) * 3
-  return { standard, periodStart: new Date(Date.UTC(Number(year), startMonth, 1)).toISOString(), periodEnd: new Date(Date.UTC(Number(year), startMonth + 3, 0)).toISOString(), orgNodeIds: [] }
+  return {
+    standard,
+    periodStart: new Date(Date.UTC(Number(year), startMonth, 1)).toISOString(),
+    periodEnd: new Date(Date.UTC(Number(year), startMonth + 3, 0)).toISOString(),
+    orgNodeIds: [],
+  }
 }
 
-export function workloadRequest(input: { name: string; owner: string; organization: string; quota: number }): Schema['CreateWorkloadIdentityRequest'] {
-  return { name: input.name, ownerEmployeeId: input.owner, orgNodeId: input.organization, costAttributionNodeId: input.organization, authenticationMethods: [enumString('mutualTls')], certificateThumbprints: [], quotaId: null }
+export function workloadRequest(input: {
+  name: string
+  owner: string
+  organization: string
+  quota: number
+}): Schema['CreateWorkloadIdentityRequest'] {
+  return {
+    name: input.name,
+    ownerEmployeeId: input.owner,
+    orgNodeId: input.organization,
+    costAttributionNodeId: input.organization,
+    authenticationMethods: [enumString('mutualTls')],
+    certificateThumbprints: [],
+    quotaId: null,
+  }
 }
 
-export function resourceRequest(input: { name: string; id: string; owner: string; version: string; description: string; kind: string }): Schema['CreateResourceRequest'] {
+export function resourceRequest(input: {
+  name: string
+  id: string
+  owner: string
+  version: string
+  description: string
+  kind: string
+}): Schema['CreateResourceRequest'] {
   const type = input.kind === 'mcp' ? 'mcpServer' : input.kind
-  return { type: enumString(type), name: input.name, version: input.version, ownerEmployeeId: null, orgNodeId: input.owner, description: input.description, content: null, contentHash: null, configuration: null, status: enumString('draft') }
+  return {
+    type: enumString(type),
+    name: input.name,
+    version: input.version,
+    ownerEmployeeId: null,
+    orgNodeId: input.owner,
+    description: input.description,
+    content: null,
+    contentHash: null,
+    configuration: null,
+    status: enumString('draft'),
+  }
 }
 
-export function rateLimitRequest(input: { name: string; subjectId: string; dimension: string; limit: number; window: string }): Schema['CreateRateLimitRuleRequest'] {
+export function rateLimitRequest(input: {
+  name: string
+  subjectId: string
+  dimension: string
+  limit: number
+  window: string
+}): Schema['CreateRateLimitRuleRequest'] {
   return {
     name: input.name,
     subjectType: 'employee',

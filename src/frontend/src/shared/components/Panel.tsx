@@ -14,21 +14,76 @@ import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useI18n } from '../i18n'
+import { tokens } from '../../theme/tokens'
 
-export function Panel({ title, description, actions, children, sx, bodySx }: { title?: string; description?: string; actions?: ReactNode; children: ReactNode; sx?: object; bodySx?: object }) {
+export function Panel({
+  title,
+  description,
+  actions,
+  children,
+  sx,
+  bodySx,
+  variant = 'default',
+}: {
+  title?: string
+  description?: string
+  actions?: ReactNode
+  children: ReactNode
+  sx?: object
+  bodySx?: object
+  variant?: 'default' | 'accent' | 'muted'
+}) {
   const { t } = useI18n()
   return (
-    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', overflow: 'hidden', ...sx }}>
+    <Box
+      sx={{
+        border: 1,
+        borderColor: 'divider',
+        borderTop: variant === 'accent' ? 3 : 1,
+        borderTopColor: variant === 'accent' ? 'primary.main' : 'divider',
+        borderRadius: `${tokens.radius.medium}px`,
+        bgcolor: variant === 'muted' ? 'background.default' : 'background.paper',
+        boxShadow: tokens.shadow.card,
+        overflow: 'hidden',
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        ...sx,
+      }}
+    >
       {title || actions ? (
-        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ px: 2.5, py: 2, borderBottom: 1, borderColor: 'divider' }}>
-          <Box>
-            {title ? <Typography variant="h3" component="h2">{t(title)}</Typography> : null}
-            {description ? <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{t(description)}</Typography> : null}
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          justifyContent="space-between"
+          alignItems={{ sm: 'center' }}
+          spacing={1.5}
+          sx={{
+            px: { xs: 2, sm: 2.5 },
+            py: 2,
+            borderBottom: 1,
+            borderColor: 'divider',
+          }}
+        >
+          <Box sx={{ minWidth: 0 }}>
+            {title ? (
+              <Typography variant="h3" component="h2">
+                {t(title)}
+              </Typography>
+            ) : null}
+            {description ? (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, maxWidth: 760 }}>
+                {t(description)}
+              </Typography>
+            ) : null}
           </Box>
-          {actions ? <Stack direction="row" spacing={1} flexWrap="wrap">{actions}</Stack> : null}
+          {actions ? (
+            <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent={{ xs: 'flex-start', sm: 'flex-end' }}>
+              {actions}
+            </Stack>
+          ) : null}
         </Stack>
       ) : null}
-      <Box sx={{ p: bodySx ? undefined : 2.5, ...bodySx }}>{children}</Box>
+      <Box sx={{ p: bodySx ? undefined : { xs: 2, sm: 2.5 }, flexGrow: 1, ...bodySx }}>{children}</Box>
     </Box>
   )
 }

@@ -56,7 +56,9 @@ export const AppCheckboxGroup = forwardRef<HTMLDivElement, AppCheckboxGroupProps
           />
         ))}
       </FormGroup>
-      {helperText ? <FormHelperText>{typeof helperText === 'string' ? t(helperText) : helperText}</FormHelperText> : null}
+      {helperText ? (
+        <FormHelperText>{typeof helperText === 'string' ? t(helperText) : helperText}</FormHelperText>
+      ) : null}
     </FormControl>
   )
 })

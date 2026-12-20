@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -31,26 +32,64 @@ import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { organizationSchema, type OrganizationFormValues } from '../../shared/forms/schemas'
 import { organizationRequest } from '../../shared/api/payloads'
-import { currency, number, percent } from '../../shared/format'
+import { currency, formatDate, number, percent } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type { OrganizationView, QueryPage } from '../../shared/api/view-models'
 
-type OrganizationResponse = QueryPage<OrganizationView> & { syncHistory: { id: string; startedAt: string; trigger: string; status: string; added: number; updated: number; conflicts: number }[] }
+type OrganizationResponse = QueryPage<OrganizationView> & {
+  syncHistory: {
+    id: string
+    startedAt: string
+    trigger: string
+    status: string
+    added: number
+    updated: number
+    conflicts: number
+  }[]
+}
 
 export function OrganizationsPage() {
+  const { t } = useI18n()
+
   const [selectedId, setSelectedId] = useState('org-root')
   const [open, setOpen] = useState(false)
   const { showSnackbar } = useSnackbar()
-  const { data, isLoading, isError, refetch } = useApiQuery<OrganizationResponse>(queryKeys.admin('organizations'), '/api/v1/admin/organizations')
-  const mutation = useApiMutation<ReturnType<typeof organizationRequest>>({ path: '/api/v1/admin/organizations', method: 'POST', invalidate: [queryKeys.admin('organizations')] })
-  const form = useForm<OrganizationFormValues>({ resolver: zodResolver(organizationSchema), defaultValues: { name: '', parentId: 'org-root', owner: '' } })
+  const { data, isLoading, isError, refetch } = useApiQuery<OrganizationResponse>(
+    queryKeys.admin('organizations'),
+    '/api/v1/admin/organizations',
+  )
+  const mutation = useApiMutation<ReturnType<typeof organizationRequest>>({
+    path: '/api/v1/admin/organizations',
+    method: 'POST',
+    invalidate: [queryKeys.admin('organizations')],
+  })
+  const form = useForm<OrganizationFormValues>({
+    resolver: zodResolver(organizationSchema),
+    defaultValues: { name: '', parentId: 'org-root', owner: '' },
+  })
   const selected = data?.items.find((organization) => organization.id === selectedId)
-  const children = useMemo(() => data?.items.filter((organization) => organization.parentId === selectedId) ?? [], [data, selectedId])
+  const children = useMemo(
+    () => data?.items.filter((organization) => organization.parentId === selectedId) ?? [],
+    [data, selectedId],
+  )
 
   const renderNode = (organization: OrganizationView, depth = 0): ReactNode => (
     <Box key={organization.id}>
-      <ListItemButton selected={selectedId === organization.id} onClick={() => setSelectedId(organization.id)} sx={{ pl: 2 + depth * 2, borderRadius: 1 }}>
-        <ListItemText primary={<Stack direction="row" spacing={1} alignItems="center"><Typography variant="body2">{organization.name}</Typography><Typography variant="caption" color="text.secondary">{number(organization.members)}</Typography></Stack>} />
+      <ListItemButton
+        selected={selectedId === organization.id}
+        onClick={() => setSelectedId(organization.id)}
+        sx={{ pl: 2 + depth * 2, borderRadius: 1 }}
+      >
+        <ListItemText
+          primary={
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography variant="body2">{organization.name}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {number(organization.members)}
+              </Typography>
+            </Stack>
+          }
+        />
       </ListItemButton>
       {data?.items.filter((item) => item.parentId === organization.id).map((child) => renderNode(child, depth + 1))}
     </Box>
@@ -58,41 +97,185 @@ export function OrganizationsPage() {
 
   return (
     <>
-      <PageHeader title="Organizations & users" description="Organization nodes are the source of truth for permission inheritance, quota, budget and cost attribution." actions={<><AppButton component={Link} to="/admin/migration" variant="outlined">Migration preview</AppButton><AppButton component={Link} to="/admin/sync" variant="outlined">Directory sync</AppButton><AppButton variant="contained" onClick={() => setOpen(true)}>Add node</AppButton></>} />
-      {isLoading ? <LoadingState /> : isError || !data ? <ErrorState onRetry={() => void refetch()} /> : (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(300px, 0.9fr) minmax(0, 1.6fr)' }, gap: 2.5 }}>
-          <Panel title="Organization tree" description="Select a node to inspect inherited scope and usage.">
-            <List component="div" disablePadding aria-label="Organization tree" sx={{ maxHeight: 650, overflow: 'auto' }}>
-              {data.items.filter((organization) => !organization.parentId).map((organization) => renderNode(organization))}
+      <PageHeader
+        title={t('Organizations & users')}
+        description={t(
+          'Organization nodes are the source of truth for permission inheritance, quota, budget and cost attribution.',
+        )}
+        actions={
+          <>
+            <AppButton component={Link} to="/admin/migration" variant="outlined">
+              {t('Migration preview')}
+            </AppButton>
+            <AppButton component={Link} to="/admin/sync" variant="outlined">
+              {t('Directory sync')}
+            </AppButton>
+            <AppButton variant="contained" onClick={() => setOpen(true)}>
+              {t('Add node')}
+            </AppButton>
+          </>
+        }
+      />
+      {isLoading ? (
+        <LoadingState />
+      ) : isError || !data ? (
+        <ErrorState onRetry={() => void refetch()} />
+      ) : (
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', lg: 'minmax(300px, 0.9fr) minmax(0, 1.6fr)' },
+            gap: 2.5,
+          }}
+        >
+          <Panel title={t('Organization tree')} description={t('Select a node to inspect inherited scope and usage.')}>
+            <List
+              component="div"
+              disablePadding
+              aria-label={t('Organization tree')}
+              sx={{ maxHeight: 650, overflow: 'auto' }}
+            >
+              {data.items
+                .filter((organization) => !organization.parentId)
+                .map((organization) => renderNode(organization))}
             </List>
           </Panel>
           <Stack spacing={2.5}>
-            <Panel title={selected?.name ?? 'Organization details'} description={selected ? `${number(selected.members)} direct members · ${children.length} child nodes` : undefined} actions={<StatusChip label={selected?.status ?? 'active'} />}>
-              {selected ? <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' }, gap: 2.5 }}>
-                {[
-                  ['Tokens today', number(selected.tokensToday)],
-                  ['Estimated cost today', currency.format(selected.costToday)],
-                  ['Monthly budget usage', percent(selected.budgetUsage)],
-                  ['Available models', '14 authorized'],
-                  ['Policy inheritance', 'Parent defaults with node overrides'],
-                  ['Resource scope', `${children.length} descendant nodes`],
-                ].map(([label, value]) => <Box key={label} sx={{ borderLeft: 2, borderColor: 'primary.main', pl: 2 }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="h4">{value}</Typography></Box>)}
-              </Box> : null}
+            <Panel
+              title={selected?.name ?? t('Organization details')}
+              description={
+                selected
+                  ? t('{members} direct members · {children} child nodes', {
+                      members: number(selected.members),
+                      children: children.length,
+                    })
+                  : undefined
+              }
+              actions={<StatusChip label={selected?.status ?? 'active'} />}
+            >
+              {selected ? (
+                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)' }, gap: 2.5 }}>
+                  {[
+                    [t('Tokens today'), number(selected.tokensToday)],
+                    [t('Estimated cost today'), currency.format(selected.costToday)],
+                    [t('Monthly budget usage'), percent(selected.budgetUsage)],
+                    [t('Available models'), t('{count} authorized', { count: 14 })],
+                    [t('Policy inheritance'), t('Parent defaults with node overrides')],
+                    [t('Resource scope'), t('{count} descendant nodes', { count: children.length })],
+                  ].map(([label, value]) => (
+                    <Box key={label} sx={{ borderLeft: 2, borderColor: 'primary.main', pl: 2 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {label}
+                      </Typography>
+                      <Typography variant="h4">{value}</Typography>
+                    </Box>
+                  ))}
+                </Box>
+              ) : null}
             </Panel>
-            <Panel title="Recent directory sync" description="HR is authoritative. Conflicts are held for confirmation unless a node override rule resolves them." bodySx={{ px: 0, py: 0 }}>
+            <Panel
+              title={t('Recent directory sync')}
+              description={t(
+                'HR is authoritative. Conflicts are held for confirmation unless a node override rule resolves them.',
+              )}
+              bodySx={{ px: 0, py: 0 }}
+            >
               <Stack divider={<Box sx={{ borderBottom: 1, borderColor: 'divider' }} />}>
-                {data.syncHistory.map((sync) => <Stack key={sync.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between" sx={{ px: 2.5, py: 1.5 }}><Box><Typography variant="body2">{sync.trigger} · {sync.startedAt.replace('T', ' ').replace('Z', '')}</Typography><Typography variant="caption" color="text.secondary">+{sync.added} added · {sync.updated} updated · {sync.conflicts} conflicts</Typography></Box><StatusChip label={sync.status} /></Stack>)}
+                {data.syncHistory.map((sync) => (
+                  <Stack
+                    key={sync.id}
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={1}
+                    justifyContent="space-between"
+                    sx={{ px: 2.5, py: 1.5 }}
+                  >
+                    <Box>
+                      <Typography variant="body2">
+                        {t(String(sync.trigger))} · {formatDate(sync.startedAt)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        +{sync.added}
+                        {t('added ·')}
+                        {sync.updated}
+                        {t('updated ·')}
+                        {t('{count} conflicts', { count: sync.conflicts })}
+                      </Typography>
+                    </Box>
+                    <StatusChip label={sync.status} />
+                  </Stack>
+                ))}
               </Stack>
-              <Box sx={{ p: 2.5 }}><AppButton component={Link} to="/admin/sync" size="small">Manage synchronization</AppButton></Box>
+              <Box sx={{ p: 2.5 }}>
+                <AppButton component={Link} to="/admin/sync" size="small">
+                  {t('Manage synchronization')}
+                </AppButton>
+              </Box>
             </Panel>
           </Stack>
         </Box>
       )}
-      <AppDialog open={open} onClose={() => setOpen(false)} title="Add organization node" maxWidth="sm" actions={<><AppButton color="inherit" onClick={() => setOpen(false)}>Cancel</AppButton><AppButton variant="contained" loading={mutation.isPending} onClick={form.handleSubmit(async (values) => { await mutation.mutateAsync(organizationRequest(values)); showSnackbar('Organization node created.'); setOpen(false) })}>Create node</AppButton></>}>
+      <AppDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t('Add organization node')}
+        maxWidth="sm"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setOpen(false)}>
+              {t('Cancel')}
+            </AppButton>
+            <AppButton
+              variant="contained"
+              loading={mutation.isPending}
+              onClick={form.handleSubmit(async (values) => {
+                await mutation.mutateAsync(organizationRequest(values))
+                showSnackbar(t('Organization node created.'))
+                setOpen(false)
+              })}
+            >
+              {t('Create node')}
+            </AppButton>
+          </>
+        }
+      >
         <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
-          <Controller name="name" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Organization name" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
-          <Controller name="parentId" control={form.control} render={({ field }) => <AppSelect {...field} label="Parent node" options={data?.items.map((organization) => ({ value: organization.id, label: organization.name })) ?? []} />} />
-          <Controller name="owner" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Owner" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
+          <Controller
+            name="name"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Organization name')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="parentId"
+            control={form.control}
+            render={({ field }) => (
+              <AppSelect
+                {...field}
+                label={t('Parent node')}
+                options={
+                  data?.items.map((organization) => ({ value: organization.id, label: organization.name })) ?? []
+                }
+              />
+            )}
+          />
+          <Controller
+            name="owner"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Owner')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
         </Stack>
       </AppDialog>
     </>

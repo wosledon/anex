@@ -13,6 +13,8 @@ export const tokens = {
   color: {
     ink: '#102A43',
     paper: '#F5F7FA',
+    surface: '#FFFFFF',
+    surfaceMuted: '#F8FAFC',
     teal: '#0F766E',
     tealBright: '#5EEAD4',
     amber: '#D97706',
@@ -28,13 +30,24 @@ export const tokens = {
     info: '#175CD3',
   },
   font: {
-    sans: '"IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", sans-serif',
+    sans: '"IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
     mono: '"IBM Plex Mono", "Cascadia Code", monospace',
   },
   radius: {
-    small: 6,
-    medium: 10,
-    large: 14,
+    small: 7,
+    medium: 12,
+    large: 16,
+  },
+  layout: {
+    drawerWidth: 248,
+    topbarHeight: 64,
+    contentMaxWidth: 1600,
+    gutter: 24,
+  },
+  shadow: {
+    card: '0 1px 2px rgba(16, 42, 67, 0.04)',
+    menu: '0 12px 32px rgba(16, 42, 67, 0.16)',
   },
   controlHeight: 40,
+  controlHeightSmall: 32,
 } as const

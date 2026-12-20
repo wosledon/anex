@@ -18,7 +18,10 @@ import { queryKeys } from './api/queryKeys'
 const hub = vi.hoisted(() => {
   const handlers = new Map<string, () => void>()
   const connection = {
-    on: vi.fn((event: string, callback: () => void) => { handlers.set(event, callback); return connection }),
+    on: vi.fn((event: string, callback: () => void) => {
+      handlers.set(event, callback)
+      return connection
+    }),
     onreconnected: vi.fn(() => connection),
     start: vi.fn().mockResolvedValue(undefined),
     stop: vi.fn().mockResolvedValue(undefined),
@@ -33,18 +36,33 @@ const hub = vi.hoisted(() => {
 })
 
 vi.mock('@microsoft/signalr', () => ({
-  HubConnectionBuilder: vi.fn(function () { return hub.builder }),
+  HubConnectionBuilder: vi.fn(function () {
+    return hub.builder
+  }),
   LogLevel: { Warning: 2 },
 }))
 
 vi.mock('./auth', () => ({
-  useAuth: () => ({ user: { id: 'employee-1' }, ready: true, loginDemo: vi.fn(), loginDevelopment: vi.fn(), completeAuthorization: vi.fn(), logout: vi.fn() }),
+  useAuth: () => ({
+    user: { id: 'employee-1' },
+    ready: true,
+    loginDemo: vi.fn(),
+    loginDevelopment: vi.fn(),
+    completeAuthorization: vi.fn(),
+    logout: vi.fn(),
+  }),
 }))
 
 function renderRealtime() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const invalidate = vi.spyOn(client, 'invalidateQueries')
-  const view = render(<QueryClientProvider client={client}><RealtimeProvider><div>realtime</div></RealtimeProvider></QueryClientProvider>)
+  const view = render(
+    <QueryClientProvider client={client}>
+      <RealtimeProvider>
+        <div>realtime</div>
+      </RealtimeProvider>
+    </QueryClientProvider>,
+  )
   return { client, invalidate, unmount: view.unmount }
 }
 
@@ -59,7 +77,9 @@ describe('realtime query invalidation', () => {
     vi.stubEnv('VITE_SIGNALR_URL', 'http://api.test/api/v1/realtime/dashboard')
     const { invalidate } = renderRealtime()
     await waitFor(() => expect(hub.connection.start).toHaveBeenCalled())
-    expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', { withCredentials: true })
+    expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', {
+      withCredentials: true,
+    })
 
     hub.handlers.get('dashboardMetricsUpdated')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex'] })
@@ -82,7 +102,11 @@ describe('realtime query invalidation', () => {
     vi.stubEnv('VITE_SIGNALR_URL', '')
     vi.stubEnv('VITE_API_BASE_URL', 'http://api.test')
     const live = renderRealtime()
-    await waitFor(() => expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', { withCredentials: true }))
+    await waitFor(() =>
+      expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', {
+        withCredentials: true,
+      }),
+    )
     live.unmount()
     hub.connection.start.mockClear()
     vi.stubEnv('VITE_API_MODE', 'mock')

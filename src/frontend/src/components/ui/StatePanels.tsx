@@ -17,24 +17,50 @@ import CircularProgress from '@mui/material/CircularProgress'
 import Alert from '@mui/material/Alert'
 import { AppButton } from './AppButton'
 import { useI18n } from '../../shared/i18n'
+import { tokens } from '../../theme/tokens'
 
 export function LoadingState({ label = 'Loading current data…' }: { label?: string }) {
   const { t } = useI18n()
   return (
-    <Stack direction="row" spacing={1.5} alignItems="center" role="status" sx={{ py: 6, justifyContent: 'center' }}>
+    <Stack
+      direction="row"
+      spacing={1.5}
+      alignItems="center"
+      role="status"
+      sx={{ py: 8, justifyContent: 'center', minHeight: 180 }}
+    >
       <CircularProgress size={20} />
       <Typography color="text.secondary">{t(label)}</Typography>
     </Stack>
   )
 }
 
-export function ErrorState({ title = 'This view could not be loaded', detail, onRetry }: { title?: string; detail?: string; onRetry?: () => void }) {
+export function ErrorState({
+  title = 'This view could not be loaded',
+  detail,
+  onRetry,
+}: {
+  title?: string
+  detail?: string
+  onRetry?: () => void
+}) {
   const { t } = useI18n()
   return (
     <Alert
       severity="error"
-      action={onRetry ? <AppButton color="inherit" size="small" onClick={onRetry}>Try again</AppButton> : null}
-      sx={{ py: 2 }}
+      variant="outlined"
+      action={
+        onRetry ? (
+          <AppButton color="inherit" size="small" onClick={onRetry}>
+            {t('Try again')}
+          </AppButton>
+        ) : null
+      }
+      sx={{
+        py: 2,
+        borderRadius: `${tokens.radius.medium}px`,
+        bgcolor: 'background.paper',
+      }}
     >
       <strong>{t(title)}</strong>
       {detail ? <div>{t(detail)}</div> : null}
@@ -45,10 +71,35 @@ export function ErrorState({ title = 'This view could not be loaded', detail, on
 export function EmptyState({ title, detail, action }: { title: string; detail?: string; action?: ReactNode }) {
   const { t } = useI18n()
   return (
-    <Stack spacing={1} alignItems="center" sx={{ py: 7, px: 3, textAlign: 'center' }} role="status">
-      <Box sx={{ width: 36, height: 4, bgcolor: 'primary.main', borderRadius: 1 }} aria-hidden="true" />
+    <Stack
+      spacing={1.25}
+      alignItems="center"
+      sx={{
+        py: 7,
+        px: 3,
+        textAlign: 'center',
+        minHeight: 220,
+        border: `1px dashed ${tokens.color.line}`,
+        borderRadius: `${tokens.radius.medium}px`,
+        bgcolor: 'background.paper',
+      }}
+      role="status"
+    >
+      <Box
+        sx={{
+          width: 32,
+          height: 4,
+          bgcolor: 'primary.main',
+          borderRadius: 999,
+        }}
+        aria-hidden="true"
+      />
       <Typography variant="h3">{t(title)}</Typography>
-      {detail ? <Typography color="text.secondary" sx={{ maxWidth: 520 }}>{t(detail)}</Typography> : null}
+      {detail ? (
+        <Typography color="text.secondary" sx={{ maxWidth: 520 }}>
+          {t(detail)}
+        </Typography>
+      ) : null}
       {action}
     </Stack>
   )

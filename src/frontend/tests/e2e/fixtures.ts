@@ -13,6 +13,9 @@ import { expect, type Page } from '@playwright/test'
 import { getMockResponse } from '../../src/shared/api/mock-data'
 
 export async function mockApi(page: Page) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('anex.locale')) localStorage.setItem('anex.locale', 'en')
+  })
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -24,8 +27,9 @@ export async function mockApi(page: Page) {
 export async function loginAs(page: Page, destination: 'admin' | 'employee') {
   await mockApi(page)
   await page.goto('/login')
-  await page.getByRole('button', { name: destination === 'admin' ? 'Explore admin console' : 'Explore employee workspace' }).click()
+  await page
+    .getByRole('button', { name: destination === 'admin' ? 'Explore admin console' : 'Explore employee workspace' })
+    .click()
   await expect(page).toHaveURL(destination === 'admin' ? /\/admin$/ : /\/employee$/)
   await expect(page.getByRole('main')).toBeVisible()
 }
-

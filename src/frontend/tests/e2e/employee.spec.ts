@@ -18,7 +18,11 @@ test('employee model center filters authorized models without exposing upstream 
   await expect(page.getByRole('heading', { name: 'Model center' })).toBeVisible()
   await page.getByLabel('Model, capability or use case').fill('code')
   await expect(page.getByRole('heading', { name: 'Atlas Code 70B' })).toBeVisible()
-  await expect(page.getByText(/Company route mappings, upstream suppliers, company call volume and company costs are intentionally hidden/)).toBeVisible()
+  await expect(
+    page.getByText(
+      /Company route mappings, upstream suppliers, company call volume and company costs are intentionally hidden/,
+    ),
+  ).toBeVisible()
   await expect(page.getByText('Northstar Inference')).toHaveCount(0)
 })
 

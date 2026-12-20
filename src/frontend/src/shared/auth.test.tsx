@@ -23,7 +23,7 @@ vi.mock('./api/client', () => ({
 
 function Probe() {
   const { user, ready } = useAuth()
-  return <div>{ready ? user?.name ?? 'signed-out' : 'loading'}</div>
+  return <div>{ready ? (user?.name ?? 'signed-out') : 'loading'}</div>
 }
 
 function LogoutProbe() {
@@ -49,22 +49,34 @@ describe('live session startup', () => {
   beforeEach(() => {
     const values = new Map<string, string>()
     const storage: Storage = {
-      get length() { return values.size },
+      get length() {
+        return values.size
+      },
       clear: () => values.clear(),
       getItem: (key) => values.get(key) ?? null,
       key: (index) => [...values.keys()][index] ?? null,
-      removeItem: (key) => { values.delete(key) },
-      setItem: (key, value) => { values.set(key, value) },
+      removeItem: (key) => {
+        values.delete(key)
+      },
+      setItem: (key, value) => {
+        values.set(key, value)
+      },
     }
     vi.stubGlobal('localStorage', storage)
     const sessionValues = new Map<string, string>()
     vi.stubGlobal('sessionStorage', {
-      get length() { return sessionValues.size },
+      get length() {
+        return sessionValues.size
+      },
       clear: () => sessionValues.clear(),
       getItem: (key: string) => sessionValues.get(key) ?? null,
       key: (index: number) => [...sessionValues.keys()][index] ?? null,
-      removeItem: (key: string) => { sessionValues.delete(key) },
-      setItem: (key: string, value: string) => { sessionValues.set(key, value) },
+      removeItem: (key: string) => {
+        sessionValues.delete(key)
+      },
+      setItem: (key: string, value: string) => {
+        sessionValues.set(key, value)
+      },
     } satisfies Storage)
     window.history.replaceState({}, '', '/')
     vi.clearAllMocks()
@@ -74,7 +86,11 @@ describe('live session startup', () => {
   it('clears a stale stored session when cookie refresh fails', async () => {
     localStorage.setItem('anex.session', JSON.stringify(demoAdmin))
     vi.mocked(refreshAccessToken).mockResolvedValue(null)
-    render(<AuthProvider><Probe /></AuthProvider>)
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
     await waitFor(() => expect(screen.getByText('signed-out')).toBeInTheDocument())
     expect(localStorage.getItem('anex.session')).toBeNull()
     expect(setAccessToken).not.toHaveBeenCalled()
@@ -83,7 +99,11 @@ describe('live session startup', () => {
   it('restores the access token when cookie refresh succeeds', async () => {
     localStorage.setItem('anex.session', JSON.stringify(demoAdmin))
     vi.mocked(refreshAccessToken).mockResolvedValue('renewed-token')
-    render(<AuthProvider><Probe /></AuthProvider>)
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
     await waitFor(() => expect(screen.getByText(demoAdmin.name)).toBeInTheDocument())
     expect(setAccessToken).toHaveBeenCalledWith('renewed-token')
     expect(localStorage.getItem('anex.session')).not.toBeNull()
@@ -93,7 +113,11 @@ describe('live session startup', () => {
     vi.stubEnv('VITE_API_MODE', 'mock')
     localStorage.setItem('anex.session', JSON.stringify(demoAdmin))
     vi.mocked(apiRequest).mockRejectedValue(new Error('unauthorized'))
-    render(<AuthProvider><LogoutProbe /></AuthProvider>)
+    render(
+      <AuthProvider>
+        <LogoutProbe />
+      </AuthProvider>,
+    )
     fireEvent.click(screen.getByRole('button', { name: 'logout' }))
     await waitFor(() => expect(localStorage.getItem('anex.session')).toBeNull())
   })
@@ -101,12 +125,34 @@ describe('live session startup', () => {
   it('sends a stable browser device id with web development login', async () => {
     vi.stubEnv('VITE_API_MODE', 'mock')
     vi.mocked(apiRequest).mockImplementation(async (path) => {
-      if (path === '/api/v1/auth/development/login') return { access_token: 'token', token_type: 'Bearer', expires_in: 900 }
-      if (path === '/oauth/userinfo') return { sub: 'admin', employeeId: 'admin', orgNodeId: 'org', sessionId: 'session', roles: ['PlatformAdmin'], scope: 'model:invoke', name: 'Admin', email: 'admin@example.com' }
-      if (path === '/api/v1/me/permissions') return { employeeId: 'admin', orgNodeId: 'org', roles: ['PlatformAdmin'], permissions: ['platform:admin'], modelIds: [] }
+      if (path === '/api/v1/auth/development/login')
+        return { access_token: 'token', token_type: 'Bearer', expires_in: 900 }
+      if (path === '/oauth/userinfo')
+        return {
+          sub: 'admin',
+          employeeId: 'admin',
+          orgNodeId: 'org',
+          sessionId: 'session',
+          roles: ['PlatformAdmin'],
+          scope: 'model:invoke',
+          name: 'Admin',
+          email: 'admin@example.com',
+        }
+      if (path === '/api/v1/me/permissions')
+        return {
+          employeeId: 'admin',
+          orgNodeId: 'org',
+          roles: ['PlatformAdmin'],
+          permissions: ['platform:admin'],
+          modelIds: [],
+        }
       return { items: [] }
     })
-    render(<AuthProvider><LoginProbe /></AuthProvider>)
+    render(
+      <AuthProvider>
+        <LoginProbe />
+      </AuthProvider>,
+    )
     fireEvent.click(screen.getByRole('button', { name: 'login' }))
     await waitFor(() => expect(localStorage.getItem('anex.session')).not.toBeNull())
     const firstBody = JSON.parse(String(vi.mocked(apiRequest).mock.calls[0]?.[1]?.body))
@@ -119,12 +165,26 @@ describe('live session startup', () => {
     const assign = vi.fn()
     const originalLocation = window.location
     Object.defineProperty(window, 'location', { configurable: true, value: { ...originalLocation, assign } })
-    vi.mocked(apiRequest).mockResolvedValue({ authorizationUrl: 'http://idp.test/authorize', state: 'state-1', codeVerifier: 'verifier-1', expiresAt: '2026-12-20T01:00:00Z' })
-    render(<AuthProvider><AuthorizeProbe /></AuthProvider>)
+    vi.mocked(apiRequest).mockResolvedValue({
+      authorizationUrl: 'http://idp.test/authorize',
+      state: 'state-1',
+      codeVerifier: 'verifier-1',
+      expiresAt: '2026-12-20T01:00:00Z',
+    })
+    render(
+      <AuthProvider>
+        <AuthorizeProbe />
+      </AuthProvider>,
+    )
     fireEvent.click(screen.getByRole('button', { name: 'authorize' }))
     await waitFor(() => expect(assign).toHaveBeenCalledWith('http://idp.test/authorize'))
     const body = JSON.parse(String(vi.mocked(apiRequest).mock.calls[0]?.[1]?.body))
-    expect(body).toMatchObject({ clientId: 'anex-web', codeChallengeMethod: 'S256', clientType: 'web', responseType: 'code' })
+    expect(body).toMatchObject({
+      clientId: 'anex-web',
+      codeChallengeMethod: 'S256',
+      clientType: 'web',
+      responseType: 'code',
+    })
     expect(sessionStorage.getItem('anex.pkce_verifier')).toBe('verifier-1')
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
   })
@@ -135,16 +195,42 @@ describe('live session startup', () => {
     sessionStorage.setItem('anex.redirect_uri', 'http://localhost/auth/callback')
     window.history.replaceState({}, '', '/auth/callback?code=code-1&state=state-1')
     vi.mocked(apiRequest).mockImplementation(async (path) => {
-      if (path.startsWith('/api/v1/auth/callback')) return { access_token: 'token', token_type: 'Bearer', expires_in: 900 }
-      if (path === '/oauth/userinfo') return { sub: 'admin', employeeId: 'admin', orgNodeId: 'org', sessionId: 'session', roles: ['PlatformAdmin'], scope: 'model:invoke', name: 'Admin', email: 'admin@example.com' }
-      if (path === '/api/v1/me/permissions') return { employeeId: 'admin', orgNodeId: 'org', roles: ['PlatformAdmin'], permissions: ['platform:admin'], modelIds: [] }
+      if (path.startsWith('/api/v1/auth/callback'))
+        return { access_token: 'token', token_type: 'Bearer', expires_in: 900 }
+      if (path === '/oauth/userinfo')
+        return {
+          sub: 'admin',
+          employeeId: 'admin',
+          orgNodeId: 'org',
+          sessionId: 'session',
+          roles: ['PlatformAdmin'],
+          scope: 'model:invoke',
+          name: 'Admin',
+          email: 'admin@example.com',
+        }
+      if (path === '/api/v1/me/permissions')
+        return {
+          employeeId: 'admin',
+          orgNodeId: 'org',
+          roles: ['PlatformAdmin'],
+          permissions: ['platform:admin'],
+          modelIds: [],
+        }
       return { items: [] }
     })
-    render(<AuthProvider><CallbackProbe /></AuthProvider>)
+    render(
+      <AuthProvider>
+        <CallbackProbe />
+      </AuthProvider>,
+    )
     fireEvent.click(screen.getByRole('button', { name: 'callback' }))
     await waitFor(() => expect(localStorage.getItem('anex.session')).not.toBeNull())
     const callbackCall = vi.mocked(apiRequest).mock.calls.find(([path]) => path.startsWith('/api/v1/auth/callback'))
     expect(callbackCall?.[0]).toContain('clientId=anex-web')
-    expect(JSON.parse(String(callbackCall?.[1]?.body))).toMatchObject({ code: 'code-1', state: 'state-1', codeVerifier: 'verifier-1' })
+    expect(JSON.parse(String(callbackCall?.[1]?.body))).toMatchObject({
+      code: 'code-1',
+      state: 'state-1',
+      codeVerifier: 'verifier-1',
+    })
   })
 })

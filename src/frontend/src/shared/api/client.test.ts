@@ -11,7 +11,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
+const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
 
 describe('API client', () => {
   beforeEach(() => {
@@ -40,16 +41,29 @@ describe('API client', () => {
     setAccessToken('access-token')
     const result = await apiRequest<{ sub: string }>('/oauth/userinfo')
     expect(result.sub).toBe('employee-1')
-    expect(fetch).toHaveBeenCalledWith('http://api.test/oauth/userinfo', expect.objectContaining({ credentials: 'include' }))
+    expect(fetch).toHaveBeenCalledWith(
+      'http://api.test/oauth/userinfo',
+      expect.objectContaining({ credentials: 'include' }),
+    )
     const headers = vi.mocked(fetch).mock.calls[0]?.[1]?.headers as Headers
     expect(headers.get('Authorization')).toBe('Bearer access-token')
   })
 
-  it('surfaces Problem Details and Trace ID without leaking response text', async () => {
+  it('surfaces a safe localized error and Trace ID without leaking response text', async () => {
     vi.stubEnv('VITE_API_MODE', 'live')
-    vi.mocked(fetch).mockResolvedValue(jsonResponse({ title: 'Forbidden', detail: 'Scope denied', traceId: 'trace-1' }, 403, { 'X-Trace-Id': 'header-trace' }))
+    vi.stubGlobal('localStorage', { getItem: () => 'zh-CN' })
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ title: 'Forbidden', detail: 'Scope denied: internal secret', traceId: 'trace-1' }, 403, {
+        'X-Trace-Id': 'header-trace',
+      }),
+    )
     const { apiRequest } = await import('./client')
-    await expect(apiRequest('/oauth/userinfo')).rejects.toMatchObject({ name: 'ApiError', status: 403, traceId: 'header-trace', message: 'Scope denied' })
+    await expect(apiRequest('/oauth/userinfo')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 403,
+      traceId: 'header-trace',
+      message: '您没有执行此操作的权限。',
+    })
   })
 
   it('refreshes once through the HttpOnly cookie and retries the original request', async () => {

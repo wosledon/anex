@@ -8,6 +8,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * Modified for the Anex console redesign (2026-12-20).
  */
 
 @import '@fontsource-variable/ibm-plex-sans';
@@ -16,7 +18,9 @@
 
 html {
   min-width: 320px;
-  background: #F5F7FA;
+  color-scheme: light;
+  scroll-padding-top: 80px;
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -26,6 +30,32 @@ body {
 
 #root {
   min-height: 100vh;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+[id] {
+  scroll-margin-top: 80px;
+}
+
+html[lang='zh-CN'] .MuiTypography-h1,
+html[lang='zh-CN'] .MuiTypography-h2,
+html[lang='zh-CN'] .MuiTypography-h3,
+html[lang='zh-CN'] .MuiTypography-h4 {
+  letter-spacing: 0;
+}
+
+html[lang='zh-CN'] body {
+  font-family: 'IBM Plex Sans Variable', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

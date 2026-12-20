@@ -11,43 +11,211 @@
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
-import type { CallView, EmployeeModelView, EmployeeOverviewView, PersonalRouteView, PersonalSupplierView, QueryPage, RouteGraphView } from './view-models'
+import type {
+  CallView,
+  EmployeeModelView,
+  EmployeeOverviewView,
+  PersonalRouteView,
+  PersonalSupplierView,
+  QueryPage,
+  RouteGraphView,
+} from './view-models'
 
-const capabilities = { text: true, multimodal: false, toolCalling: true, structuredOutput: false, embeddings: false, rerank: false, audioInput: false, audioOutput: false, imageInput: false, imageOutput: false, promptCaching: false, contextWindow: 128000, maxOutputTokens: 8192 }
+const capabilities = {
+  text: true,
+  multimodal: false,
+  toolCalling: true,
+  structuredOutput: false,
+  embeddings: false,
+  rerank: false,
+  audioInput: false,
+  audioOutput: false,
+  imageInput: false,
+  imageOutput: false,
+  promptCaching: false,
+  contextWindow: 128000,
+  maxOutputTokens: 8192,
+}
 
 const request = async <T>(path: string): Promise<T> => {
-  if (path === '/api/v1/admin/suppliers') return { items: [{ id: 'sup-1', name: 'Northstar', protocol: 'openAiResponses', region: 'cn-east', status: 'active', credentialCount: 1, modelCount: 1, healthy: true }] } as T
+  if (path === '/api/v1/admin/suppliers')
+    return {
+      items: [
+        {
+          id: 'sup-1',
+          name: 'Northstar',
+          protocol: 'openAiResponses',
+          region: 'cn-east',
+          status: 'active',
+          credentialCount: 1,
+          modelCount: 1,
+          healthy: true,
+        },
+      ],
+    } as T
   if (path === '/api/v1/admin/models') return { items: [] } as T
-  if (path === '/api/v1/admin/organizations') return { items: [{ id: 'org-1', name: 'Engineering', status: 'active', memberCount: 10, descendantMemberCount: 10 }] } as T
-  if (path === '/api/v1/admin/users') return { items: [{ id: 'user-1', displayName: 'Lin Wei', email: 'lin@example.com', orgNodeId: 'org-1', roles: ['Employee'], status: 'active' }] } as T
+  if (path === '/api/v1/admin/organizations')
+    return {
+      items: [{ id: 'org-1', name: 'Engineering', status: 'active', memberCount: 10, descendantMemberCount: 10 }],
+    } as T
+  if (path === '/api/v1/admin/users')
+    return {
+      items: [
+        {
+          id: 'user-1',
+          displayName: 'Lin Wei',
+          email: 'lin@example.com',
+          orgNodeId: 'org-1',
+          roles: ['Employee'],
+          status: 'active',
+        },
+      ],
+    } as T
   return { items: [] } as T
 }
 
 describe('live API adapters', () => {
   it('maps call DTOs and resolves scoped reference names', async () => {
-    const result = await adaptLiveResponse<QueryPage<CallView>>('/api/v1/admin/calls', { items: [{ id: 'call-1', traceId: 'trace-1', occurredAt: '2026-12-20T00:00:00Z', callerType: 'employee', employeeId: 'user-1', orgNodeId: 'org-1', logicalModel: 'aurora', supplierId: 'sup-1', status: 'succeeded', durationMilliseconds: 820, retryCount: 0, failoverCount: 0, usage: { totalTokens: 1200 }, cost: { amount: 0.12, currency: 'CNY' } }], totalCount: 1 }, request)
-    expect(result.items[0]).toMatchObject({ actor: 'Lin Wei', organization: 'Engineering', supplier: 'Northstar', status: 'success', tokens: 1200, cost: 0.12 })
+    const result = await adaptLiveResponse<QueryPage<CallView>>(
+      '/api/v1/admin/calls',
+      {
+        items: [
+          {
+            id: 'call-1',
+            traceId: 'trace-1',
+            occurredAt: '2026-12-20T00:00:00Z',
+            callerType: 'employee',
+            employeeId: 'user-1',
+            orgNodeId: 'org-1',
+            logicalModel: 'aurora',
+            supplierId: 'sup-1',
+            status: 'succeeded',
+            durationMilliseconds: 820,
+            retryCount: 0,
+            failoverCount: 0,
+            usage: { totalTokens: 1200 },
+            cost: { amount: 0.12, currency: 'CNY' },
+          },
+        ],
+        totalCount: 1,
+      },
+      request,
+    )
+    expect(result.items[0]).toMatchObject({
+      actor: 'Lin Wei',
+      organization: 'Engineering',
+      supplier: 'Northstar',
+      status: 'success',
+      tokens: 1200,
+      cost: 0.12,
+    })
   })
 
   it('maps employee models without exposing supplier details', async () => {
-    const result = await adaptLiveResponse<QueryPage<EmployeeModelView>>('/api/v1/me/models', { items: [{ id: 'model-1', logicalName: 'aurora', upstreamModelId: 'aurora', supplierId: 'sup-1', protocol: 'openAiResponses', capabilities, status: 'active', successRate: 1, averageLatencyMilliseconds: 820 }], totalCount: 1 }, request)
+    const result = await adaptLiveResponse<QueryPage<EmployeeModelView>>(
+      '/api/v1/me/models',
+      {
+        items: [
+          {
+            id: 'model-1',
+            logicalName: 'aurora',
+            upstreamModelId: 'aurora',
+            supplierId: 'sup-1',
+            protocol: 'openAiResponses',
+            capabilities,
+            status: 'active',
+            successRate: 1,
+            averageLatencyMilliseconds: 820,
+          },
+        ],
+        totalCount: 1,
+      },
+      request,
+    )
     expect(result.items[0]).toMatchObject({ name: 'aurora', successRate: 100, capabilities: ['text', 'tools'] })
     expect(result.items[0]).not.toHaveProperty('supplierName')
   })
 
   it('maps backend retention fields into the frontend view model', async () => {
-    const result = await adaptLiveResponse<{ retention: { prompts: string; securityContextDays: number; auditDays: number; zeroRetention: boolean } }>('/api/v1/admin/security/retention', { rawPromptRetention: 'None', rawResponseRetention: 'None', securityContextRetentionDays: 30, auditRetentionDays: 365, zeroDataRetentionPrecedence: true, legalHoldPrecedence: true }, request)
+    const result = await adaptLiveResponse<{
+      retention: { prompts: string; securityContextDays: number; auditDays: number; zeroRetention: boolean }
+    }>(
+      '/api/v1/admin/security/retention',
+      {
+        rawPromptRetention: 'None',
+        rawResponseRetention: 'None',
+        securityContextRetentionDays: 30,
+        auditRetentionDays: 365,
+        zeroDataRetentionPrecedence: true,
+        legalHoldPrecedence: true,
+      },
+      request,
+    )
     expect(result.retention).toEqual({ prompts: 'None', securityContextDays: 30, auditDays: 365, zeroRetention: true })
   })
 
   it('builds overview metrics, trends and scoped supplier distribution', async () => {
     const overviewRequest = async <T>(path: string): Promise<T> => {
-      if (path === '/api/v1/admin/calls') return { items: [{ id: 'call-1', traceId: 'trace-1', occurredAt: '2026-12-20T00:00:00Z', callerType: 'employee', employeeId: 'user-1', orgNodeId: 'org-1', logicalModel: 'aurora', supplierId: 'sup-1', status: 'succeeded', durationMilliseconds: 820, retryCount: 0, failoverCount: 0, usage: { totalTokens: 1200 }, cost: { amount: 0.12, currency: 'CNY' } }] } as T
-      if (path === '/api/v1/admin/costs/budgets') return { items: [{ id: 'budget-1', orgNodeId: 'org-1', totalBudget: { amount: 1000, currency: 'CNY' }, usedAmount: { amount: 250, currency: 'CNY' }, remainingAmount: { amount: 750, currency: 'CNY' }, usagePercent: 25, status: 'normal' }] } as T
-      if (path === '/api/v1/admin/audit-logs') return { items: [{ id: 'audit-1', category: 'toolApproval', result: 'succeeded' }] } as T
+      if (path === '/api/v1/admin/calls')
+        return {
+          items: [
+            {
+              id: 'call-1',
+              traceId: 'trace-1',
+              occurredAt: '2026-12-20T00:00:00Z',
+              callerType: 'employee',
+              employeeId: 'user-1',
+              orgNodeId: 'org-1',
+              logicalModel: 'aurora',
+              supplierId: 'sup-1',
+              status: 'succeeded',
+              durationMilliseconds: 820,
+              retryCount: 0,
+              failoverCount: 0,
+              usage: { totalTokens: 1200 },
+              cost: { amount: 0.12, currency: 'CNY' },
+            },
+          ],
+        } as T
+      if (path === '/api/v1/admin/costs/budgets')
+        return {
+          items: [
+            {
+              id: 'budget-1',
+              orgNodeId: 'org-1',
+              totalBudget: { amount: 1000, currency: 'CNY' },
+              usedAmount: { amount: 250, currency: 'CNY' },
+              remainingAmount: { amount: 750, currency: 'CNY' },
+              usagePercent: 25,
+              status: 'normal',
+            },
+          ],
+        } as T
+      if (path === '/api/v1/admin/audit-logs')
+        return { items: [{ id: 'audit-1', category: 'toolApproval', result: 'succeeded' }] } as T
       return request<T>(path)
     }
-    const result = await adaptLiveResponse<{ metrics: { requests: number; activeEmployees: number; budgetUsage: number }; trend: unknown[]; suppliers: { name: string; value: number }[] }>('/api/v1/admin/overview', { analytics: { requestCount: 10, successRate: 0.99, inputTokens: 1000, outputTokens: 200, cachedInputTokens: 100, estimatedCost: { amount: 0.5, currency: 'CNY' }, p95DurationMilliseconds: 900 }, suppliers: [{ id: 'sup-1', name: 'Northstar', healthy: true }], checkedAt: '2026-12-20T00:00:00Z' }, overviewRequest)
+    const result = await adaptLiveResponse<{
+      metrics: { requests: number; activeEmployees: number; budgetUsage: number }
+      trend: unknown[]
+      suppliers: { name: string; value: number }[]
+    }>(
+      '/api/v1/admin/overview',
+      {
+        analytics: {
+          requestCount: 10,
+          successRate: 0.99,
+          inputTokens: 1000,
+          outputTokens: 200,
+          cachedInputTokens: 100,
+          estimatedCost: { amount: 0.5, currency: 'CNY' },
+          p95DurationMilliseconds: 900,
+        },
+        suppliers: [{ id: 'sup-1', name: 'Northstar', healthy: true }],
+        checkedAt: '2026-12-20T00:00:00Z',
+      },
+      overviewRequest,
+    )
     expect(result.metrics).toMatchObject({ requests: 10, activeEmployees: 1, budgetUsage: 25 })
     expect(result.trend).toHaveLength(1)
     expect(result.suppliers[0]).toMatchObject({ name: 'Northstar', value: 100 })
@@ -58,7 +226,36 @@ describe('live API adapters', () => {
       if (path === '/api/v1/admin/calls') return { items: [] } as T
       return request<T>(path)
     }
-    const result = await adaptLiveResponse<RouteGraphView>('/api/v1/admin/routing', { items: [{ id: 'route-1', name: 'aurora-route', version: 3, status: 'published', nodes: [{ id: 'entry', kind: 'modelEntry', name: 'aurora', modelId: 'model-1' }, { id: 'strategy', kind: 'strategy', name: 'Priority', strategy: 'priority' }, { id: 'supplier', kind: 'supplier', name: 'Northstar', supplierId: 'sup-1' }], edges: [{ id: 'edge-1', fromNodeId: 'entry', toNodeId: 'strategy', weight: 1 }, { id: 'edge-2', fromNodeId: 'strategy', toNodeId: 'supplier', weight: 1 }], reliability: { maxRetries: 2, connectTimeoutMilliseconds: 5000, firstTokenTimeoutMilliseconds: 30000, circuitBreakerErrorRate: 0.05, degradationOrder: ['backup', 'error'] } }] }, routingRequest)
+    const result = await adaptLiveResponse<RouteGraphView>(
+      '/api/v1/admin/routing',
+      {
+        items: [
+          {
+            id: 'route-1',
+            name: 'aurora-route',
+            version: 3,
+            status: 'published',
+            nodes: [
+              { id: 'entry', kind: 'modelEntry', name: 'aurora', modelId: 'model-1' },
+              { id: 'strategy', kind: 'strategy', name: 'Priority', strategy: 'priority' },
+              { id: 'supplier', kind: 'supplier', name: 'Northstar', supplierId: 'sup-1' },
+            ],
+            edges: [
+              { id: 'edge-1', fromNodeId: 'entry', toNodeId: 'strategy', weight: 1 },
+              { id: 'edge-2', fromNodeId: 'strategy', toNodeId: 'supplier', weight: 1 },
+            ],
+            reliability: {
+              maxRetries: 2,
+              connectTimeoutMilliseconds: 5000,
+              firstTokenTimeoutMilliseconds: 30000,
+              circuitBreakerErrorRate: 0.05,
+              degradationOrder: ['backup', 'error'],
+            },
+          },
+        ],
+      },
+      routingRequest,
+    )
     expect(result.routeId).toBe('route-1')
     expect(result.nodes.map((node) => node.kind)).toEqual(['gateway', 'model', 'strategy', 'supplier'])
     expect(result.edges.find((edge) => edge.id === 'edge-1')?.weight).toBe(100)
@@ -66,62 +263,555 @@ describe('live API adapters', () => {
 
   it('maps personal route details without organization conditions', async () => {
     const routeRequest = async <T>(path: string): Promise<T> => {
-      if (path === '/api/v1/me/routes/pr-1') return { route: { id: 'pr-1', modelId: 'model-1', modelName: 'Coding', strategy: 'lowestCost', primarySupplierId: 'ps-1', primarySupplierName: 'Personal', backupSupplierId: null, backupSupplierName: null, status: 'active' }, primaryModelId: 'coder', backupModelId: null } as T
+      if (path === '/api/v1/me/routes/pr-1')
+        return {
+          route: {
+            id: 'pr-1',
+            modelId: 'model-1',
+            modelName: 'Coding',
+            strategy: 'lowestCost',
+            primarySupplierId: 'ps-1',
+            primarySupplierName: 'Personal',
+            backupSupplierId: null,
+            backupSupplierName: null,
+            status: 'active',
+          },
+          primaryModelId: 'coder',
+          backupModelId: null,
+        } as T
       return { items: [] } as T
     }
-    const result = await adaptLiveResponse<QueryPage<PersonalRouteView>>('/api/v1/me/routes', { items: [{ id: 'pr-1', modelId: 'model-1', modelName: 'Coding', strategy: 'lowestCost', primarySupplierId: 'ps-1', primarySupplierName: 'Personal', backupSupplierId: null, backupSupplierName: null, status: 'active' }] }, routeRequest)
+    const result = await adaptLiveResponse<QueryPage<PersonalRouteView>>(
+      '/api/v1/me/routes',
+      {
+        items: [
+          {
+            id: 'pr-1',
+            modelId: 'model-1',
+            modelName: 'Coding',
+            strategy: 'lowestCost',
+            primarySupplierId: 'ps-1',
+            primarySupplierName: 'Personal',
+            backupSupplierId: null,
+            backupSupplierName: null,
+            status: 'active',
+          },
+        ],
+      },
+      routeRequest,
+    )
     expect(result.items[0]).toMatchObject({ strategy: 'lowest-cost', primaryModel: 'coder', status: 'active' })
     expect(result.items[0]).not.toHaveProperty('organizationId')
   })
 
   it('hides the enterprise default endpoint while mapping personal supplier details', async () => {
     const supplierRequest = async <T>(path: string): Promise<T> => {
-      if (path === '/api/v1/me/suppliers/default') return { supplier: { id: 'default', name: 'Enterprise Default', protocol: 'openAiChatCompletions', status: 'active', isEnterpriseDefault: true, credentialConfigured: true, modelIds: ['company-default'], healthy: true }, endpoint: 'https://hidden.internal', models: [] } as T
-      if (path === '/api/v1/me/suppliers/personal') return { supplier: { id: 'personal', name: 'Personal', protocol: 'anthropicMessages', status: 'active', isEnterpriseDefault: false, credentialConfigured: true, modelIds: ['reasoner'], healthy: true }, endpoint: 'https://personal.internal', models: [{ modelId: 'reasoner', displayName: 'Reasoner' }] } as T
+      if (path === '/api/v1/me/suppliers/default')
+        return {
+          supplier: {
+            id: 'default',
+            name: 'Enterprise Default',
+            protocol: 'openAiChatCompletions',
+            status: 'active',
+            isEnterpriseDefault: true,
+            credentialConfigured: true,
+            modelIds: ['company-default'],
+            healthy: true,
+          },
+          endpoint: 'https://hidden.internal',
+          models: [],
+        } as T
+      if (path === '/api/v1/me/suppliers/personal')
+        return {
+          supplier: {
+            id: 'personal',
+            name: 'Personal',
+            protocol: 'anthropicMessages',
+            status: 'active',
+            isEnterpriseDefault: false,
+            credentialConfigured: true,
+            modelIds: ['reasoner'],
+            healthy: true,
+          },
+          endpoint: 'https://personal.internal',
+          models: [{ modelId: 'reasoner', displayName: 'Reasoner' }],
+        } as T
       return { items: [] } as T
     }
-    const result = await adaptLiveResponse<{ items: PersonalSupplierView[] }>('/api/v1/me/suppliers', { items: [{ id: 'default', name: 'Enterprise Default', protocol: 'openAiChatCompletions', status: 'active', isEnterpriseDefault: true, credentialConfigured: true, modelIds: ['company-default'], healthy: true }, { id: 'personal', name: 'Personal', protocol: 'anthropicMessages', status: 'active', isEnterpriseDefault: false, credentialConfigured: true, modelIds: ['reasoner'], healthy: true }] }, supplierRequest)
+    const result = await adaptLiveResponse<{ items: PersonalSupplierView[] }>(
+      '/api/v1/me/suppliers',
+      {
+        items: [
+          {
+            id: 'default',
+            name: 'Enterprise Default',
+            protocol: 'openAiChatCompletions',
+            status: 'active',
+            isEnterpriseDefault: true,
+            credentialConfigured: true,
+            modelIds: ['company-default'],
+            healthy: true,
+          },
+          {
+            id: 'personal',
+            name: 'Personal',
+            protocol: 'anthropicMessages',
+            status: 'active',
+            isEnterpriseDefault: false,
+            credentialConfigured: true,
+            modelIds: ['reasoner'],
+            healthy: true,
+          },
+        ],
+      },
+      supplierRequest,
+    )
     expect(result.items[0].endpoint).toBeUndefined()
     expect(result.items[1].endpoint).toBe('https://personal.internal')
   })
 
   it('maps catalog, identity, resource, asset and device summaries', async () => {
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/suppliers', { items: [{ id: 'sup-1', name: 'Northstar', protocol: 'openAiResponses', region: 'cn-east', status: 'active', credentialCount: 1, modelCount: 2, healthy: true }] }, request)).resolves.toMatchObject({ items: [{ name: 'Northstar', protocol: 'openai-responses', models: 2 }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/models', { items: [{ id: 'model-1', logicalName: 'aurora', upstreamModelId: 'aurora', supplierId: 'sup-1', protocol: 'openAiResponses', capabilities, status: 'active', successRate: 0.99, averageLatencyMilliseconds: 820 }] }, request)).resolves.toMatchObject({ items: [{ name: 'aurora', supplierName: 'Northstar', successRate: 99 }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/organizations', { items: [{ id: 'org-1', name: 'Engineering', status: 'active', memberCount: 10, descendantMemberCount: 12 }] }, request)).resolves.toMatchObject({ items: [{ name: 'Engineering', members: 10 }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/users', { items: [{ id: 'user-1', displayName: 'Lin Wei', email: 'lin@example.com', orgNodeId: 'org-1', roles: ['Employee'], status: 'active', lastLoginAt: '2026-12-20T00:00:00Z' }] }, request)).resolves.toMatchObject({ items: [{ name: 'Lin Wei', organization: 'Engineering' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/resources', { items: [{ id: 'res-1', type: 'prompt', name: 'Review', version: 'v1', ownerEmployeeId: 'user-1', orgNodeId: 'org-1', status: 'published', description: 'Review prompt', todayInvocationCount: 12, successRate: 0.98 }] }, request)).resolves.toMatchObject({ items: [{ name: 'Review', kind: 'prompt', owner: 'Lin Wei', callsToday: 12 }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/assets', { items: [{ id: 'asset-1', name: 'Review asset', type: 'prompt', resourceId: 'res-1', resourceVersion: 'v1', ownerEmployeeId: 'user-1', orgNodeId: 'org-1', sharingScope: 'enterprise', status: 'active', todayInvocationCount: 12 }] }, request)).resolves.toMatchObject({ items: [{ name: 'Review asset', owner: 'Lin Wei', status: 'active' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/devices', { items: [{ device: { id: 'device-1', employeeId: 'user-1', name: 'Laptop', clientType: 'web', operatingSystem: 'Windows', status: 'active', isCurrent: true }, session: { id: 'session-1', orgNodeId: 'org-1', scope: 'model:invoke telemetry:write', expiresAt: '2026-12-20T01:00:00Z', lastActivityAt: '2026-12-20T00:00:00Z', status: 'active', isCurrent: true } }] }, request)).resolves.toMatchObject({ items: [{ employee: 'Lin Wei', organization: 'Engineering', client: 'web', current: true }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/suppliers',
+        {
+          items: [
+            {
+              id: 'sup-1',
+              name: 'Northstar',
+              protocol: 'openAiResponses',
+              region: 'cn-east',
+              status: 'active',
+              credentialCount: 1,
+              modelCount: 2,
+              healthy: true,
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ name: 'Northstar', protocol: 'openai-responses', models: 2 }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/models',
+        {
+          items: [
+            {
+              id: 'model-1',
+              logicalName: 'aurora',
+              upstreamModelId: 'aurora',
+              supplierId: 'sup-1',
+              protocol: 'openAiResponses',
+              capabilities,
+              status: 'active',
+              successRate: 0.99,
+              averageLatencyMilliseconds: 820,
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ name: 'aurora', supplierName: 'Northstar', successRate: 99 }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/organizations',
+        { items: [{ id: 'org-1', name: 'Engineering', status: 'active', memberCount: 10, descendantMemberCount: 12 }] },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ name: 'Engineering', members: 10 }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/users',
+        {
+          items: [
+            {
+              id: 'user-1',
+              displayName: 'Lin Wei',
+              email: 'lin@example.com',
+              orgNodeId: 'org-1',
+              roles: ['Employee'],
+              status: 'active',
+              lastLoginAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ name: 'Lin Wei', organization: 'Engineering' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/resources',
+        {
+          items: [
+            {
+              id: 'res-1',
+              type: 'prompt',
+              name: 'Review',
+              version: 'v1',
+              ownerEmployeeId: 'user-1',
+              orgNodeId: 'org-1',
+              status: 'published',
+              description: 'Review prompt',
+              todayInvocationCount: 12,
+              successRate: 0.98,
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ name: 'Review', kind: 'prompt', owner: 'Lin Wei', callsToday: 12 }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/assets',
+        {
+          items: [
+            {
+              id: 'asset-1',
+              name: 'Review asset',
+              type: 'prompt',
+              resourceId: 'res-1',
+              resourceVersion: 'v1',
+              ownerEmployeeId: 'user-1',
+              orgNodeId: 'org-1',
+              sharingScope: 'enterprise',
+              status: 'active',
+              todayInvocationCount: 12,
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ name: 'Review asset', owner: 'Lin Wei', status: 'active' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/devices',
+        {
+          items: [
+            {
+              device: {
+                id: 'device-1',
+                employeeId: 'user-1',
+                name: 'Laptop',
+                clientType: 'web',
+                operatingSystem: 'Windows',
+                status: 'active',
+                isCurrent: true,
+              },
+              session: {
+                id: 'session-1',
+                orgNodeId: 'org-1',
+                scope: 'model:invoke telemetry:write',
+                expiresAt: '2026-12-20T01:00:00Z',
+                lastActivityAt: '2026-12-20T00:00:00Z',
+                status: 'active',
+                isCurrent: true,
+              },
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({
+      items: [{ employee: 'Lin Wei', organization: 'Engineering', client: 'web', current: true }],
+    })
   })
 
   it('maps costs, budgets, quotas and rate limits', async () => {
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/costs/summary', { currency: 'CNY', estimatedCost: 12, changePercent: 5, cachedTokenSavings: { amount: 2, currency: 'CNY' } }, request)).resolves.toMatchObject({ insights: { today: 12, change: 5, cacheSavings: 2 } })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/costs/budgets', { items: [{ id: 'budget-1', orgNodeId: 'org-1', totalBudget: { amount: 1000, currency: 'CNY' }, usedAmount: { amount: 850, currency: 'CNY' }, remainingAmount: { amount: 150, currency: 'CNY' }, usagePercent: 85, status: 'approachingLimit' }] }, request)).resolves.toMatchObject({ items: [{ organization: 'Engineering', usage: 85, status: 'near-limit' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/quotas', { items: [{ id: 'quota-1', name: 'Tokens', subjectType: 'employee', subjectId: 'user-1', dimension: 'totalTokens', limit: 1000, period: 'daily', overQuotaPolicy: 'deny', status: 'active' }] }, request)).resolves.toMatchObject({ items: [{ scope: 'Lin Wei', dimension: 'tokens', overagePolicy: 'reject' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/quotas/rate-limits', { items: [{ id: 'rl-1', name: 'Requests', subjectId: 'user-1', requestsPerSecond: 10 }] }, request)).resolves.toMatchObject({ rateLimits: [{ dimension: 'requests', limit: 10 }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/costs/summary',
+        { currency: 'CNY', estimatedCost: 12, changePercent: 5, cachedTokenSavings: { amount: 2, currency: 'CNY' } },
+        request,
+      ),
+    ).resolves.toMatchObject({ insights: { today: 12, change: 5, cacheSavings: 2 } })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/costs/budgets',
+        {
+          items: [
+            {
+              id: 'budget-1',
+              orgNodeId: 'org-1',
+              totalBudget: { amount: 1000, currency: 'CNY' },
+              usedAmount: { amount: 850, currency: 'CNY' },
+              remainingAmount: { amount: 150, currency: 'CNY' },
+              usagePercent: 85,
+              status: 'approachingLimit',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ organization: 'Engineering', usage: 85, status: 'near-limit' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/quotas',
+        {
+          items: [
+            {
+              id: 'quota-1',
+              name: 'Tokens',
+              subjectType: 'employee',
+              subjectId: 'user-1',
+              dimension: 'totalTokens',
+              limit: 1000,
+              period: 'daily',
+              overQuotaPolicy: 'deny',
+              status: 'active',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ scope: 'Lin Wei', dimension: 'tokens', overagePolicy: 'reject' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/quotas/rate-limits',
+        { items: [{ id: 'rl-1', name: 'Requests', subjectId: 'user-1', requestsPerSecond: 10 }] },
+        request,
+      ),
+    ).resolves.toMatchObject({ rateLimits: [{ dimension: 'requests', limit: 10 }] })
   })
 
   it('maps security, compliance, alerts and audit records', async () => {
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/security/policies', { items: [{ name: 'Default', zeroDataRetention: true }] }, request)).resolves.toMatchObject({ policies: ['Default'], retention: { securityContextDays: 30, auditDays: 365 } })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/security/compliance/report', { standard: 'ISO27001', periodStart: '2026-10-01T00:00:00Z', periodEnd: '2026-12-31T00:00:00Z' }, request)).resolves.toMatchObject({ reports: [{ name: 'ISO27001 report', status: 'ready' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/alerts', { items: [{ id: 'alert-1', ruleName: 'Latency', category: 'operational', severity: 'error', status: 'open', objectType: 'gateway', objectId: 'gateway-1', assigneeEmployeeId: 'user-1', triggeredAt: '2026-12-20T00:00:00Z' }] }, request)).resolves.toMatchObject({ items: [{ category: 'runtime', severity: 'critical', status: 'firing', owner: 'Lin Wei' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/audit-logs', { items: [{ id: 'audit-1', eventType: 'auth.login', occurredAt: '2026-12-20T00:00:00Z', actorEmployeeId: 'user-1', resourceType: 'Session', resourceId: 'session-1', result: 'succeeded', traceId: 'trace-1', signatureOrHash: 'hash', category: 'authentication' }] }, request)).resolves.toMatchObject({ items: [{ actor: 'Lin Wei', result: 'success', integrity: 'verified', type: 'management' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/security/policies',
+        { items: [{ name: 'Default', zeroDataRetention: true }] },
+        request,
+      ),
+    ).resolves.toMatchObject({ policies: ['Default'], retention: { securityContextDays: 30, auditDays: 365 } })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/security/compliance/report',
+        { standard: 'ISO27001', periodStart: '2026-10-01T00:00:00Z', periodEnd: '2026-12-31T00:00:00Z' },
+        request,
+      ),
+    ).resolves.toMatchObject({ reports: [{ name: 'ISO27001 report', status: 'ready' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/alerts',
+        {
+          items: [
+            {
+              id: 'alert-1',
+              ruleName: 'Latency',
+              category: 'operational',
+              severity: 'error',
+              status: 'open',
+              objectType: 'gateway',
+              objectId: 'gateway-1',
+              assigneeEmployeeId: 'user-1',
+              triggeredAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({
+      items: [{ category: 'runtime', severity: 'critical', status: 'firing', owner: 'Lin Wei' }],
+    })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/audit-logs',
+        {
+          items: [
+            {
+              id: 'audit-1',
+              eventType: 'auth.login',
+              occurredAt: '2026-12-20T00:00:00Z',
+              actorEmployeeId: 'user-1',
+              resourceType: 'Session',
+              resourceId: 'session-1',
+              result: 'succeeded',
+              traceId: 'trace-1',
+              signatureOrHash: 'hash',
+              category: 'authentication',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({
+      items: [{ actor: 'Lin Wei', result: 'success', integrity: 'verified', type: 'management' }],
+    })
   })
 
   it('maps developer portal, settings, releases and diagnostics', async () => {
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/developer-portal', { openApiUrl: '/openapi/v1.json', models: [], workloads: [], calls: [], commands: ['anex login'], protocols: ['OpenAI Responses'] }, request)).resolves.toMatchObject({ commands: ['anex login'], protocols: [{ name: 'OpenAI Responses', path: '/v1/responses' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/settings', { runtime: { logLevel: 'Information', operatingMode: 'normal' }, organizationSync: { source: 'HrApi', frequency: 'Daily', authenticationMethod: 'bearer' }, security: { retention: { rawPromptRetention: 'None', securityContextRetentionDays: 30, auditRetentionDays: 365 }, accessTokenMinutes: 15, refreshTokenHours: 8 }, notifications: { channels: [] }, keyManagement: { enabled: false } }, request)).resolves.toMatchObject({ logLevel: 'Information', promptRetention: 'none', accessTokenMinutes: 15 })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/config-releases', { items: [{ id: 'release-1', configVersionId: 'version-1', status: 'published', createdBy: 'admin', createdAt: '2026-12-20T00:00:00Z' }] }, request)).resolves.toMatchObject({ items: [{ status: 'published', author: 'admin' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/admin/config-releases/diagnostics', { serviceHealthy: true, configurationLoaded: true, activeVersion: 2, instances: [{ instanceId: 'node-1', healthy: true, activeVersion: 2, lastHeartbeatAt: '2026-12-20T00:00:00Z' }], errors: [], checkedAt: '2026-12-20T00:00:00Z' }, request)).resolves.toMatchObject({ items: [{ service: 'Gateway API', status: 'healthy' }, { service: 'Configuration', status: 'healthy' }, { service: 'node-1', status: 'healthy' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/developer-portal',
+        {
+          openApiUrl: '/openapi/v1.json',
+          models: [],
+          workloads: [],
+          calls: [],
+          commands: ['anex login'],
+          protocols: ['OpenAI Responses'],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({
+      commands: ['anex login'],
+      protocols: [{ name: 'OpenAI Responses', path: '/v1/responses' }],
+    })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/settings',
+        {
+          runtime: { logLevel: 'Information', operatingMode: 'normal' },
+          organizationSync: { source: 'HrApi', frequency: 'Daily', authenticationMethod: 'bearer' },
+          security: {
+            retention: { rawPromptRetention: 'None', securityContextRetentionDays: 30, auditRetentionDays: 365 },
+            accessTokenMinutes: 15,
+            refreshTokenHours: 8,
+          },
+          notifications: { channels: [] },
+          keyManagement: { enabled: false },
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ logLevel: 'Information', promptRetention: 'none', accessTokenMinutes: 15 })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/config-releases',
+        {
+          items: [
+            {
+              id: 'release-1',
+              configVersionId: 'version-1',
+              status: 'published',
+              createdBy: 'admin',
+              createdAt: '2026-12-20T00:00:00Z',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ status: 'published', author: 'admin' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/admin/config-releases/diagnostics',
+        {
+          serviceHealthy: true,
+          configurationLoaded: true,
+          activeVersion: 2,
+          instances: [
+            { instanceId: 'node-1', healthy: true, activeVersion: 2, lastHeartbeatAt: '2026-12-20T00:00:00Z' },
+          ],
+          errors: [],
+          checkedAt: '2026-12-20T00:00:00Z',
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({
+      items: [
+        { service: 'Gateway API', status: 'healthy' },
+        { service: 'Configuration', status: 'healthy' },
+        { service: 'node-1', status: 'healthy' },
+      ],
+    })
   })
 
   it('maps employee workspace, usage, approvals, quotas and devices', async () => {
-    await expect(adaptLiveResponse<unknown>('/api/v1/me/workspace', { workspace_id: 'ws-1', workspace_name: 'repo', project_code: 'P-1', last_seen_at: '2026-12-20T00:00:00Z' }, request)).resolves.toMatchObject({ name: 'repo', status: 'healthy' })
-    await expect(adaptLiveResponse<unknown>('/api/v1/me/usage', { items: [{ id: 'call-1', traceId: 'trace-1', occurredAt: '2026-12-20T00:00:00Z', logicalModel: 'aurora', status: 'succeeded', durationMilliseconds: 820, usage: { totalTokens: 1200 }, cost: { amount: 0.12, currency: 'CNY' } }] }, request)).resolves.toMatchObject({ items: [{ resource: 'aurora', type: 'model', status: 'success' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/me/approval-events', { items: [{ eventId: 'event-1', sourceApprovalId: 'approval-1', toolName: 'shell', status: 'approved', approverId: 'user-1', requestedAt: '2026-12-20T00:00:00Z', traceId: 'trace-1', signatureOrHash: 'hash' }] }, request)).resolves.toMatchObject({ items: [{ tool: 'shell', result: 'approved', integrity: 'verified' }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/me/quotas', { items: [{ quotaId: 'quota-1', subjectType: 'employee', dimension: 'totalTokens', limit: 1000, used: 250, usagePercent: 25, periodStart: '2026-12-01T00:00:00Z', periodEnd: '2027-01-01T00:00:00Z', status: 'normal' }] }, request)).resolves.toMatchObject({ quotas: [{ dimension: 'tokens', used: 250, total: 1000 }] })
-    await expect(adaptLiveResponse<unknown>('/api/v1/me/devices', { items: [{ device: { id: 'device-1', employeeId: 'user-1', name: 'Laptop', clientType: 'web', operatingSystem: 'Windows', status: 'active', isCurrent: true }, session: { id: 'session-1', orgNodeId: 'org-1', scope: 'model:invoke', expiresAt: '2026-12-20T01:00:00Z', lastActivityAt: '2026-12-20T00:00:00Z', status: 'active', isCurrent: true } }] }, request)).resolves.toMatchObject({ items: [{ device: 'Laptop · Windows', current: true }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/me/workspace',
+        { workspace_id: 'ws-1', workspace_name: 'repo', project_code: 'P-1', last_seen_at: '2026-12-20T00:00:00Z' },
+        request,
+      ),
+    ).resolves.toMatchObject({ name: 'repo', status: 'healthy' })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/me/usage',
+        {
+          items: [
+            {
+              id: 'call-1',
+              traceId: 'trace-1',
+              occurredAt: '2026-12-20T00:00:00Z',
+              logicalModel: 'aurora',
+              status: 'succeeded',
+              durationMilliseconds: 820,
+              usage: { totalTokens: 1200 },
+              cost: { amount: 0.12, currency: 'CNY' },
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ resource: 'aurora', type: 'model', status: 'success' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/me/approval-events',
+        {
+          items: [
+            {
+              eventId: 'event-1',
+              sourceApprovalId: 'approval-1',
+              toolName: 'shell',
+              status: 'approved',
+              approverId: 'user-1',
+              requestedAt: '2026-12-20T00:00:00Z',
+              traceId: 'trace-1',
+              signatureOrHash: 'hash',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ tool: 'shell', result: 'approved', integrity: 'verified' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/me/quotas',
+        {
+          items: [
+            {
+              quotaId: 'quota-1',
+              subjectType: 'employee',
+              dimension: 'totalTokens',
+              limit: 1000,
+              used: 250,
+              usagePercent: 25,
+              periodStart: '2026-12-01T00:00:00Z',
+              periodEnd: '2027-01-01T00:00:00Z',
+              status: 'normal',
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ quotas: [{ dimension: 'tokens', used: 250, total: 1000 }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/api/v1/me/devices',
+        {
+          items: [
+            {
+              device: {
+                id: 'device-1',
+                employeeId: 'user-1',
+                name: 'Laptop',
+                clientType: 'web',
+                operatingSystem: 'Windows',
+                status: 'active',
+                isCurrent: true,
+              },
+              session: {
+                id: 'session-1',
+                orgNodeId: 'org-1',
+                scope: 'model:invoke',
+                expiresAt: '2026-12-20T01:00:00Z',
+                lastActivityAt: '2026-12-20T00:00:00Z',
+                status: 'active',
+                isCurrent: true,
+              },
+            },
+          ],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ items: [{ device: 'Laptop · Windows', current: true }] })
   })
 
   it('returns unknown payloads unchanged for unhandled endpoints', async () => {
@@ -131,14 +821,76 @@ describe('live API adapters', () => {
 
   it('maps employee overview data without company routing or cost details', async () => {
     const employeeRequest = async <T>(path: string): Promise<T> => {
-      if (path === '/api/v1/me/models') return { items: [{ id: 'model-1', logicalName: 'aurora', upstreamModelId: 'aurora', supplierId: 'sup-1', protocol: 'openAiResponses', capabilities, status: 'active', successRate: 1, averageLatencyMilliseconds: 820 }] } as T
+      if (path === '/api/v1/me/models')
+        return {
+          items: [
+            {
+              id: 'model-1',
+              logicalName: 'aurora',
+              upstreamModelId: 'aurora',
+              supplierId: 'sup-1',
+              protocol: 'openAiResponses',
+              capabilities,
+              status: 'active',
+              successRate: 1,
+              averageLatencyMilliseconds: 820,
+            },
+          ],
+        } as T
       if (path === '/api/v1/me/devices') return { items: [] } as T
-      if (path === '/api/v1/me/budgets') return { items: [{ id: 'budget-1', orgNodeId: 'org-1', totalBudget: { amount: 1000, currency: 'CNY' }, usedAmount: { amount: 250, currency: 'CNY' }, remainingAmount: { amount: 750, currency: 'CNY' }, usagePercent: 25, status: 'normal' }] } as T
-      if (path === '/api/v1/me/usage') return { items: [{ id: 'call-1', traceId: 'trace-1', occurredAt: '2026-12-20T00:00:00Z', logicalModel: 'aurora', status: 'succeeded', durationMilliseconds: 820, usage: { totalTokens: 1200 }, cost: { amount: 0.12, currency: 'CNY' } }] } as T
+      if (path === '/api/v1/me/budgets')
+        return {
+          items: [
+            {
+              id: 'budget-1',
+              orgNodeId: 'org-1',
+              totalBudget: { amount: 1000, currency: 'CNY' },
+              usedAmount: { amount: 250, currency: 'CNY' },
+              remainingAmount: { amount: 750, currency: 'CNY' },
+              usagePercent: 25,
+              status: 'normal',
+            },
+          ],
+        } as T
+      if (path === '/api/v1/me/usage')
+        return {
+          items: [
+            {
+              id: 'call-1',
+              traceId: 'trace-1',
+              occurredAt: '2026-12-20T00:00:00Z',
+              logicalModel: 'aurora',
+              status: 'succeeded',
+              durationMilliseconds: 820,
+              usage: { totalTokens: 1200 },
+              cost: { amount: 0.12, currency: 'CNY' },
+            },
+          ],
+        } as T
       return { items: [] } as T
     }
-    const result = await adaptLiveResponse<EmployeeOverviewView>('/api/v1/me', { user: { displayName: 'Lin Wei', orgNodeId: 'org-1' }, workspace: { workspace_id: 'ws-1', workspace_name: 'repo', project_code: 'P-1', last_seen_at: '2026-12-20T00:00:00Z' }, availableModelCount: 1, quotaUsage: [{ used: 1200 }], recentCalls: [] }, employeeRequest)
-    expect(result.metrics).toMatchObject({ tokensToday: 1200, costToday: 0.12, budgetRemaining: 75, availableModels: 1 })
+    const result = await adaptLiveResponse<EmployeeOverviewView>(
+      '/api/v1/me',
+      {
+        user: { displayName: 'Lin Wei', orgNodeId: 'org-1' },
+        workspace: {
+          workspace_id: 'ws-1',
+          workspace_name: 'repo',
+          project_code: 'P-1',
+          last_seen_at: '2026-12-20T00:00:00Z',
+        },
+        availableModelCount: 1,
+        quotaUsage: [{ used: 1200 }],
+        recentCalls: [],
+      },
+      employeeRequest,
+    )
+    expect(result.metrics).toMatchObject({
+      tokensToday: 1200,
+      costToday: 0.12,
+      budgetRemaining: 75,
+      availableModels: 1,
+    })
     expect(result).not.toHaveProperty('companyRoutes')
     expect(result).not.toHaveProperty('upstreamSuppliers')
   })

@@ -61,7 +61,10 @@ describe('mock API fixture coverage', () => {
   })
 
   it('returns route simulation results and mutation acknowledgements', () => {
-    expect(getMockResponse<{ pathNodeIds: string[] }>('/api/v1/admin/routing/simulate', { method: 'POST' }).pathNodeIds.length).toBeGreaterThan(0)
+    expect(
+      getMockResponse<{ pathNodeIds: string[] }>('/api/v1/admin/routing/simulate', { method: 'POST' }).pathNodeIds
+        .length,
+    ).toBeGreaterThan(0)
     expect(getMockResponse<{ ok: boolean }>('/api/v1/admin/suppliers', { method: 'POST' }).ok).toBe(true)
   })
 })

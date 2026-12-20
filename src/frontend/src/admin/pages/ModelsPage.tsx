@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
@@ -33,58 +34,332 @@ import { modelSchema, type ModelFormValues } from '../../shared/forms/schemas'
 import { modelRequest, modelStatusRequest } from '../../shared/api/payloads'
 import type { QueryPage, ModelView } from '../../shared/api/view-models'
 
-const emptyModel: ModelFormValues = { name: '', code: '', supplierId: '', protocol: 'openai', contextLength: 128000, capabilities: ['text'], inputPrice: 0, outputPrice: 0, currency: 'CNY', status: 'active' }
+const emptyModel: ModelFormValues = {
+  name: '',
+  code: '',
+  supplierId: '',
+  protocol: 'openai',
+  contextLength: 128000,
+  capabilities: ['text'],
+  inputPrice: 0,
+  outputPrice: 0,
+  currency: 'CNY',
+  status: 'active',
+}
 
 export function ModelsPage() {
+  const { t } = useI18n()
+
   const [search, setSearch] = useState('')
   const [supplier, setSupplier] = useState('')
   const [status, setStatus] = useState('')
   const [open, setOpen] = useState(false)
   const { showSnackbar } = useSnackbar()
-  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<ModelView>>(queryKeys.admin('models'), '/api/v1/admin/models')
-  const mutation = useApiMutation<Record<string, unknown>>({ path: '/api/v1/admin/models', method: 'POST', invalidate: [queryKeys.admin('models')] })
-  const update = useApiMutation<ReturnType<typeof modelStatusRequest> & { id: string }>({ path: (body) => `/api/v1/admin/models/${body.id}/status`, method: 'POST', invalidate: [queryKeys.admin('models')] })
+  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<ModelView>>(
+    queryKeys.admin('models'),
+    '/api/v1/admin/models',
+  )
+  const mutation = useApiMutation<Record<string, unknown>>({
+    path: '/api/v1/admin/models',
+    method: 'POST',
+    invalidate: [queryKeys.admin('models')],
+  })
+  const update = useApiMutation<ReturnType<typeof modelStatusRequest> & { id: string }>({
+    path: (body) => `/api/v1/admin/models/${body.id}/status`,
+    method: 'POST',
+    invalidate: [queryKeys.admin('models')],
+  })
   const form = useForm<ModelFormValues>({ resolver: zodResolver(modelSchema), defaultValues: emptyModel })
 
-  const rows = data?.items.filter((model) => (!supplier || model.supplierId === supplier) && (!status || model.status === status) && (!search || `${model.name} ${model.code} ${model.capabilities.join(' ')}`.toLowerCase().includes(search.toLowerCase()))) ?? []
+  const rows =
+    data?.items.filter(
+      (model) =>
+        (!supplier || model.supplierId === supplier) &&
+        (!status || model.status === status) &&
+        (!search ||
+          `${model.name} ${model.code} ${model.capabilities.join(' ')}`.toLowerCase().includes(search.toLowerCase())),
+    ) ?? []
   const columns: GridColDef<ModelView>[] = [
-    { field: 'name', headerName: 'Logical model', width: 200, renderCell: ({ row }) => <Stack><Typography variant="body2">{row.name}</Typography><Typography variant="caption" color="text.secondary">{row.code}</Typography></Stack> },
-    { field: 'supplierName', headerName: 'Supplier', width: 180 },
-    { field: 'protocol', headerName: 'Protocol', width: 170 },
-    { field: 'capabilities', headerName: 'Capabilities', width: 280, renderCell: ({ value }) => <Stack direction="row" spacing={0.5} flexWrap="wrap">{(value as string[]).map((capability) => <StatusChip key={capability} label={capability.replaceAll('-', ' ')} tone="info" variant="outlined" />)}</Stack> },
-    { field: 'contextLength', headerName: 'Context', width: 120, type: 'number', valueFormatter: (value) => `${number(Number(value) / 1000)}k` },
-    { field: 'inputPrice', headerName: 'Input / 1M', width: 120, type: 'number', valueFormatter: (value) => `¥${(Number(value) * 1_000_000).toFixed(2)}` },
-    { field: 'outputPrice', headerName: 'Output / 1M', width: 120, type: 'number', valueFormatter: (value) => `¥${(Number(value) * 1_000_000).toFixed(2)}` },
-    { field: 'health', headerName: 'Health', width: 120, renderCell: ({ value }) => <StatusChip label={String(value)} /> },
-    { field: 'successRate', headerName: 'Success', width: 100, type: 'number', valueFormatter: (value) => percent(Number(value)) },
-    { field: 'status', headerName: 'Status', width: 140, renderCell: ({ row }) => <AppButton size="small" color={row.status === 'active' ? 'inherit' : 'primary'} onClick={(event) => { event.stopPropagation(); void update.mutateAsync({ id: row.id, ...modelStatusRequest(row.status !== 'active') }).then(() => showSnackbar(`Model ${row.status === 'active' ? 'disabled' : 'enabled'}.`)) }}>{row.status === 'active' ? 'Disable' : 'Enable'}</AppButton> },
+    {
+      field: 'name',
+      headerName: t('Logical model'),
+      width: 200,
+      renderCell: ({ row }) => (
+        <Stack>
+          <Typography variant="body2">{row.name}</Typography>
+          <Typography variant="caption" color="text.secondary">
+            {row.code}
+          </Typography>
+        </Stack>
+      ),
+    },
+    { field: 'supplierName', headerName: t('Supplier'), width: 180 },
+    { field: 'protocol', headerName: t('Protocol'), width: 170 },
+    {
+      field: 'capabilities',
+      headerName: t('Capabilities'),
+      width: 280,
+      renderCell: ({ value }) => (
+        <Stack direction="row" spacing={0.5} flexWrap="wrap">
+          {(value as string[]).map((capability) => (
+            <StatusChip key={capability} label={capability.replaceAll('-', ' ')} tone="info" variant="outlined" />
+          ))}
+        </Stack>
+      ),
+    },
+    {
+      field: 'contextLength',
+      headerName: t('Context'),
+      width: 120,
+      type: 'number',
+      valueFormatter: (value) => `${number(Number(value) / 1000)}k`,
+    },
+    {
+      field: 'inputPrice',
+      headerName: t('Input / 1M'),
+      width: 120,
+      type: 'number',
+      valueFormatter: (value) => `¥${(Number(value) * 1_000_000).toFixed(2)}`,
+    },
+    {
+      field: 'outputPrice',
+      headerName: t('Output / 1M'),
+      width: 120,
+      type: 'number',
+      valueFormatter: (value) => `¥${(Number(value) * 1_000_000).toFixed(2)}`,
+    },
+    {
+      field: 'health',
+      headerName: t('Health'),
+      width: 120,
+      renderCell: ({ value }) => <StatusChip label={t(String(value))} />,
+    },
+    {
+      field: 'successRate',
+      headerName: t('Success'),
+      width: 100,
+      type: 'number',
+      valueFormatter: (value) => percent(Number(value)),
+    },
+    {
+      field: 'status',
+      headerName: t('Status'),
+      width: 140,
+      renderCell: ({ row }) => (
+        <AppButton
+          size="small"
+          color={row.status === 'active' ? 'inherit' : 'primary'}
+          onClick={(event) => {
+            event.stopPropagation()
+            void update
+              .mutateAsync({ id: row.id, ...modelStatusRequest(row.status !== 'active') })
+              .then(() => showSnackbar(t(row.status === 'active' ? 'Model disabled.' : 'Model enabled.')))
+          }}
+        >
+          {row.status === 'active' ? t('Disable') : t('Enable')}
+        </AppButton>
+      ),
+    },
   ]
 
   return (
     <>
-      <PageHeader title="Model catalog" description="Logical model names, actual upstream mappings, capabilities, context windows and prices. Model experience tooling is intentionally out of scope." actions={<>
-        <AppButton variant="outlined" onClick={() => showSnackbar('models.dev preview is ready: 12 additions, 4 price changes, no overwrite of custom settings.')}>Import preview</AppButton>
-        <AppButton variant="contained" onClick={() => { form.reset(emptyModel); setOpen(true) }}>Add model</AppButton>
-      </>} />
-      <Panel title="Models by supplier" description="Enablement is scoped to your permissions. Price changes and capability updates are audited." bodySx={{ p: 2.5 }}>
-        <FilterBar search={search} onSearchChange={setSearch} searchLabel="Model, code or capability" filters={[
-          { name: 'supplier', label: 'Supplier', value: supplier, onChange: setSupplier, options: [...new Set(data?.items.map((model) => model.supplierId) ?? [])].map((id) => ({ value: id, label: data?.items.find((model) => model.supplierId === id)?.supplierName ?? id })) },
-          { name: 'status', label: 'Status', value: status, onChange: setStatus, options: [{ value: 'active', label: 'Active' }, { value: 'maintenance', label: 'Maintenance' }, { value: 'disabled', label: 'Disabled' }] },
-        ]} />
-        {isLoading ? <LoadingState /> : isError || !data ? <ErrorState onRetry={() => void refetch()} /> : <AppDataGrid rows={rows} columns={columns} sx={{ mt: 2 }} />}
+      <PageHeader
+        title={t('Model catalog')}
+        description={t(
+          'Logical model names, actual upstream mappings, capabilities, context windows and prices. Model experience tooling is intentionally out of scope.',
+        )}
+        actions={
+          <>
+            <AppButton
+              variant="outlined"
+              onClick={() =>
+                showSnackbar(
+                  t('models.dev preview is ready: 12 additions, 4 price changes, no overwrite of custom settings.'),
+                )
+              }
+            >
+              {t('Import preview')}
+            </AppButton>
+            <AppButton
+              variant="contained"
+              onClick={() => {
+                form.reset(emptyModel)
+                setOpen(true)
+              }}
+            >
+              {t('Add model')}
+            </AppButton>
+          </>
+        }
+      />
+      <Panel
+        title={t('Models by supplier')}
+        description={t('Enablement is scoped to your permissions. Price changes and capability updates are audited.')}
+        bodySx={{ p: 2.5 }}
+      >
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchLabel={t('Model, code or capability')}
+          filters={[
+            {
+              name: 'supplier',
+              label: t('Supplier'),
+              value: supplier,
+              onChange: setSupplier,
+              options: [...new Set(data?.items.map((model) => model.supplierId) ?? [])].map((id) => ({
+                value: id,
+                label: data?.items.find((model) => model.supplierId === id)?.supplierName ?? id,
+              })),
+            },
+            {
+              name: 'status',
+              label: t('Status'),
+              value: status,
+              onChange: setStatus,
+              options: [
+                { value: 'active', label: t('Active') },
+                { value: 'maintenance', label: t('Maintenance') },
+                { value: 'disabled', label: t('Disabled') },
+              ],
+            },
+          ]}
+        />
+        {isLoading ? (
+          <LoadingState />
+        ) : isError || !data ? (
+          <ErrorState onRetry={() => void refetch()} />
+        ) : (
+          <AppDataGrid rows={rows} columns={columns} sx={{ mt: 2 }} />
+        )}
       </Panel>
-      <AppDialog open={open} onClose={() => setOpen(false)} title="Add logical model" maxWidth="sm" actions={<><AppButton color="inherit" onClick={() => setOpen(false)}>Cancel</AppButton><AppButton variant="contained" loading={mutation.isPending} onClick={form.handleSubmit(async (values) => { await mutation.mutateAsync(modelRequest(values)); showSnackbar('Model created.'); setOpen(false) })}>Save model</AppButton></>}>
+      <AppDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t('Add logical model')}
+        maxWidth="sm"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setOpen(false)}>
+              {t('Cancel')}
+            </AppButton>
+            <AppButton
+              variant="contained"
+              loading={mutation.isPending}
+              onClick={form.handleSubmit(async (values) => {
+                await mutation.mutateAsync(modelRequest(values))
+                showSnackbar(t('Model created.'))
+                setOpen(false)
+              })}
+            >
+              {t('Save model')}
+            </AppButton>
+          </>
+        }
+      >
         <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
-          <Controller name="name" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Logical model name" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
-          <Controller name="code" control={form.control} render={({ field }) => <AppTextField {...field} label="Model code" />} />
-          <Controller name="supplierId" control={form.control} render={({ field }) => <AppTextField {...field} label="Supplier ID" />} />
-          <Controller name="protocol" control={form.control} render={({ field }) => <AppSelect {...field} label="Protocol" options={[{ value: 'openai', label: 'OpenAI compatible' }, { value: 'openai-responses', label: 'OpenAI Responses' }, { value: 'anthropic', label: 'Anthropic Messages' }]} />} />
-          <Controller name="contextLength" control={form.control} render={({ field }) => <AppTextField {...field} label="Context length" type="number" onChange={(event) => field.onChange(Number(event.target.value))} />} />
-          <Controller name="capabilities" control={form.control} render={({ field }) => <AppCheckboxGroup {...field} label="Capabilities" value={field.value} onChange={field.onChange} options={['text', 'vision', 'tools', 'structured-output', 'embedding', 'rerank'].map((value) => ({ value, label: value.replaceAll('-', ' ') }))} />} />
+          <Controller
+            name="name"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Logical model name')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="code"
+            control={form.control}
+            render={({ field }) => <AppTextField {...field} label={t('Model code')} />}
+          />
+          <Controller
+            name="supplierId"
+            control={form.control}
+            render={({ field }) => <AppTextField {...field} label={t('Supplier ID')} />}
+          />
+          <Controller
+            name="protocol"
+            control={form.control}
+            render={({ field }) => (
+              <AppSelect
+                {...field}
+                label={t('Protocol')}
+                options={[
+                  { value: 'openai', label: t('OpenAI compatible') },
+                  { value: 'openai-responses', label: t('OpenAI Responses') },
+                  { value: 'anthropic', label: t('Anthropic Messages') },
+                ]}
+              />
+            )}
+          />
+          <Controller
+            name="contextLength"
+            control={form.control}
+            render={({ field }) => (
+              <AppTextField
+                {...field}
+                label={t('Context length')}
+                type="number"
+                onChange={(event) => field.onChange(Number(event.target.value))}
+              />
+            )}
+          />
+          <Controller
+            name="capabilities"
+            control={form.control}
+            render={({ field }) => (
+              <AppCheckboxGroup
+                {...field}
+                label={t('Capabilities')}
+                value={field.value}
+                onChange={field.onChange}
+                options={['text', 'vision', 'tools', 'structured-output', 'embedding', 'rerank'].map((value) => ({
+                  value,
+                  label: value.replaceAll('-', ' '),
+                }))}
+              />
+            )}
+          />
           <Stack direction="row" spacing={2}>
-            <Controller name="inputPrice" control={form.control} render={({ field }) => <AppTextField {...field} label="Input price" type="number" onChange={(event) => field.onChange(Number(event.target.value))} />} />
-            <Controller name="outputPrice" control={form.control} render={({ field }) => <AppTextField {...field} label="Output price" type="number" onChange={(event) => field.onChange(Number(event.target.value))} />} />
-            <Controller name="currency" control={form.control} render={({ field }) => <AppSelect {...field} label="Currency" options={['CNY', 'USD', 'EUR'].map((value) => ({ value, label: value }))} />} />
+            <Controller
+              name="inputPrice"
+              control={form.control}
+              render={({ field }) => (
+                <AppTextField
+                  {...field}
+                  label={t('Input price')}
+                  type="number"
+                  onChange={(event) => field.onChange(Number(event.target.value))}
+                />
+              )}
+            />
+            <Controller
+              name="outputPrice"
+              control={form.control}
+              render={({ field }) => (
+                <AppTextField
+                  {...field}
+                  label={t('Output price')}
+                  type="number"
+                  onChange={(event) => field.onChange(Number(event.target.value))}
+                />
+              )}
+            />
+            <Controller
+              name="currency"
+              control={form.control}
+              render={({ field }) => (
+                <AppSelect
+                  {...field}
+                  label={t('Currency')}
+                  options={['CNY', 'USD', 'EUR'].map((value) => ({ value, label: value }))}
+                />
+              )}
+            />
           </Stack>
         </Stack>
       </AppDialog>

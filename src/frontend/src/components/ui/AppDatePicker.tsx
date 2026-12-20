@@ -15,7 +15,20 @@ import { useI18n } from '../../shared/i18n'
 
 export type AppDatePickerProps = Omit<TextFieldProps, 'type'>
 
-export const AppDatePicker = forwardRef<HTMLDivElement, AppDatePickerProps>(function AppDatePicker({ label, helperText, ...props }, ref) {
-  const { t } = useI18n()
-  return <TextField {...props} ref={ref} type="date" label={typeof label === 'string' ? t(label) : label} helperText={typeof helperText === 'string' ? t(helperText) : helperText} InputLabelProps={{ shrink: true }} />
+export const AppDatePicker = forwardRef<HTMLDivElement, AppDatePickerProps>(function AppDatePicker(
+  { label, helperText, inputProps, ...props },
+  ref,
+) {
+  const { t, locale } = useI18n()
+  return (
+    <TextField
+      {...props}
+      ref={ref}
+      type="date"
+      label={typeof label === 'string' ? t(label) : label}
+      helperText={typeof helperText === 'string' ? t(helperText) : helperText}
+      InputLabelProps={{ shrink: true }}
+      inputProps={{ ...inputProps, lang: locale }}
+    />
+  )
 })

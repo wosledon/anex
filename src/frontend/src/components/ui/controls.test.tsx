@@ -15,6 +15,18 @@ import { AppButton } from './AppButton'
 import { AppTextField } from './AppTextField'
 import { AppSelect } from './AppSelect'
 import { AppSwitch } from './AppSwitch'
+import { StatusChip } from './StatusChip'
+import { LocaleProvider, useI18n } from '../../shared/i18n'
+
+function StatusLocaleProbe() {
+  const { locale, setLocale } = useI18n()
+  return (
+    <>
+      <button onClick={() => setLocale(locale === 'en' ? 'zh-CN' : 'en')}>switch</button>
+      <StatusChip label="Status" />
+    </>
+  )
+}
 
 describe('base UI controls', () => {
   it('renders a labeled text field with error and helper text', () => {
@@ -24,7 +36,16 @@ describe('base UI controls', () => {
   })
 
   it('renders select options through the base control', () => {
-    render(<AppSelect label="Protocol" value="openai" options={[{ value: 'openai', label: 'OpenAI compatible' }, { value: 'anthropic', label: 'Anthropic Messages' }]} />)
+    render(
+      <AppSelect
+        label="Protocol"
+        value="openai"
+        options={[
+          { value: 'openai', label: 'OpenAI compatible' },
+          { value: 'anthropic', label: 'Anthropic Messages' },
+        ]}
+      />,
+    )
     expect(screen.getByLabelText('Protocol')).toBeInTheDocument()
     expect(screen.getByRole('combobox')).toHaveTextContent('OpenAI compatible')
   })
@@ -37,8 +58,27 @@ describe('base UI controls', () => {
   })
 
   it('shows loading state and disables a button', () => {
-    render(<AppButton loading loadingLabel="Saving">Save</AppButton>)
+    render(
+      <AppButton loading loadingLabel="Saving">
+        Save
+      </AppButton>,
+    )
     expect(screen.getByRole('button', { name: 'Saving' })).toBeDisabled()
     expect(screen.queryByText('Save')).not.toBeInTheDocument()
+  })
+
+  it('localizes status chips with the selected locale', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => 'en',
+      setItem: vi.fn(),
+    } as unknown as Storage)
+    render(
+      <LocaleProvider>
+        <StatusLocaleProbe />
+      </LocaleProvider>,
+    )
+    expect(screen.getByText('Status')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'switch' }))
+    expect(screen.getByText('状态')).toBeInTheDocument()
   })
 })

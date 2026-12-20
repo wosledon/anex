@@ -14,6 +14,7 @@ import Stack from '@mui/material/Stack'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import { useI18n } from '../../shared/i18n'
+import { tokens } from '../../theme/tokens'
 
 export type Metric = {
   label: string
@@ -22,35 +23,88 @@ export type Metric = {
   tone?: 'default' | 'positive' | 'warning' | 'critical'
 }
 
-export function MetricRail({ metrics }: { metrics: Metric[] }) {
+export function MetricRail({
+  metrics,
+  dense = false,
+  variant = 'outlined',
+}: {
+  metrics: Metric[]
+  dense?: boolean
+  variant?: 'outlined' | 'plain'
+}) {
   const { t } = useI18n()
   return (
     <Stack
       direction="row"
       sx={{
         display: 'grid',
-        gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: `repeat(${Math.min(metrics.length, 4)}, minmax(0, 1fr))` },
-        border: 1,
-        borderColor: 'divider',
-        borderRadius: 2,
-        bgcolor: 'background.paper',
-        overflow: 'hidden',
+        gridTemplateColumns: {
+          xs: '1fr',
+          sm: 'repeat(2, minmax(0, 1fr))',
+          lg: `repeat(${Math.min(metrics.length, 4)}, minmax(0, 1fr))`,
+        },
+        ...(variant === 'outlined'
+          ? {
+              border: 1,
+              borderColor: 'divider',
+              borderRadius: `${tokens.radius.medium}px`,
+              bgcolor: 'background.paper',
+              boxShadow: tokens.shadow.card,
+              overflow: 'hidden',
+            }
+          : { bgcolor: 'transparent' }),
       }}
       role="list"
     >
       {metrics.map((metric) => (
-        <Box key={metric.label} role="listitem" sx={{ p: 2.5, borderRight: 1, borderBottom: { xs: 1, lg: 0 }, borderColor: 'divider' }}>
-          <Typography variant="body2" color="text.secondary">{t(metric.label)}</Typography>
+        <Box
+          key={metric.label}
+          role="listitem"
+          sx={{
+            p: dense ? 1.75 : 2.5,
+            minWidth: 0,
+            bgcolor: variant === 'outlined' ? 'background.paper' : 'transparent',
+            ...(variant === 'outlined'
+              ? {
+                  borderRight: { xs: 0, sm: 1 },
+                  borderBottom: 1,
+                  borderColor: 'divider',
+                }
+              : {}),
+            ...(variant === 'outlined'
+              ? {
+                  '&:nth-of-type(2n)': { borderRight: { sm: 0, lg: 1 } },
+                  '&:last-of-type': { borderRight: 0 },
+                }
+              : {}),
+          }}
+        >
+          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>
+            {t(metric.label)}
+          </Typography>
           <Typography
-            variant="h2"
+            variant={dense ? 'h3' : 'h2'}
             sx={{
-              mt: 0.75,
-              color: metric.tone === 'positive' ? 'success.main' : metric.tone === 'warning' ? 'warning.main' : metric.tone === 'critical' ? 'error.main' : 'text.primary',
+              mt: dense ? 0.5 : 0.75,
+              color:
+                metric.tone === 'positive'
+                  ? 'success.main'
+                  : metric.tone === 'warning'
+                    ? 'warning.main'
+                    : metric.tone === 'critical'
+                      ? 'error.main'
+                      : 'text.primary',
+              fontVariantNumeric: 'tabular-nums',
+              overflowWrap: 'anywhere',
             }}
           >
             {metric.value}
           </Typography>
-          {metric.detail ? <Typography variant="caption" color="text.secondary">{metric.detail}</Typography> : null}
+          {metric.detail ? (
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+              {typeof metric.detail === 'string' ? t(metric.detail) : metric.detail}
+            </Typography>
+          ) : null}
         </Box>
       ))}
     </Stack>

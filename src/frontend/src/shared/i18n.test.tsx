@@ -29,18 +29,28 @@ describe('localization', () => {
   beforeEach(() => {
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {
-      get length() { return values.size },
+      get length() {
+        return values.size
+      },
       clear: () => values.clear(),
       getItem: (key: string) => values.get(key) ?? null,
       key: (index: number) => [...values.keys()][index] ?? null,
-      removeItem: (key: string) => { values.delete(key) },
-      setItem: (key: string, value: string) => { values.set(key, value) },
+      removeItem: (key: string) => {
+        values.delete(key)
+      },
+      setItem: (key: string, value: string) => {
+        values.set(key, value)
+      },
     } satisfies Storage)
     document.documentElement.lang = 'en'
   })
 
   it('switches copy and persists the selected locale', () => {
-    const first = render(<LocaleProvider><Probe /></LocaleProvider>)
+    const first = render(
+      <LocaleProvider>
+        <Probe />
+      </LocaleProvider>,
+    )
     expect(screen.getByTestId('title')).toHaveTextContent('Operations overview')
     fireEvent.click(screen.getByRole('button', { name: 'switch' }))
     expect(screen.getByTestId('locale')).toHaveTextContent('zh-CN')
@@ -49,13 +59,21 @@ describe('localization', () => {
     expect(document.documentElement.lang).toBe('zh-CN')
     first.unmount()
 
-    render(<LocaleProvider><Probe /></LocaleProvider>)
+    render(
+      <LocaleProvider>
+        <Probe />
+      </LocaleProvider>,
+    )
     expect(screen.getByTestId('locale')).toHaveTextContent('zh-CN')
     expect(screen.getByTestId('title')).toHaveTextContent('运营总览')
   })
 
   it('interpolates variables and preserves technical fallback strings', () => {
-    render(<LocaleProvider><Probe /></LocaleProvider>)
+    render(
+      <LocaleProvider>
+        <Probe />
+      </LocaleProvider>,
+    )
     expect(screen.getByTestId('interpolated')).toHaveTextContent('Hello Lin')
   })
 })

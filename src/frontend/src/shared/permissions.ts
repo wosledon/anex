@@ -9,7 +9,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-export type Role = 'platform-admin' | 'org-admin' | 'node-admin' | 'security-auditor' | 'employee' | 'developer' | 'read-only'
+export type Role =
+  'platform-admin' | 'org-admin' | 'node-admin' | 'security-auditor' | 'employee' | 'developer' | 'read-only'
 
 export type Permission =
   | 'admin:access'
@@ -57,25 +58,100 @@ export type SessionUser = {
 }
 
 const adminPermissions: Permission[] = [
-  'admin:access', 'overview:read', 'calls:read', 'suppliers:manage', 'models:manage', 'routing:manage',
-  'organizations:manage', 'users:manage', 'permissions:manage', 'devices:manage', 'assets:manage',
-  'resources:manage', 'costs:read', 'budgets:manage', 'quotas:manage', 'security:read', 'security:manage',
-  'alerts:manage', 'audit:read', 'developer:access', 'settings:manage', 'releases:manage', 'diagnostics:read',
+  'admin:access',
+  'overview:read',
+  'calls:read',
+  'suppliers:manage',
+  'models:manage',
+  'routing:manage',
+  'organizations:manage',
+  'users:manage',
+  'permissions:manage',
+  'devices:manage',
+  'assets:manage',
+  'resources:manage',
+  'costs:read',
+  'budgets:manage',
+  'quotas:manage',
+  'security:read',
+  'security:manage',
+  'alerts:manage',
+  'audit:read',
+  'developer:access',
+  'settings:manage',
+  'releases:manage',
+  'diagnostics:read',
 ]
 
 const employeePermissions: Permission[] = [
-  'employee:access', 'workspace:read', 'models:read', 'personal-routes:write', 'personal-suppliers:write',
-  'usage:read-self', 'approvals:read-self', 'quotas:read-self', 'devices:manage-self', 'help:read',
+  'employee:access',
+  'workspace:read',
+  'models:read',
+  'personal-routes:write',
+  'personal-suppliers:write',
+  'usage:read-self',
+  'approvals:read-self',
+  'quotas:read-self',
+  'devices:manage-self',
+  'help:read',
 ]
 
 export const rolePermissions: Record<Role, Permission[]> = {
   'platform-admin': adminPermissions,
-  'org-admin': ['admin:access', 'overview:read', 'calls:read', 'models:manage', 'routing:manage', 'organizations:manage', 'users:manage', 'devices:manage', 'assets:manage', 'resources:manage', 'costs:read', 'budgets:manage', 'quotas:manage', 'security:read', 'alerts:manage', 'audit:read', 'developer:access', 'diagnostics:read'],
-  'node-admin': ['admin:access', 'overview:read', 'calls:read', 'organizations:manage', 'users:manage', 'devices:manage', 'costs:read', 'quotas:manage', 'alerts:manage', 'developer:access'],
-  'security-auditor': ['admin:access', 'overview:read', 'calls:read', 'security:read', 'security:manage', 'alerts:manage', 'audit:read', 'diagnostics:read'],
+  'org-admin': [
+    'admin:access',
+    'overview:read',
+    'calls:read',
+    'models:manage',
+    'routing:manage',
+    'organizations:manage',
+    'users:manage',
+    'devices:manage',
+    'assets:manage',
+    'resources:manage',
+    'costs:read',
+    'budgets:manage',
+    'quotas:manage',
+    'security:read',
+    'alerts:manage',
+    'audit:read',
+    'developer:access',
+    'diagnostics:read',
+  ],
+  'node-admin': [
+    'admin:access',
+    'overview:read',
+    'calls:read',
+    'organizations:manage',
+    'users:manage',
+    'devices:manage',
+    'costs:read',
+    'quotas:manage',
+    'alerts:manage',
+    'developer:access',
+  ],
+  'security-auditor': [
+    'admin:access',
+    'overview:read',
+    'calls:read',
+    'security:read',
+    'security:manage',
+    'alerts:manage',
+    'audit:read',
+    'diagnostics:read',
+  ],
   employee: employeePermissions,
   developer: ['admin:access', 'developer:access', 'costs:read', 'quotas:manage'],
-  'read-only': ['admin:access', 'overview:read', 'calls:read', 'costs:read', 'security:read', 'audit:read', 'developer:access', 'diagnostics:read'],
+  'read-only': [
+    'admin:access',
+    'overview:read',
+    'calls:read',
+    'costs:read',
+    'security:read',
+    'audit:read',
+    'developer:access',
+    'diagnostics:read',
+  ],
 }
 
 export function permissionsForRoles(roles: Role[]): Permission[] {
@@ -98,7 +174,11 @@ export function rolesFromBackend(names: string[]): Role[] {
   if (roles.some((role) => role.includes('nodeadmin'))) mapped.push('node-admin')
   if (roles.some((role) => role.includes('security'))) mapped.push('security-auditor')
   if (roles.some((role) => role.includes('developer') || role.includes('workload'))) mapped.push('developer')
-  if (roles.some((role) => role.includes('readonly') || role.includes('auditor')) && !roles.some((role) => role.includes('security'))) mapped.push('read-only')
+  if (
+    roles.some((role) => role.includes('readonly') || role.includes('auditor')) &&
+    !roles.some((role) => role.includes('security'))
+  )
+    mapped.push('read-only')
   if (roles.some((role) => role === 'employee') || mapped.length === 0) mapped.push('employee')
   return [...new Set(mapped)]
 }

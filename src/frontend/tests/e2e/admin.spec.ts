@@ -44,3 +44,13 @@ test('routing DAG validates and simulates a request without an upstream call', a
   await expect(page.getByText(/Final upstream:/)).toBeVisible()
 })
 
+test('mobile navigation opens, routes and avoids horizontal page overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loginAs(page, 'admin')
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible()
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  await expect(page.getByRole('navigation', { name: 'Administration navigation' })).toBeVisible()
+  await page.getByRole('link', { name: 'Call analysis' }).click()
+  await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})

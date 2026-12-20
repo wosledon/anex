@@ -71,7 +71,7 @@ $env:VITE_ENABLE_DEVELOPMENT_LOGIN = "true"
 npm run dev --prefix src/frontend
 ```
 
-登录页可选择 Development admin 或 Development employee；生产环境必须关闭 `Auth:DevelopmentIdentitiesEnabled` 和 `VITE_ENABLE_DEVELOPMENT_LOGIN`。界面语言可在 English/简体中文之间切换，选择保存在浏览器本地。
+登录页可选择 Development admin 或 Development employee；生产环境必须关闭 `Auth:DevelopmentIdentitiesEnabled` 和 `VITE_ENABLE_DEVELOPMENT_LOGIN`。界面语言可在 English/简体中文之间切换，选择保存在浏览器本地；导航、页面、表格、图表、状态、动态文案和数字/日期/货币格式均随语言切换。
 
 需要显式执行迁移时：
 
@@ -190,8 +190,8 @@ pwsh -NoLogo -NoProfile -File tests/contract/run-contract-tests.ps1 -BaseUrl htt
 | .NET 过滤聚合行覆盖率 | 54.87%，通过 50% 门禁；`coverlet.runsettings` 排除 DTO records 和生成的迁移 |
 | 客户端测试 | 40/40 通过 |
 | 前端 lint/typecheck/build | Windows 通过 |
-| 前端 Vitest | 88 个测试通过；语句 86.37%、分支 66.11%、函数 81.19%、行 92.67% |
-| Playwright E2E | 11 个通过 |
+| 前端 Vitest | 89 个测试通过；语句 86.58%、分支 65.15%、函数 81.17%、行 91.02% |
+| Playwright E2E | 12 个通过 |
 | Schemathesis | 103/103 GET 操作、2,749 个用例通过；仅有缺失 fixture 数据/限流警告 |
 | 客户端发布 | 六个 RID 全部重新发布，2,236 个文件扫描干净 |
 | NuGet/npm 审计 | 干净；安全发现已完成整改 |

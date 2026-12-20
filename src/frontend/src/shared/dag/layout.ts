@@ -52,7 +52,12 @@ export function layoutDag(nodes: DagNode[], edges: DagEdge[]): DagLayout {
   for (const [rank, bucket] of [...rankBuckets.entries()].sort(([left], [right]) => left - right)) {
     const offsetY = ((maxRows - bucket.length) * (nodeHeight + rowGap)) / 2
     bucket.forEach((node, index) => {
-      positioned.push({ ...node, rank, x: padding + rank * (nodeWidth + columnGap), y: padding + offsetY + index * (nodeHeight + rowGap) })
+      positioned.push({
+        ...node,
+        rank,
+        x: padding + rank * (nodeWidth + columnGap),
+        y: padding + offsetY + index * (nodeHeight + rowGap),
+      })
     })
   }
   return {
@@ -67,8 +72,10 @@ export function validateDag(nodes: DagNode[], edges: DagEdge[]): DagValidationIs
   if (nodes.length === 0) issues.push({ type: 'empty', message: 'Add at least one node before publishing.' })
   const ids = new Set(nodes.map((node) => node.id))
   for (const edge of edges) {
-    if (!ids.has(edge.source) || !ids.has(edge.target)) issues.push({ type: 'reference', message: `Edge ${edge.id} references a missing node.` })
-    if (edge.weight !== undefined && (edge.weight < 0 || edge.weight > 100)) issues.push({ type: 'weight', message: `Edge ${edge.id} has an invalid weight.` })
+    if (!ids.has(edge.source) || !ids.has(edge.target))
+      issues.push({ type: 'reference', message: `Edge ${edge.id} references a missing node.` })
+    if (edge.weight !== undefined && (edge.weight < 0 || edge.weight > 100))
+      issues.push({ type: 'weight', message: `Edge ${edge.id} has an invalid weight.` })
   }
   const visiting = new Set<string>()
   const visited = new Set<string>()

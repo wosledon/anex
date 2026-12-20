@@ -9,10 +9,21 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useMutation, useQuery, useQueryClient, type QueryKey, type UseMutationOptions, type UseQueryOptions } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+  type UseMutationOptions,
+  type UseQueryOptions,
+} from '@tanstack/react-query'
 import { apiRequest } from './client'
 
-export function useApiQuery<T>(key: QueryKey, path: string, options?: Omit<UseQueryOptions<T, Error, T, QueryKey>, 'queryKey' | 'queryFn'>) {
+export function useApiQuery<T>(
+  key: QueryKey,
+  path: string,
+  options?: Omit<UseQueryOptions<T, Error, T, QueryKey>, 'queryKey' | 'queryFn'>,
+) {
   return useQuery({
     queryKey: key,
     queryFn: () => apiRequest<T>(path),
@@ -22,7 +33,13 @@ export function useApiQuery<T>(key: QueryKey, path: string, options?: Omit<UseQu
   })
 }
 
-export function useApiMutation<TBody, TResponse = { ok: boolean }>(options: UseMutationOptions<TResponse, Error, TBody> & { path: string | ((body: TBody) => string); method?: 'POST' | 'PATCH' | 'PUT' | 'DELETE'; invalidate?: QueryKey[] }) {
+export function useApiMutation<TBody, TResponse = { ok: boolean }>(
+  options: UseMutationOptions<TResponse, Error, TBody> & {
+    path: string | ((body: TBody) => string)
+    method?: 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+    invalidate?: QueryKey[]
+  },
+) {
   const queryClient = useQueryClient()
   const { path, method = 'POST', invalidate = [], ...mutationOptions } = options
   return useMutation({

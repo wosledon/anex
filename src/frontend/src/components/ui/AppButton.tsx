@@ -32,9 +32,16 @@ export const AppButton = forwardRef<HTMLButtonElement, AppButtonProps>(function 
       {...props}
       ref={ref}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       startIcon={loading ? <CircularProgress color="inherit" size={16} /> : startIcon}
     >
-      {loading ? (typeof loadingLabel === 'string' ? t(loadingLabel) : loadingLabel) : typeof children === 'string' ? t(children) : children}
+      {loading
+        ? typeof loadingLabel === 'string'
+          ? t(loadingLabel)
+          : loadingLabel
+        : typeof children === 'string'
+          ? t(children)
+          : children}
     </Button>
   )
 })

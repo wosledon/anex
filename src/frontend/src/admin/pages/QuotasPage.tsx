@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
@@ -34,50 +35,258 @@ import { compact, number, percent } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type { QuotaView, QueryPage } from '../../shared/api/view-models'
 
-type QuotaResponse = QueryPage<QuotaView> & { rateLimits: { id: string; scope: string; dimension: string; limit: number; window: string }[] }
+type QuotaResponse = QueryPage<QuotaView> & {
+  rateLimits: { id: string; scope: string; dimension: string; limit: number; window: string }[]
+}
 
 export function QuotasPage() {
+  const { t } = useI18n()
+
   const [open, setOpen] = useState(false)
   const [notifyAllow, setNotifyAllow] = useState(false)
   const { showSnackbar } = useSnackbar()
-  const { data, isLoading, isError, refetch } = useApiQuery<QuotaResponse>(queryKeys.admin('quotas'), '/api/v1/admin/quotas')
-  const mutation = useApiMutation<ReturnType<typeof quotaRequest>>({ path: '/api/v1/admin/quotas', method: 'POST', invalidate: [queryKeys.admin('quotas')] })
-  const form = useForm<QuotaFormValues>({ resolver: zodResolver(quotaSchema), defaultValues: { scope: '', dimension: 'tokens', limit: 1000000, period: 'month', overagePolicy: 'reject' } })
+  const { data, isLoading, isError, refetch } = useApiQuery<QuotaResponse>(
+    queryKeys.admin('quotas'),
+    '/api/v1/admin/quotas',
+  )
+  const mutation = useApiMutation<ReturnType<typeof quotaRequest>>({
+    path: '/api/v1/admin/quotas',
+    method: 'POST',
+    invalidate: [queryKeys.admin('quotas')],
+  })
+  const form = useForm<QuotaFormValues>({
+    resolver: zodResolver(quotaSchema),
+    defaultValues: { scope: '', dimension: 'tokens', limit: 1000000, period: 'month', overagePolicy: 'reject' },
+  })
   const columns: GridColDef<QuotaView>[] = [
-    { field: 'scope', headerName: 'Scope', width: 220 },
-    { field: 'dimension', headerName: 'Dimension', width: 130, renderCell: ({ value }) => <StatusChip label={String(value)} tone="info" variant="outlined" /> },
-    { field: 'used', headerName: 'Used', width: 130, type: 'number', valueFormatter: (value) => compact(Number(value)) },
-    { field: 'total', headerName: 'Limit', width: 130, type: 'number', valueFormatter: (value) => compact(Number(value)) },
-    { field: 'usage', headerName: 'Utilization', width: 240, renderCell: ({ row }) => <Stack direction="row" spacing={1.5} alignItems="center"><LinearProgress variant="determinate" value={Math.min((row.used / row.total) * 100, 100)} color={row.status === 'exceeded' ? 'error' : row.status === 'near-limit' ? 'warning' : 'primary'} sx={{ width: 120, height: 6, borderRadius: 3 }} /><Typography variant="body2">{percent((row.used / row.total) * 100, 0)}</Typography></Stack> },
-    { field: 'period', headerName: 'Period', width: 180 },
-    { field: 'overagePolicy', headerName: 'Overage policy', width: 180, renderCell: ({ value }) => <StatusChip label={String(value).replaceAll('-', ' ')} tone={value === 'notify-and-allow' ? 'warning' : 'default'} variant="outlined" /> },
-    { field: 'status', headerName: 'Status', width: 130, renderCell: ({ value }) => <StatusChip label={String(value)} /> },
+    { field: 'scope', headerName: t('Scope'), width: 220 },
+    {
+      field: 'dimension',
+      headerName: t('Dimension'),
+      width: 130,
+      renderCell: ({ value }) => <StatusChip label={t(String(value))} tone="info" variant="outlined" />,
+    },
+    {
+      field: 'used',
+      headerName: t('Used'),
+      width: 130,
+      type: 'number',
+      valueFormatter: (value) => compact(Number(value)),
+    },
+    {
+      field: 'total',
+      headerName: t('Limit'),
+      width: 130,
+      type: 'number',
+      valueFormatter: (value) => compact(Number(value)),
+    },
+    {
+      field: 'usage',
+      headerName: t('Utilization'),
+      width: 240,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <LinearProgress
+            variant="determinate"
+            value={Math.min((row.used / row.total) * 100, 100)}
+            color={row.status === 'exceeded' ? 'error' : row.status === 'near-limit' ? 'warning' : 'primary'}
+            sx={{ width: 120, height: 6, borderRadius: 3 }}
+          />
+          <Typography variant="body2">{percent((row.used / row.total) * 100, 0)}</Typography>
+        </Stack>
+      ),
+    },
+    { field: 'period', headerName: t('Period'), width: 180 },
+    {
+      field: 'overagePolicy',
+      headerName: t('Overage policy'),
+      width: 180,
+      renderCell: ({ value }) => (
+        <StatusChip
+          label={String(value).replaceAll('-', ' ')}
+          tone={value === 'notify-and-allow' ? 'warning' : 'default'}
+          variant="outlined"
+        />
+      ),
+    },
+    {
+      field: 'status',
+      headerName: t('Status'),
+      width: 130,
+      renderCell: ({ value }) => <StatusChip label={t(String(value))} />,
+    },
   ]
 
   return (
     <>
-      <PageHeader title="Quotas & limits" description="Request, token, concurrency and call-count quotas are enforced before upstream calls. Default behavior is rejection, not automatic allow." actions={<AppButton variant="contained" onClick={() => setOpen(true)}>Create quota</AppButton>} />
-      {data ? <MetricRail metrics={[
-        { label: 'Quota policies', value: data.items.length },
-        { label: 'Near limit', value: data.items.filter((quota) => quota.status === 'near-limit').length, tone: 'warning' },
-        { label: 'Exceeded', value: data.items.filter((quota) => quota.status === 'exceeded').length, tone: 'critical' },
-        { label: 'Rate-limit rules', value: data.rateLimits.length },
-      ]} /> : null}
-      <Panel title="Quota policies" bodySx={{ p: 2.5 }} sx={{ mt: 2.5 }}>
-        {isLoading ? <LoadingState /> : isError || !data ? <ErrorState onRetry={() => void refetch()} /> : <AppDataGrid rows={data.items} columns={columns} />}
+      <PageHeader
+        title={t('Quotas & limits')}
+        description={t(
+          'Request, token, concurrency and call-count quotas are enforced before upstream calls. Default behavior is rejection, not automatic allow.',
+        )}
+        actions={
+          <AppButton variant="contained" onClick={() => setOpen(true)}>
+            {t('Create quota')}
+          </AppButton>
+        }
+      />
+      {data ? (
+        <MetricRail
+          metrics={[
+            { label: t('Quota policies'), value: data.items.length },
+            {
+              label: t('Near limit'),
+              value: data.items.filter((quota) => quota.status === 'near-limit').length,
+              tone: 'warning',
+            },
+            {
+              label: t('Exceeded'),
+              value: data.items.filter((quota) => quota.status === 'exceeded').length,
+              tone: 'critical',
+            },
+            { label: t('Rate-limit rules'), value: data.rateLimits.length },
+          ]}
+        />
+      ) : null}
+      <Panel title={t('Quota policies')} bodySx={{ p: 2.5 }} sx={{ mt: 2.5 }}>
+        {isLoading ? (
+          <LoadingState />
+        ) : isError || !data ? (
+          <ErrorState onRetry={() => void refetch()} />
+        ) : (
+          <AppDataGrid rows={data.items} columns={columns} />
+        )}
       </Panel>
-      <Panel title="Rate limits" description="Short-window controls complement billing-period quotas." bodySx={{ p: 2.5 }} sx={{ mt: 2.5 }}>
-        {data ? <AppDataGrid rows={data.rateLimits} columns={[{ field: 'scope', headerName: 'Scope', width: 240 }, { field: 'dimension', headerName: 'Dimension', width: 160 }, { field: 'limit', headerName: 'Limit', width: 160, type: 'number', valueFormatter: (value) => number(Number(value)) }, { field: 'window', headerName: 'Window', width: 160 }]} /> : null}
+      <Panel
+        title={t('Rate limits')}
+        description={t('Short-window controls complement billing-period quotas.')}
+        bodySx={{ p: 2.5 }}
+        sx={{ mt: 2.5 }}
+      >
+        {data ? (
+          <AppDataGrid
+            rows={data.rateLimits}
+            columns={[
+              { field: 'scope', headerName: t('Scope'), width: 240 },
+              { field: 'dimension', headerName: t('Dimension'), width: 160 },
+              {
+                field: 'limit',
+                headerName: t('Limit'),
+                width: 160,
+                type: 'number',
+                valueFormatter: (value) => number(Number(value)),
+              },
+              { field: 'window', headerName: t('Window'), width: 160 },
+            ]}
+          />
+        ) : null}
       </Panel>
-      <AppDialog open={open} onClose={() => setOpen(false)} title="Create quota policy" maxWidth="sm" actions={<><AppButton color="inherit" onClick={() => setOpen(false)}>Cancel</AppButton><AppButton variant="contained" loading={mutation.isPending} onClick={form.handleSubmit(async (values) => { await mutation.mutateAsync(quotaRequest({ ...values, overagePolicy: notifyAllow ? 'notify-and-allow' : values.overagePolicy })); showSnackbar('Quota policy created.'); setOpen(false) })}>Save quota</AppButton></>}>
+      <AppDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t('Create quota policy')}
+        maxWidth="sm"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setOpen(false)}>
+              {t('Cancel')}
+            </AppButton>
+            <AppButton
+              variant="contained"
+              loading={mutation.isPending}
+              onClick={form.handleSubmit(async (values) => {
+                await mutation.mutateAsync(
+                  quotaRequest({ ...values, overagePolicy: notifyAllow ? 'notify-and-allow' : values.overagePolicy }),
+                )
+                showSnackbar(t('Quota policy created.'))
+                setOpen(false)
+              })}
+            >
+              {t('Save quota')}
+            </AppButton>
+          </>
+        }
+      >
         <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
-          <Controller name="scope" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Scope" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
-          <Controller name="dimension" control={form.control} render={({ field }) => <AppSelect {...field} label="Dimension" options={['requests', 'tokens', 'concurrency', 'calls'].map((value) => ({ value, label: value }))} />} />
-          <Controller name="limit" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Limit" type="number" onChange={(event) => field.onChange(Number(event.target.value))} error={fieldState.invalid} helperText={fieldState.error?.message} />} />
-          <Controller name="period" control={form.control} render={({ field }) => <AppSelect {...field} label="Period" options={['hour', 'day', 'week', 'month'].map((value) => ({ value, label: value }))} />} />
-          <Controller name="overagePolicy" control={form.control} render={({ field }) => <AppSelect {...field} label="Overage policy" disabled={notifyAllow} options={[{ value: 'reject', label: 'Reject (default)' }, { value: 'queue', label: 'Queue' }, { value: 'degrade', label: 'Degrade' }, { value: 'read-only', label: 'Read-only' }, { value: 'notify-and-allow', label: 'Notify then allow' }]} />} />
-          <AppSwitch checked={notifyAllow} onChange={(value) => { setNotifyAllow(value); form.setValue('overagePolicy', value ? 'notify-and-allow' : 'reject') }} label="Explicitly allow notification-then-allow" />
-          {notifyAllow ? <Typography variant="caption" color="warning.main">This opt-in permits over-quota traffic and must be approved by the organization.</Typography> : null}
+          <Controller
+            name="scope"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Scope')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="dimension"
+            control={form.control}
+            render={({ field }) => (
+              <AppSelect
+                {...field}
+                label={t('Dimension')}
+                options={['requests', 'tokens', 'concurrency', 'calls'].map((value) => ({ value, label: t(value) }))}
+              />
+            )}
+          />
+          <Controller
+            name="limit"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Limit')}
+                type="number"
+                onChange={(event) => field.onChange(Number(event.target.value))}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="period"
+            control={form.control}
+            render={({ field }) => (
+              <AppSelect
+                {...field}
+                label={t('Period')}
+                options={['hour', 'day', 'week', 'month'].map((value) => ({ value, label: t(value) }))}
+              />
+            )}
+          />
+          <Controller
+            name="overagePolicy"
+            control={form.control}
+            render={({ field }) => (
+              <AppSelect
+                {...field}
+                label={t('Overage policy')}
+                disabled={notifyAllow}
+                options={[
+                  { value: 'reject', label: t('Reject (default)') },
+                  { value: 'queue', label: t('Queue') },
+                  { value: 'degrade', label: t('Degrade') },
+                  { value: 'read-only', label: t('Read-only') },
+                  { value: 'notify-and-allow', label: t('Notify then allow') },
+                ]}
+              />
+            )}
+          />
+          <AppSwitch
+            checked={notifyAllow}
+            onChange={(value) => {
+              setNotifyAllow(value)
+              form.setValue('overagePolicy', value ? 'notify-and-allow' : 'reject')
+            }}
+            label={t('Explicitly allow notification-then-allow')}
+          />
+          {notifyAllow ? (
+            <Typography variant="caption" color="warning.main">
+              {t('This opt-in permits over-quota traffic and must be approved by the organization.')}
+            </Typography>
+          ) : null}
         </Stack>
       </AppDialog>
     </>

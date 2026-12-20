@@ -15,7 +15,18 @@ import { useI18n } from '../../shared/i18n'
 
 export type AppTextFieldProps = TextFieldProps
 
-export const AppTextField = forwardRef<HTMLDivElement, AppTextFieldProps>(function AppTextField({ label, helperText, placeholder, ...props }, ref) {
+export const AppTextField = forwardRef<HTMLDivElement, AppTextFieldProps>(function AppTextField(
+  { label, helperText, placeholder, ...props },
+  ref,
+) {
   const { t } = useI18n()
-  return <TextField {...props} ref={ref} label={typeof label === 'string' ? t(label) : label} helperText={typeof helperText === 'string' ? t(helperText) : helperText} placeholder={typeof placeholder === 'string' ? t(placeholder) : placeholder} />
+  return (
+    <TextField
+      {...props}
+      ref={ref}
+      label={typeof label === 'string' ? t(label) : label}
+      helperText={typeof helperText === 'string' ? t(helperText) : helperText}
+      placeholder={typeof placeholder === 'string' ? t(placeholder) : placeholder}
+    />
+  )
 })

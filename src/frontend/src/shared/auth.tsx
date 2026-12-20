@@ -11,6 +11,7 @@
 // limitations under the License.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { getLocale, translate } from './i18n'
 import type { components } from './api-schema'
 import { apiRequest, refreshAccessToken, setAccessToken } from './api/client'
 import { demoAdmin, demoEmployee, permissionsFromBackend, rolesFromBackend, type SessionUser } from './permissions'
@@ -26,12 +27,38 @@ type AuthContextValue = {
 
 // Auth responses are anonymous ActionResult payloads in the current OpenAPI.
 // Prefer generated schemas automatically when the backend adds response metadata.
-type GeneratedOrFallback<K extends string, Fallback> = K extends keyof components['schemas'] ? components['schemas'][K] : Fallback
-type AuthorizationStartResponse = GeneratedOrFallback<'AuthorizationStartResponse', { authorizationUrl: string; state: string; codeVerifier: string; expiresAt: string }>
-type TokenResponse = GeneratedOrFallback<'TokenResponse', { access_token: string; token_type: string; expires_in: number; refresh_token?: string | null; scope?: string | null }>
-type UserInfoResponse = GeneratedOrFallback<'UserInfoResponse', { sub: string; employeeId: string; orgNodeId: string; sessionId: string; roles: string[]; scope: string; name?: string | null; email?: string | null }>
-type PermissionSetResponse = GeneratedOrFallback<'PermissionSetResponse', { employeeId: string; orgNodeId: string; roles: string[]; permissions: string[]; modelIds: string[] }>
-type DevelopmentLoginRequest = GeneratedOrFallback<'DevelopmentLoginRequest', { subject: string; clientId?: string; deviceId?: string }>
+type GeneratedOrFallback<K extends string, Fallback> = K extends keyof components['schemas']
+  ? components['schemas'][K]
+  : Fallback
+type AuthorizationStartResponse = GeneratedOrFallback<
+  'AuthorizationStartResponse',
+  { authorizationUrl: string; state: string; codeVerifier: string; expiresAt: string }
+>
+type TokenResponse = GeneratedOrFallback<
+  'TokenResponse',
+  { access_token: string; token_type: string; expires_in: number; refresh_token?: string | null; scope?: string | null }
+>
+type UserInfoResponse = GeneratedOrFallback<
+  'UserInfoResponse',
+  {
+    sub: string
+    employeeId: string
+    orgNodeId: string
+    sessionId: string
+    roles: string[]
+    scope: string
+    name?: string | null
+    email?: string | null
+  }
+>
+type PermissionSetResponse = GeneratedOrFallback<
+  'PermissionSetResponse',
+  { employeeId: string; orgNodeId: string; roles: string[]; permissions: string[]; modelIds: string[] }
+>
+type DevelopmentLoginRequest = GeneratedOrFallback<
+  'DevelopmentLoginRequest',
+  { subject: string; clientId?: string; deviceId?: string }
+>
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 const SESSION_KEY = 'anex.session'
@@ -47,7 +74,10 @@ function loadSession(): SessionUser | null {
 }
 
 function base64UrlEncode(bytes: Uint8Array) {
-  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .replaceAll('=', '')
 }
 
 function browserDeviceId() {
@@ -83,7 +113,9 @@ export async function beginAuthorization() {
   const verifier = base64UrlEncode(crypto.getRandomValues(new Uint8Array(48)))
   const state = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)))
   const nonce = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)))
-  const challenge = base64UrlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
+  const challenge = base64UrlEncode(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))),
+  )
   const redirectUri = import.meta.env.VITE_OIDC_REDIRECT_URI ?? `${window.location.origin}/auth/callback`
   const body: components['schemas']['AuthorizationRequest'] = {
     clientId: import.meta.env.VITE_OIDC_CLIENT_ID ?? 'anex-web',
@@ -96,7 +128,10 @@ export async function beginAuthorization() {
     clientType: 'web',
     responseType: 'code',
   }
-  const start = await apiRequest<AuthorizationStartResponse>('/api/v1/auth/authorize', { method: 'POST', body: JSON.stringify(body) })
+  const start = await apiRequest<AuthorizationStartResponse>('/api/v1/auth/authorize', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
   sessionStorage.setItem('anex.pkce_verifier', start.codeVerifier)
   sessionStorage.setItem('anex.oauth_state', start.state)
   sessionStorage.setItem('anex.redirect_uri', redirectUri)
@@ -123,7 +158,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (active) setReady(true)
     })
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [])
 
   const loginDemo = useCallback((destination: 'admin' | 'employee') => {
@@ -135,7 +172,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginDevelopment = useCallback(async (subject: 'dev-platform-admin' | 'dev-employee') => {
     const body: DevelopmentLoginRequest = { subject, clientId: 'anex-web', deviceId: browserDeviceId() }
-    const token = await apiRequest<TokenResponse>('/api/v1/auth/development/login', { method: 'POST', body: JSON.stringify(body) })
+    const token = await apiRequest<TokenResponse>('/api/v1/auth/development/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
     const next = await loadSessionUser(token)
     persistSession(next)
     setUser(next)
@@ -146,9 +186,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const code = params.get('code')
     const returnedState = params.get('state')
     const expectedState = sessionStorage.getItem('anex.oauth_state')
-    if (!code || !returnedState || !expectedState || returnedState !== expectedState) throw new Error('The sign-in response could not be verified. Start again from the login page.')
+    if (!code || !returnedState || !expectedState || returnedState !== expectedState)
+      throw new Error(
+        translate('The sign-in response could not be verified. Start again from the login page.', getLocale()),
+      )
     const verifier = sessionStorage.getItem('anex.pkce_verifier')
-    if (!verifier) throw new Error('The sign-in session expired. Start again.')
+    if (!verifier) throw new Error(translate('The sign-in session expired. Start again.', getLocale()))
     const body: components['schemas']['AuthorizationCallbackRequest'] = {
       code,
       state: returnedState,
@@ -157,7 +200,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clientType: 'web',
     }
     const clientId = import.meta.env.VITE_OIDC_CLIENT_ID ?? 'anex-web'
-    const token = await apiRequest<TokenResponse>(`/api/v1/auth/callback?clientId=${encodeURIComponent(clientId)}`, { method: 'POST', body: JSON.stringify(body) })
+    const token = await apiRequest<TokenResponse>(`/api/v1/auth/callback?clientId=${encodeURIComponent(clientId)}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
     const next = await loadSessionUser(token)
     persistSession(next)
     sessionStorage.removeItem('anex.pkce_verifier')
@@ -179,7 +225,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const value = useMemo(() => ({ user, ready, loginDemo, loginDevelopment, completeAuthorization, logout }), [user, ready, loginDemo, loginDevelopment, completeAuthorization, logout])
+  const value = useMemo(
+    () => ({ user, ready, loginDemo, loginDevelopment, completeAuthorization, logout }),
+    [user, ready, loginDemo, loginDevelopment, completeAuthorization, logout],
+  )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

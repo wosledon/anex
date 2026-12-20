@@ -37,7 +37,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const simulated = import.meta.env.VITE_API_MODE !== 'live'
 
   useEffect(() => {
-    const realtimeUrl = import.meta.env.VITE_SIGNALR_URL || (import.meta.env.VITE_API_BASE_URL ? `${import.meta.env.VITE_API_BASE_URL}/api/v1/realtime/dashboard` : '')
+    const realtimeUrl =
+      import.meta.env.VITE_SIGNALR_URL ||
+      (import.meta.env.VITE_API_BASE_URL ? `${import.meta.env.VITE_API_BASE_URL}/api/v1/realtime/dashboard` : '')
     if (!user || simulated || !realtimeUrl) return
     let active = true
     const connection = new HubConnectionBuilder()
@@ -59,7 +61,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     connection.on('sessionRevoked', () => invalidate('session'))
     connection.on('personalRouteStatusChanged', () => invalidate('personalRoutes'))
     connection.onreconnected(() => invalidate('metrics'))
-    connection.start().then(() => active && setConnected(true)).catch(() => active && setConnected(false))
+    connection
+      .start()
+      .then(() => active && setConnected(true))
+      .catch(() => active && setConnected(false))
     return () => {
       active = false
       setConnected(false)

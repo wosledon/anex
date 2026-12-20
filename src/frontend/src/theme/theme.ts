@@ -15,9 +15,13 @@ import { tokens } from './tokens'
 const theme = createTheme({
   palette: {
     mode: 'light',
-    primary: { main: tokens.color.teal, dark: '#0B5D56', contrastText: tokens.color.white },
+    primary: {
+      main: tokens.color.teal,
+      dark: '#0B5D56',
+      contrastText: tokens.color.white,
+    },
     secondary: { main: tokens.color.ink, contrastText: tokens.color.white },
-    background: { default: tokens.color.paper, paper: tokens.color.white },
+    background: { default: tokens.color.paper, paper: tokens.color.surface },
     text: { primary: tokens.color.ink, secondary: tokens.color.slate },
     divider: tokens.color.line,
     error: { main: tokens.color.red, contrastText: tokens.color.white },
@@ -28,15 +32,37 @@ const theme = createTheme({
   typography: {
     fontFamily: tokens.font.sans,
     fontSize: 14,
-    h1: { fontSize: 30, lineHeight: 1.2, fontWeight: 600, letterSpacing: '-0.025em' },
-    h2: { fontSize: 22, lineHeight: 1.25, fontWeight: 600, letterSpacing: '-0.018em' },
-    h3: { fontSize: 17, lineHeight: 1.35, fontWeight: 600 },
+    h1: {
+      fontSize: 30,
+      lineHeight: 1.2,
+      fontWeight: 600,
+      letterSpacing: '-0.025em',
+      textWrap: 'balance',
+    },
+    h2: {
+      fontSize: 22,
+      lineHeight: 1.25,
+      fontWeight: 600,
+      letterSpacing: '-0.018em',
+      textWrap: 'balance',
+    },
+    h3: {
+      fontSize: 17,
+      lineHeight: 1.35,
+      fontWeight: 600,
+      textWrap: 'balance',
+    },
     h4: { fontSize: 15, lineHeight: 1.4, fontWeight: 600 },
-    body1: { fontSize: 14, lineHeight: 1.6 },
-    body2: { fontSize: 13, lineHeight: 1.55 },
+    body1: { fontSize: 14, lineHeight: 1.6, textWrap: 'pretty' },
+    body2: { fontSize: 13, lineHeight: 1.55, textWrap: 'pretty' },
     button: { textTransform: 'none', fontWeight: 600, letterSpacing: 0 },
     caption: { fontSize: 12, lineHeight: 1.45 },
-    overline: { fontSize: 12, lineHeight: 1.4, fontWeight: 500, letterSpacing: '0.02em' },
+    overline: {
+      fontSize: 11,
+      lineHeight: 1.4,
+      fontWeight: 600,
+      letterSpacing: '0.04em',
+    },
   },
   shape: { borderRadius: tokens.radius.medium },
   spacing: 8,
@@ -44,17 +70,39 @@ const theme = createTheme({
     MuiCssBaseline: {
       styleOverrides: {
         ':root': { colorScheme: 'light' },
+        html: {
+          minWidth: 320,
+          background: tokens.color.paper,
+          scrollBehavior: 'smooth',
+        },
         body: {
           margin: 0,
+          minWidth: 320,
+          minHeight: '100vh',
           backgroundColor: tokens.color.paper,
           color: tokens.color.ink,
           fontFamily: tokens.font.sans,
+          WebkitFontSmoothing: 'antialiased',
+          textRendering: 'optimizeLegibility',
         },
+        '#root': { minHeight: '100vh' },
+        '*, *::before, *::after': { boxSizing: 'border-box' },
         '*:focus-visible': {
           outline: `3px solid ${tokens.color.teal}`,
           outlineOffset: 2,
         },
-        '::selection': { backgroundColor: tokens.color.tealSoft, color: tokens.color.ink },
+        '::selection': {
+          backgroundColor: tokens.color.tealSoft,
+          color: tokens.color.ink,
+        },
+        '@media (prefers-reduced-motion: reduce)': {
+          '*, *::before, *::after': {
+            scrollBehavior: 'auto !important',
+            animationDuration: '0.01ms !important',
+            animationIterationCount: '1 !important',
+            transitionDuration: '0.01ms !important',
+          },
+        },
       },
     },
     MuiButton: {
@@ -65,13 +113,21 @@ const theme = createTheme({
           borderRadius: tokens.radius.small,
           paddingInline: 16,
           boxShadow: 'none',
+          touchAction: 'manipulation',
+          '&.Mui-focusVisible': {
+            boxShadow: `0 0 0 3px ${tokens.color.tealSoft}`,
+          },
         },
         contained: { '&:hover': { boxShadow: 'none' } },
+        text: { '&:hover': { backgroundColor: tokens.color.tealSoft } },
       },
     },
     MuiIconButton: {
       styleOverrides: {
-        root: { borderRadius: tokens.radius.small },
+        root: {
+          borderRadius: tokens.radius.small,
+          touchAction: 'manipulation',
+        },
       },
     },
     MuiPaper: {
@@ -83,7 +139,11 @@ const theme = createTheme({
     MuiCard: {
       defaultProps: { variant: 'outlined' },
       styleOverrides: {
-        root: { borderColor: tokens.color.line, boxShadow: 'none', borderRadius: tokens.radius.medium },
+        root: {
+          borderColor: tokens.color.line,
+          boxShadow: tokens.shadow.card,
+          borderRadius: tokens.radius.medium,
+        },
       },
     },
     MuiTextField: {
@@ -92,24 +152,33 @@ const theme = createTheme({
         root: {
           '& .MuiOutlinedInput-root': {
             borderRadius: tokens.radius.small,
-            backgroundColor: tokens.color.white,
+            backgroundColor: tokens.color.surface,
             '& fieldset': { borderColor: tokens.color.line },
             '&:hover fieldset': { borderColor: tokens.color.slate },
-            '&.Mui-focused fieldset': { borderColor: tokens.color.teal, borderWidth: 2 },
+            '&.Mui-focused fieldset': {
+              borderColor: tokens.color.teal,
+              borderWidth: 2,
+            },
             '&.Mui-error fieldset': { borderColor: tokens.color.red },
             '&.Mui-disabled': { backgroundColor: tokens.color.paper },
           },
           '& .MuiInputBase-input': { color: tokens.color.ink, fontSize: 14 },
           '& .MuiInputLabel-root': { color: tokens.color.slate, fontSize: 14 },
           '& .MuiInputLabel-root.Mui-focused': { color: tokens.color.teal },
-          '& .MuiFormHelperText-root': { marginLeft: 0, color: tokens.color.slate },
+          '& .MuiFormHelperText-root': {
+            marginLeft: 0,
+            color: tokens.color.slate,
+          },
           '& .MuiFormHelperText-root.Mui-error': { color: tokens.color.red },
         },
       },
     },
     MuiSelect: {
       styleOverrides: {
-        select: { minHeight: tokens.controlHeight, borderRadius: tokens.radius.small },
+        select: {
+          minHeight: tokens.controlHeight,
+          borderRadius: tokens.radius.small,
+        },
       },
     },
     MuiSwitch: {
@@ -125,7 +194,21 @@ const theme = createTheme({
     MuiRadio: { defaultProps: { size: 'small' } },
     MuiDialog: {
       styleOverrides: {
-        paper: { borderRadius: tokens.radius.large, border: `1px solid ${tokens.color.line}` },
+        paper: {
+          borderRadius: tokens.radius.large,
+          border: `1px solid ${tokens.color.line}`,
+          boxShadow: tokens.shadow.menu,
+          overscrollBehavior: 'contain',
+        },
+      },
+    },
+    MuiDrawer: {
+      styleOverrides: {
+        paper: {
+          borderColor: tokens.color.line,
+          boxShadow: tokens.shadow.menu,
+          overscrollBehavior: 'contain',
+        },
       },
     },
     MuiAlert: {
@@ -137,6 +220,34 @@ const theme = createTheme({
       styleOverrides: {
         root: { borderRadius: tokens.radius.small, fontWeight: 500 },
         sizeSmall: { height: 24 },
+      },
+    },
+    MuiTooltip: {
+      defaultProps: { arrow: true },
+      styleOverrides: {
+        tooltip: {
+          backgroundColor: tokens.color.ink,
+          fontSize: 12,
+          borderRadius: tokens.radius.small,
+        },
+        arrow: { color: tokens.color.ink },
+      },
+    },
+    MuiMenu: {
+      styleOverrides: {
+        paper: {
+          border: `1px solid ${tokens.color.line}`,
+          boxShadow: tokens.shadow.menu,
+          borderRadius: tokens.radius.medium,
+        },
+      },
+    },
+    MuiListItemButton: {
+      styleOverrides: {
+        root: {
+          touchAction: 'manipulation',
+          '&.Mui-focusVisible': { outlineOffset: -2 },
+        },
       },
     },
   },

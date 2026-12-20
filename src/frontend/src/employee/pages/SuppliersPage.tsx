@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
@@ -33,62 +34,406 @@ import { personalSupplierRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type { PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
 
-const emptySupplier: PersonalSupplierFormValues = { name: '', protocol: 'openai', endpoint: '', region: 'personal', credential: '', models: [], dataPolicyAccepted: false, enabled: true }
+const emptySupplier: PersonalSupplierFormValues = {
+  name: '',
+  protocol: 'openai',
+  endpoint: '',
+  region: 'personal',
+  credential: '',
+  models: [],
+  dataPolicyAccepted: false,
+  enabled: true,
+}
 
 export function SuppliersPage() {
+  const { t } = useI18n()
+
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<PersonalSupplierView | null>(null)
   const [testing, setTesting] = useState<PersonalSupplierView | null>(null)
   const [deleting, setDeleting] = useState<PersonalSupplierView | null>(null)
   const { showSnackbar } = useSnackbar()
-  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<PersonalSupplierView>>(queryKeys.employee('suppliers'), '/api/v1/me/suppliers')
-  const save = useApiMutation<ReturnType<typeof personalSupplierRequest> & { id?: string }>({ path: '/api/v1/me/suppliers', method: 'POST', invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')] })
-  const update = useApiMutation<ReturnType<typeof personalSupplierRequest> & { id?: string }>({ path: (body) => `/api/v1/me/suppliers/${(body as { id?: string }).id}`, method: 'PUT', invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')] })
-  const remove = useApiMutation<{ id: string }>({ path: (body) => `/api/v1/me/suppliers/${body.id}`, method: 'DELETE', invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')] })
-  const test = useApiMutation<{ id: string }>({ path: (body) => `/api/v1/me/suppliers/${body.id}/test`, method: 'POST' })
-  const form = useForm<PersonalSupplierFormValues>({ resolver: zodResolver(personalSupplierSchema), defaultValues: emptySupplier })
+  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<PersonalSupplierView>>(
+    queryKeys.employee('suppliers'),
+    '/api/v1/me/suppliers',
+  )
+  const save = useApiMutation<ReturnType<typeof personalSupplierRequest> & { id?: string }>({
+    path: '/api/v1/me/suppliers',
+    method: 'POST',
+    invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')],
+  })
+  const update = useApiMutation<ReturnType<typeof personalSupplierRequest> & { id?: string }>({
+    path: (body) => `/api/v1/me/suppliers/${(body as { id?: string }).id}`,
+    method: 'PUT',
+    invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')],
+  })
+  const remove = useApiMutation<{ id: string }>({
+    path: (body) => `/api/v1/me/suppliers/${body.id}`,
+    method: 'DELETE',
+    invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')],
+  })
+  const test = useApiMutation<{ id: string }>({
+    path: (body) => `/api/v1/me/suppliers/${body.id}/test`,
+    method: 'POST',
+  })
+  const form = useForm<PersonalSupplierFormValues>({
+    resolver: zodResolver(personalSupplierSchema),
+    defaultValues: emptySupplier,
+  })
   const enterprise = data?.items.find((supplier) => supplier.kind === 'enterprise-default')
   const personal = data?.items.filter((supplier) => supplier.kind === 'personal') ?? []
 
-  const openCreate = () => { setEditing(null); form.reset(emptySupplier); setOpen(true) }
+  const openCreate = () => {
+    setEditing(null)
+    form.reset(emptySupplier)
+    setOpen(true)
+  }
   const openEdit = (supplier: PersonalSupplierView) => {
     setEditing(supplier)
-    form.reset({ name: supplier.name, protocol: supplier.protocol === 'openai-responses' ? 'openai' : supplier.protocol, endpoint: supplier.endpoint ?? '', region: 'personal', credential: '', models: supplier.models, dataPolicyAccepted: supplier.dataPolicyAccepted, enabled: supplier.status === 'active' })
+    form.reset({
+      name: supplier.name,
+      protocol: supplier.protocol === 'openai-responses' ? 'openai' : supplier.protocol,
+      endpoint: supplier.endpoint ?? '',
+      region: 'personal',
+      credential: '',
+      models: supplier.models,
+      dataPolicyAccepted: supplier.dataPolicyAccepted,
+      enabled: supplier.status === 'active',
+    })
     setOpen(true)
   }
 
   return (
     <>
-      <PageHeader title="Supplier configuration" description="Maintain personal upstream dependencies for your own routes. Credentials are encrypted, write-only and never returned by Anex." actions={<AppButton variant="contained" onClick={openCreate}>Add personal supplier</AppButton>} />
-      {isLoading ? <LoadingState /> : isError || !data ? <ErrorState onRetry={() => void refetch()} /> : <Stack spacing={2.5}>
-        {enterprise ? <Panel title="Enterprise default supplier" description="Company-provided logical dependency. It does not represent the hidden upstream of company models." actions={<StatusChip label="company managed" tone="info" variant="outlined" />}>
-          <Stack spacing={1.5}><Typography variant="h3">{enterprise.name}</Typography><Typography variant="body2" color="text.secondary">Available models: {enterprise.models.join(', ')}</Typography><Typography variant="body2" color="text.secondary">Endpoint and credentials are not exposed. This supplier cannot be deleted.</Typography><StatusChip label={enterprise.health} variant="outlined" /></Stack>
-        </Panel> : null}
-        <Panel title="Personal suppliers" description="Personal suppliers only affect your personal routes. They remain subject to organization egress, quota and security policy.">
-          {personal.length === 0 ? <Typography color="text.secondary">No personal suppliers yet. Add one to use your own upstream in a personal route.</Typography> : <Stack divider={<Box sx={{ borderBottom: 1, borderColor: 'divider' }} />}>
-            {personal.map((supplier) => <Stack key={supplier.id} direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ md: 'center' }} sx={{ py: 2.25 }}>
-              <Box sx={{ minWidth: 0 }}><Stack direction="row" spacing={1} alignItems="center"><Typography variant="h4">{supplier.name}</Typography><StatusChip label={supplier.health} variant="outlined" /><StatusChip label={supplier.status} /></Stack><Typography variant="body2" color="text.secondary">{supplier.protocol} · {supplier.endpoint}</Typography><Typography variant="caption" color="text.secondary">Models: {supplier.models.join(', ')}</Typography></Box>
-              <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end"><StatusChip label={supplier.credentialStatus === 'configured' ? 'Credential configured' : 'Credential missing'} tone={supplier.credentialStatus === 'configured' ? 'success' : 'warning'} variant="outlined" /><AppButton size="small" onClick={() => setTesting(supplier)}>Test</AppButton><AppButton size="small" onClick={() => openEdit(supplier)}>Edit</AppButton><AppButton size="small" color={supplier.status === 'active' ? 'inherit' : 'primary'} onClick={() => void update.mutateAsync({ id: supplier.id, ...personalSupplierRequest({ name: supplier.name, protocol: supplier.protocol === 'anthropic' ? 'anthropic' : 'openai', endpoint: supplier.endpoint ?? '', region: 'personal', credential: '', models: supplier.models, dataPolicyAccepted: supplier.dataPolicyAccepted, enabled: supplier.status !== 'active' }, true) }).then(() => showSnackbar(`Supplier ${supplier.status === 'active' ? 'stopped' : 'enabled'}.`))}>{supplier.status === 'active' ? 'Stop' : 'Enable'}</AppButton><AppButton size="small" color="error" onClick={() => setDeleting(supplier)}>Delete</AppButton></Stack>
-            </Stack>)}
-          </Stack>}
-        </Panel>
-        <Panel title="Credential and privacy rules" bodySx={{ p: 2.5 }}><Stack spacing={1}><Typography variant="body2">• Credentials can be replaced, stopped or deleted, but never read.</Typography><Typography variant="body2">• A supplier referenced by an active personal route cannot be deleted.</Typography><Typography variant="body2">• Account disablement immediately stops personal suppliers and routes.</Typography><Typography variant="body2">• Credential use, replacement and deletion are audited without plaintext values.</Typography></Stack></Panel>
-      </Stack>}
-      <AppDialog open={open} onClose={() => setOpen(false)} title={editing ? `Edit ${editing.name}` : 'Add personal supplier'} description="Enable the supplier only after confirming its data-use, retention and compliance policy." maxWidth="sm" actions={<><AppButton color="inherit" onClick={() => setOpen(false)}>Cancel</AppButton><AppButton variant="contained" loading={save.isPending || update.isPending} onClick={form.handleSubmit(async (values) => { if (!editing && !values.credential) { form.setError('credential', { message: 'Enter a credential for a new supplier.' }); return } const body = { ...personalSupplierRequest(values, Boolean(editing)), id: editing?.id }; await (editing ? update.mutateAsync(body) : save.mutateAsync(body)); showSnackbar(editing ? 'Personal supplier updated.' : 'Personal supplier created.'); setOpen(false) })}>Save supplier</AppButton></>}>
+      <PageHeader
+        title={t('Supplier configuration')}
+        description={t(
+          'Maintain personal upstream dependencies for your own routes. Credentials are encrypted, write-only and never returned by Anex.',
+        )}
+        actions={
+          <AppButton variant="contained" onClick={openCreate}>
+            {t('Add personal supplier')}
+          </AppButton>
+        }
+      />
+      {isLoading ? (
+        <LoadingState />
+      ) : isError || !data ? (
+        <ErrorState onRetry={() => void refetch()} />
+      ) : (
+        <Stack spacing={2.5}>
+          {enterprise ? (
+            <Panel
+              title={t('Enterprise default supplier')}
+              description={t(
+                'Company-provided logical dependency. It does not represent the hidden upstream of company models.',
+              )}
+              actions={<StatusChip label={t('company managed')} tone="info" variant="outlined" />}
+            >
+              <Stack spacing={1.5}>
+                <Typography variant="h3">{enterprise.name}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {t('Available models:')}
+                  {enterprise.models.join(', ')}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {t('Endpoint and credentials are not exposed. This supplier cannot be deleted.')}
+                </Typography>
+                <StatusChip label={enterprise.health} variant="outlined" />
+              </Stack>
+            </Panel>
+          ) : null}
+          <Panel
+            title={t('Personal suppliers')}
+            description={t(
+              'Personal suppliers only affect your personal routes. They remain subject to organization egress, quota and security policy.',
+            )}
+          >
+            {personal.length === 0 ? (
+              <Typography color="text.secondary">
+                {t('No personal suppliers yet. Add one to use your own upstream in a personal route.')}
+              </Typography>
+            ) : (
+              <Stack divider={<Box sx={{ borderBottom: 1, borderColor: 'divider' }} />}>
+                {personal.map((supplier) => (
+                  <Stack
+                    key={supplier.id}
+                    direction={{ xs: 'column', md: 'row' }}
+                    spacing={2}
+                    justifyContent="space-between"
+                    alignItems={{ md: 'center' }}
+                    sx={{ py: 2.25 }}
+                  >
+                    <Box sx={{ minWidth: 0 }}>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <Typography variant="h4">{supplier.name}</Typography>
+                        <StatusChip label={t(String(supplier.health))} variant="outlined" />
+                        <StatusChip label={t(String(supplier.status))} />
+                      </Stack>
+                      <Typography variant="body2" color="text.secondary">
+                        {supplier.protocol} · {supplier.endpoint}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {t('Models:')}
+                        {supplier.models.join(', ')}
+                      </Typography>
+                    </Box>
+                    <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end">
+                      <StatusChip
+                        label={
+                          supplier.credentialStatus === 'configured'
+                            ? t('Credential configured')
+                            : t('Credential missing')
+                        }
+                        tone={supplier.credentialStatus === 'configured' ? 'success' : 'warning'}
+                        variant="outlined"
+                      />
+                      <AppButton size="small" onClick={() => setTesting(supplier)}>
+                        {t('Test')}
+                      </AppButton>
+                      <AppButton size="small" onClick={() => openEdit(supplier)}>
+                        {t('Edit')}
+                      </AppButton>
+                      <AppButton
+                        size="small"
+                        color={supplier.status === 'active' ? 'inherit' : 'primary'}
+                        onClick={() =>
+                          void update
+                            .mutateAsync({
+                              id: supplier.id,
+                              ...personalSupplierRequest(
+                                {
+                                  name: supplier.name,
+                                  protocol: supplier.protocol === 'anthropic' ? 'anthropic' : 'openai',
+                                  endpoint: supplier.endpoint ?? '',
+                                  region: 'personal',
+                                  credential: '',
+                                  models: supplier.models,
+                                  dataPolicyAccepted: supplier.dataPolicyAccepted,
+                                  enabled: supplier.status !== 'active',
+                                },
+                                true,
+                              ),
+                            })
+                            .then(() =>
+                              showSnackbar(t(supplier.status === 'active' ? 'Supplier stopped.' : 'Supplier enabled.')),
+                            )
+                        }
+                      >
+                        {supplier.status === 'active' ? t('Stop') : t('Enable')}
+                      </AppButton>
+                      <AppButton size="small" color="error" onClick={() => setDeleting(supplier)}>
+                        {t('Delete')}
+                      </AppButton>
+                    </Stack>
+                  </Stack>
+                ))}
+              </Stack>
+            )}
+          </Panel>
+          <Panel title={t('Credential and privacy rules')} bodySx={{ p: 2.5 }}>
+            <Stack spacing={1}>
+              <Typography variant="body2">
+                {t('• Credentials can be replaced, stopped or deleted, but never read.')}
+              </Typography>
+              <Typography variant="body2">
+                {t('• A supplier referenced by an active personal route cannot be deleted.')}
+              </Typography>
+              <Typography variant="body2">
+                {t('• Account disablement immediately stops personal suppliers and routes.')}
+              </Typography>
+              <Typography variant="body2">
+                {t('• Credential use, replacement and deletion are audited without plaintext values.')}
+              </Typography>
+            </Stack>
+          </Panel>
+        </Stack>
+      )}
+      <AppDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={editing ? t('Edit {name}', { name: editing.name }) : t('Add personal supplier')}
+        description={t('Enable the supplier only after confirming its data-use, retention and compliance policy.')}
+        maxWidth="sm"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setOpen(false)}>
+              {t('Cancel')}
+            </AppButton>
+            <AppButton
+              variant="contained"
+              loading={save.isPending || update.isPending}
+              onClick={form.handleSubmit(async (values) => {
+                if (!editing && !values.credential) {
+                  form.setError('credential', { message: 'Enter a credential for a new supplier.' })
+                  return
+                }
+                const body = { ...personalSupplierRequest(values, Boolean(editing)), id: editing?.id }
+                await (editing ? update.mutateAsync(body) : save.mutateAsync(body))
+                showSnackbar(editing ? t('Personal supplier updated.') : t('Personal supplier created.'))
+                setOpen(false)
+              })}
+            >
+              {t('Save supplier')}
+            </AppButton>
+          </>
+        }
+      >
         <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
-          <Controller name="name" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Supplier name" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
-          <Controller name="protocol" control={form.control} render={({ field, fieldState }) => <AppSelect {...field} label="Protocol" error={fieldState.invalid} helperText={fieldState.error?.message} options={[{ value: 'openai', label: 'OpenAI compatible' }, { value: 'anthropic', label: 'Anthropic Messages' }]} />} />
-          <Controller name="endpoint" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Endpoint" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
-          <Controller name="credential" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label={editing ? 'Replace credential (optional)' : 'Supplier credential'} type="password" autoComplete="new-password" error={fieldState.invalid} helperText={fieldState.error?.message ?? (editing ? 'Leave blank to keep the existing encrypted credential.' : 'Write-only. Anex never displays this value again.')} />} />
-          <Controller name="models" control={form.control} render={({ field, fieldState }) => <AppTextField label="Provided models" value={field.value.join(', ')} onChange={(event) => field.onChange(event.target.value.split(',').map((item) => item.trim()).filter(Boolean))} onBlur={field.onBlur} error={fieldState.invalid} helperText={fieldState.error?.message ?? 'Comma-separated upstream model IDs.'} />} />
-          <Controller name="dataPolicyAccepted" control={form.control} render={({ field, fieldState }) => <AppCheckboxGroup label="Data policy" value={field.value ? ['accepted'] : []} onChange={(values) => field.onChange(values.includes('accepted'))} options={[{ value: 'accepted', label: 'I confirm the supplier data-use, retention and compliance policy.' }]} error={fieldState.invalid} helperText={fieldState.error?.message} />} />
-          <Controller name="enabled" control={form.control} render={({ field }) => <AppSwitch checked={field.value} onChange={field.onChange} label="Enable supplier" />} />
+          <Controller
+            name="name"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Supplier name')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="protocol"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppSelect
+                {...field}
+                label={t('Protocol')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                options={[
+                  { value: 'openai', label: t('OpenAI compatible') },
+                  { value: 'anthropic', label: t('Anthropic Messages') },
+                ]}
+              />
+            )}
+          />
+          <Controller
+            name="endpoint"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Endpoint')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="credential"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={editing ? 'Replace credential (optional)' : 'Supplier credential'}
+                type="password"
+                autoComplete="new-password"
+                error={fieldState.invalid}
+                helperText={
+                  fieldState.error?.message ??
+                  (editing
+                    ? 'Leave blank to keep the existing encrypted credential.'
+                    : 'Write-only. Anex never displays this value again.')
+                }
+              />
+            )}
+          />
+          <Controller
+            name="models"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                label={t('Provided models')}
+                value={field.value.join(', ')}
+                onChange={(event) =>
+                  field.onChange(
+                    event.target.value
+                      .split(',')
+                      .map((item) => item.trim())
+                      .filter(Boolean),
+                  )
+                }
+                onBlur={field.onBlur}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ?? 'Comma-separated upstream model IDs.'}
+              />
+            )}
+          />
+          <Controller
+            name="dataPolicyAccepted"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <AppCheckboxGroup
+                label={t('Data policy')}
+                value={field.value ? ['accepted'] : []}
+                onChange={(values) => field.onChange(values.includes('accepted'))}
+                options={[
+                  { value: 'accepted', label: t('I confirm the supplier data-use, retention and compliance policy.') },
+                ]}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="enabled"
+            control={form.control}
+            render={({ field }) => (
+              <AppSwitch checked={field.value} onChange={field.onChange} label={t('Enable supplier')} />
+            )}
+          />
         </Stack>
       </AppDialog>
-      <AppDialog open={Boolean(testing)} onClose={() => setTesting(null)} title={`Test ${testing?.name ?? 'supplier'}`} description="A connection test uses the stored credential and does not reveal it." maxWidth="xs" actions={<><AppButton color="inherit" onClick={() => setTesting(null)}>Close</AppButton><AppButton variant="contained" loading={test.isPending} onClick={async () => { if (!testing) return; await test.mutateAsync({ id: testing.id }); showSnackbar('Supplier connection test passed.'); setTesting(null) }}>Run test</AppButton></>}>
-        <Typography variant="body2" color="text.secondary">The test checks endpoint reachability, authentication and model discovery. It does not send workspace content.</Typography>
+      <AppDialog
+        open={Boolean(testing)}
+        onClose={() => setTesting(null)}
+        title={t('Test {name}', { name: testing?.name ?? t('Supplier') })}
+        description={t('A connection test uses the stored credential and does not reveal it.')}
+        maxWidth="xs"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setTesting(null)}>
+              {t('Close')}
+            </AppButton>
+            <AppButton
+              variant="contained"
+              loading={test.isPending}
+              onClick={async () => {
+                if (!testing) return
+                await test.mutateAsync({ id: testing.id })
+                showSnackbar(t('Supplier connection test passed.'))
+                setTesting(null)
+              }}
+            >
+              {t('Run test')}
+            </AppButton>
+          </>
+        }
+      >
+        <Typography variant="body2" color="text.secondary">
+          {t(
+            'The test checks endpoint reachability, authentication and model discovery. It does not send workspace content.',
+          )}
+        </Typography>
       </AppDialog>
-      <ConfirmDialog open={Boolean(deleting)} onClose={() => setDeleting(null)} title="Delete personal supplier?" description={`${deleting?.name} and its encrypted credential will be permanently removed. Anex will block deletion if an active route still references it.`} confirmLabel="Delete supplier" tone="error" onConfirm={async () => { if (!deleting) return; await remove.mutateAsync({ id: deleting.id }); showSnackbar('Personal supplier deleted.'); setDeleting(null) }} />
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        onClose={() => setDeleting(null)}
+        title={t('Delete personal supplier?')}
+        description={t(
+          '{name} and its encrypted credential will be permanently removed. Anex will block deletion if an active route still references it.',
+          { name: deleting?.name ?? '' },
+        )}
+        confirmLabel={t('Delete supplier')}
+        tone="error"
+        onConfirm={async () => {
+          if (!deleting) return
+          await remove.mutateAsync({ id: deleting.id })
+          showSnackbar(t('Personal supplier deleted.'))
+          setDeleting(null)
+        }}
+      />
     </>
   )
 }

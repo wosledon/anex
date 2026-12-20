@@ -22,6 +22,7 @@ import { useTheme } from '@mui/material/styles'
 import { layoutDag } from './layout'
 import type { DagEdge, DagNode } from '../api/view-models'
 import { tokens } from '../../theme/tokens'
+import { useI18n } from '../i18n'
 
 export type RouteDagProps = {
   nodes: DagNode[]
@@ -41,7 +42,17 @@ const kindLabels: Record<DagNode['kind'], string> = {
   supplier: 'Supplier',
 }
 
-export function RouteDag({ nodes, edges, selectedId, onSelect, overlay, ariaLabel = 'Route topology', minHeight = 520, variant = 'admin' }: RouteDagProps) {
+export function RouteDag({
+  nodes,
+  edges,
+  selectedId,
+  onSelect,
+  overlay,
+  ariaLabel = 'Route topology',
+  minHeight = 520,
+  variant = 'admin',
+}: RouteDagProps) {
+  const { t } = useI18n()
   const theme = useTheme()
   const patternId = useId().replaceAll(':', '')
   const markerId = useId().replaceAll(':', '')
@@ -61,13 +72,35 @@ export function RouteDag({ nodes, edges, selectedId, onSelect, overlay, ariaLabe
         overflow: 'hidden',
       }}
     >
-      <Box sx={{ position: 'absolute', inset: 0, overflow: 'auto', bgcolor: 'background.default', pt: overlay ? 20 : 0 }}>
-        <Box component="svg" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label={ariaLabel} sx={{ display: 'block', width: `${zoom * 100}%`, minWidth: zoom * 760, height: 'auto', minHeight: layout.height }}>
+      <Box
+        sx={{ position: 'absolute', inset: 0, overflow: 'auto', bgcolor: 'background.default', pt: overlay ? 20 : 0 }}
+      >
+        <Box
+          component="svg"
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          role="group"
+          aria-label={ariaLabel}
+          sx={{
+            display: 'block',
+            width: `${zoom * 100}%`,
+            minWidth: zoom * 760,
+            height: 'auto',
+            minHeight: layout.height,
+          }}
+        >
           <defs>
             <pattern id={patternId} width="22" height="22" patternUnits="userSpaceOnUse">
               <circle cx="1" cy="1" r="1" fill={theme.palette.divider} />
             </pattern>
-            <marker id={markerId} markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+            <marker
+              id={markerId}
+              markerWidth="10"
+              markerHeight="10"
+              refX="8"
+              refY="3"
+              orient="auto"
+              markerUnits="strokeWidth"
+            >
               <path d="M0,0 L0,6 L9,3 z" fill={theme.palette.text.secondary} />
             </marker>
           </defs>
@@ -94,12 +127,26 @@ export function RouteDag({ nodes, edges, selectedId, onSelect, overlay, ariaLabe
                   markerEnd={`url(#${markerId})`}
                 />
                 {edge.weight !== undefined ? (
-                  <text x={(sourceX + targetX) / 2} y={(sourceY + targetY) / 2 - 7} textAnchor="middle" fill={theme.palette.text.secondary} fontSize="11" fontFamily={theme.typography.fontFamily}>
+                  <text
+                    x={(sourceX + targetX) / 2}
+                    y={(sourceY + targetY) / 2 - 7}
+                    textAnchor="middle"
+                    fill={theme.palette.text.secondary}
+                    fontSize="11"
+                    fontFamily={theme.typography.fontFamily}
+                  >
                     {edge.weight}%
                   </text>
                 ) : null}
                 {edge.condition ? (
-                  <text x={(sourceX + targetX) / 2} y={(sourceY + targetY) / 2 - 7} textAnchor="middle" fill={theme.palette.primary.main} fontSize="10" fontFamily={theme.typography.fontFamily}>
+                  <text
+                    x={(sourceX + targetX) / 2}
+                    y={(sourceY + targetY) / 2 - 7}
+                    textAnchor="middle"
+                    fill={theme.palette.primary.main}
+                    fontSize="10"
+                    fontFamily={theme.typography.fontFamily}
+                  >
                     {edge.condition}
                   </text>
                 ) : null}
@@ -115,7 +162,7 @@ export function RouteDag({ nodes, edges, selectedId, onSelect, overlay, ariaLabe
                   component="button"
                   type="button"
                   onClick={() => onSelect?.(node)}
-                  aria-label={`${kindLabels[node.kind]} ${node.label}${node.subtitle ? `, ${node.subtitle}` : ''}`}
+                  aria-label={`${t(kindLabels[node.kind])} ${node.label}${node.subtitle ? `, ${node.subtitle}` : ''}`}
                   aria-pressed={selected}
                   sx={{
                     width: '100%',
@@ -140,27 +187,122 @@ export function RouteDag({ nodes, edges, selectedId, onSelect, overlay, ariaLabe
                   }}
                 >
                   <Stack direction="row" spacing={1} alignItems="center" sx={{ width: '100%' }}>
-                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: unhealthy ? 'warning.main' : selected ? 'primary.contrastText' : 'success.main', flexShrink: 0 }} />
-                    <Typography sx={{ fontSize: 10, color: selected ? 'primary.contrastText' : 'text.secondary', lineHeight: 1.2 }}>{kindLabels[node.kind]}</Typography>
-                    <Typography sx={{ ml: 'auto', fontSize: 10, color: selected ? 'primary.contrastText' : 'text.secondary' }}>{node.metric}</Typography>
+                    <Box
+                      sx={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        bgcolor: unhealthy ? 'warning.main' : selected ? 'primary.contrastText' : 'success.main',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <Typography
+                      sx={{
+                        fontSize: 10,
+                        color: selected ? 'primary.contrastText' : 'text.secondary',
+                        lineHeight: 1.2,
+                      }}
+                    >
+                      {t(kindLabels[node.kind])}
+                    </Typography>
+                    <Typography
+                      sx={{ ml: 'auto', fontSize: 10, color: selected ? 'primary.contrastText' : 'text.secondary' }}
+                    >
+                      {t(String(node.metric))}
+                    </Typography>
                   </Stack>
-                  <Typography noWrap sx={{ maxWidth: '100%', fontFamily: node.kind === 'model' ? tokens.font.mono : 'inherit', fontSize: 13, fontWeight: 600, lineHeight: 1.3 }}>{node.label}</Typography>
-                  {node.subtitle ? <Typography noWrap sx={{ maxWidth: '100%', fontSize: 10.5, color: selected ? 'primary.contrastText' : 'text.secondary', lineHeight: 1.25 }}>{node.subtitle}</Typography> : null}
+                  <Typography
+                    noWrap
+                    sx={{
+                      maxWidth: '100%',
+                      fontFamily: node.kind === 'model' ? tokens.font.mono : 'inherit',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      lineHeight: 1.3,
+                    }}
+                  >
+                    {node.label}
+                  </Typography>
+                  {node.subtitle ? (
+                    <Typography
+                      noWrap
+                      sx={{
+                        maxWidth: '100%',
+                        fontSize: 10.5,
+                        color: selected ? 'primary.contrastText' : 'text.secondary',
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      {t(String(node.subtitle))}
+                    </Typography>
+                  ) : null}
                 </Box>
               </foreignObject>
             )
           })}
         </Box>
       </Box>
-      <Stack direction="row" spacing={0.5} sx={{ position: 'absolute', right: 12, bottom: 12, bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1.5, p: 0.25 }}>
-        <Tooltip title="Zoom out"><IconButton size="small" aria-label="Zoom out" onClick={() => setZoom((value) => Math.max(0.65, Number((value - 0.1).toFixed(2))))}><RemoveIcon fontSize="small" /></IconButton></Tooltip>
-        <Typography variant="caption" sx={{ minWidth: 42, alignSelf: 'center', textAlign: 'center' }}>{Math.round(zoom * 100)}%</Typography>
-        <Tooltip title="Zoom in"><IconButton size="small" aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(1.5, Number((value + 0.1).toFixed(2))))}><AddIcon fontSize="small" /></IconButton></Tooltip>
-        <Tooltip title="Fit canvas"><IconButton size="small" aria-label="Fit canvas" onClick={() => setZoom(1)}><CenterFocusStrongIcon fontSize="small" /></IconButton></Tooltip>
+      <Stack
+        direction="row"
+        spacing={0.5}
+        sx={{
+          position: 'absolute',
+          right: 12,
+          bottom: 12,
+          bgcolor: 'background.paper',
+          border: 1,
+          borderColor: 'divider',
+          borderRadius: 1.5,
+          p: 0.25,
+        }}
+      >
+        <Tooltip title={t('Zoom out')}>
+          <IconButton
+            size="small"
+            aria-label={t('Zoom out')}
+            onClick={() => setZoom((value) => Math.max(0.65, Number((value - 0.1).toFixed(2))))}
+          >
+            <RemoveIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Typography variant="caption" sx={{ minWidth: 42, alignSelf: 'center', textAlign: 'center' }}>
+          {Math.round(zoom * 100)}%
+        </Typography>
+        <Tooltip title={t('Zoom in')}>
+          <IconButton
+            size="small"
+            aria-label={t('Zoom in')}
+            onClick={() => setZoom((value) => Math.min(1.5, Number((value + 0.1).toFixed(2))))}
+          >
+            <AddIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title={t('Fit canvas')}>
+          <IconButton size="small" aria-label={t('Fit canvas')} onClick={() => setZoom(1)}>
+            <CenterFocusStrongIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Stack>
-      {overlay ? <Box sx={{ position: 'absolute', left: 12, top: 12, maxWidth: { xs: 'calc(100% - 24px)', md: 'calc(100% - 180px)' } }}>{overlay}</Box> : null}
-      <Typography variant="caption" color="text.secondary" sx={{ position: 'absolute', left: 14, bottom: 12, bgcolor: 'background.paper', px: 1, borderRadius: 0.5 }}>
-        {variant === 'admin' ? 'Solid edges show weighted decisions. Dashed edges show failover order.' : 'Personal model → strategy → supplier. Organization conditions are not used.'}
+      {overlay ? (
+        <Box
+          sx={{
+            position: 'absolute',
+            left: 12,
+            top: 12,
+            maxWidth: { xs: 'calc(100% - 24px)', md: 'calc(100% - 180px)' },
+          }}
+        >
+          {overlay}
+        </Box>
+      ) : null}
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ position: 'absolute', left: 14, bottom: 12, bgcolor: 'background.paper', px: 1, borderRadius: 0.5 }}
+      >
+        {variant === 'admin'
+          ? t('Solid edges show weighted decisions. Dashed edges show failover order.')
+          : t('Personal model → strategy → supplier. Organization conditions are not used.')}
       </Typography>
     </Box>
   )

@@ -11,6 +11,7 @@
 
 import { mockRequest } from './mock-data'
 import { adaptLiveResponse } from './live-adapter'
+import { getLocale, translate } from '../i18n'
 
 export type ApiProblem = {
   title?: string
@@ -51,13 +52,16 @@ export async function refreshAccessToken() {
       method: 'POST',
       credentials: 'include',
       headers: { Accept: 'application/json' },
-    }).then(async (response) => {
-      if (!response.ok) return null
-      const token = (await response.json()) as { access_token?: string; accessToken?: string }
-      return token.access_token ?? token.accessToken ?? null
-    }).catch(() => null).finally(() => {
-      refreshPromise = null
     })
+      .then(async (response) => {
+        if (!response.ok) return null
+        const token = (await response.json()) as { access_token?: string; accessToken?: string }
+        return token.access_token ?? token.accessToken ?? null
+      })
+      .catch(() => null)
+      .finally(() => {
+        refreshPromise = null
+      })
   }
   return refreshPromise
 }
@@ -85,7 +89,15 @@ async function requestRaw<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       problem = {}
     }
-    throw new ApiError(problem.detail ?? problem.title ?? `Request failed with status ${response.status}`, response.status, traceId ?? problem.traceId)
+    const fallback =
+      response.status === 401
+        ? 'Your session has expired. Please sign in again.'
+        : response.status === 403
+          ? 'You do not have permission to perform this action.'
+          : response.status >= 500
+            ? 'The service is temporarily unavailable. Please try again.'
+            : 'The request could not be completed. Please check the input and try again.'
+    throw new ApiError(translate(fallback, getLocale()), response.status, traceId ?? problem.traceId)
   }
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
@@ -95,8 +107,9 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   if (useMockApi) return mockRequest<T>(path, init)
   const payload = await requestRaw<unknown>(path, init)
   const method = (init.method ?? 'GET').toUpperCase()
-  const isViewEndpoint = method === 'GET' && path.startsWith('/api/v1/') && !path.includes('/auth/') && path !== '/api/v1/me/permissions'
-  return isViewEndpoint ? adaptLiveResponse<T>(path, payload, requestRaw) : payload as T
+  const isViewEndpoint =
+    method === 'GET' && path.startsWith('/api/v1/') && !path.includes('/auth/') && path !== '/api/v1/me/permissions'
+  return isViewEndpoint ? adaptLiveResponse<T>(path, payload, requestRaw) : (payload as T)
 }
 
 export async function exchangeAuthorizationCode(code: string, verifier: string, redirectUri: string) {

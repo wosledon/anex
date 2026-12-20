@@ -9,29 +9,59 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-export function number(value: number) {
-  return new Intl.NumberFormat('en-US').format(value)
+import { getLocale, localeTag } from './i18n'
+
+export function number(value: number, locale = getLocale()) {
+  return new Intl.NumberFormat(localeTag(locale)).format(value)
 }
 
-export function compact(value: number) {
-  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value)
+export function compact(value: number, locale = getLocale()) {
+  return new Intl.NumberFormat(localeTag(locale), { notation: 'compact', maximumFractionDigits: 1 }).format(value)
 }
 
-export const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'CNY', maximumFractionDigits: 2 })
-export const percent = (value: number, digits = 1) => `${value.toFixed(digits)}%`
+export function money(value: number, currencyCode = 'CNY', locale = getLocale()) {
+  return new Intl.NumberFormat(localeTag(locale), {
+    style: 'currency',
+    currency: currencyCode,
+    maximumFractionDigits: 2,
+  }).format(value)
+}
 
-export function formatDate(value: string) {
+// Preserve the existing currency.format(value) API for localized table cells.
+export const currency = Object.assign(
+  (value: number, currencyCode = 'CNY', locale = getLocale()) => money(value, currencyCode, locale),
+  { format: (value: number, currencyCode = 'CNY', locale = getLocale()) => money(value, currencyCode, locale) },
+)
+
+export function percent(value: number, digits = 1, locale = getLocale()) {
+  return new Intl.NumberFormat(localeTag(locale), {
+    style: 'percent',
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value / 100)
+}
+
+export function formatDate(value: string, locale = getLocale()) {
   if (!value || value === '—') return value
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('en-GB', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date)
+  return new Intl.DateTimeFormat(localeTag(locale), {
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date)
 }
 
 export function downloadCsv(filename: string, rows: Record<string, unknown>[]) {
   if (rows.length === 0) return
   const headers = Object.keys(rows[0])
   const escape = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
-  const csv = [headers.map(escape).join(','), ...rows.map((row) => headers.map((header) => escape(row[header])).join(','))].join('\n')
+  const csv = [
+    headers.map(escape).join(','),
+    ...rows.map((row) => headers.map((header) => escape(row[header])).join(',')),
+  ].join('\n')
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
   const anchor = document.createElement('a')
   anchor.href = url

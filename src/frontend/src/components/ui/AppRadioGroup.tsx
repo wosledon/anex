@@ -39,10 +39,18 @@ export const AppRadioGroup = forwardRef<HTMLDivElement, AppRadioGroupProps>(func
       {label ? <FormLabel>{typeof label === 'string' ? t(label) : label}</FormLabel> : null}
       <RadioGroup value={value ?? ''} onChange={(_event, next) => onChange(next)} name={props.name}>
         {options.map((option) => (
-          <FormControlLabel key={option.value} value={option.value} label={typeof option.label === 'string' ? t(option.label) : option.label} control={<Radio />} disabled={option.disabled} />
+          <FormControlLabel
+            key={option.value}
+            value={option.value}
+            label={typeof option.label === 'string' ? t(option.label) : option.label}
+            control={<Radio />}
+            disabled={option.disabled}
+          />
         ))}
       </RadioGroup>
-      {helperText ? <FormHelperText>{typeof helperText === 'string' ? t(helperText) : helperText}</FormHelperText> : null}
+      {helperText ? (
+        <FormHelperText>{typeof helperText === 'string' ? t(helperText) : helperText}</FormHelperText>
+      ) : null}
     </FormControl>
   )
 })

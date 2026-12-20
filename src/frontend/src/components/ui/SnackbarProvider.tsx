@@ -23,14 +23,22 @@ const SnackbarContext = createContext<SnackbarContextValue | null>(null)
 export function SnackbarProvider({ children }: { children: ReactNode }) {
   const { t } = useI18n()
   const [message, setMessage] = useState<SnackbarMessage | null>(null)
-  const showSnackbar = useCallback((next: string, severity: AlertColor = 'success') => setMessage({ message: next, severity }), [])
+  const showSnackbar = useCallback(
+    (next: string, severity: AlertColor = 'success') => setMessage({ message: next, severity }),
+    [],
+  )
 
   const value = useMemo(() => ({ showSnackbar }), [showSnackbar])
 
   return (
     <SnackbarContext.Provider value={value}>
       {children}
-      <Snackbar open={Boolean(message)} autoHideDuration={4500} onClose={() => setMessage(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}>
+      <Snackbar
+        open={Boolean(message)}
+        autoHideDuration={4500}
+        onClose={() => setMessage(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      >
         <Alert severity={message?.severity} onClose={() => setMessage(null)} variant="filled" sx={{ width: '100%' }}>
           {message ? t(message.message) : null}
         </Alert>

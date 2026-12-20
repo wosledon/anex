@@ -29,56 +29,150 @@ import { useI18n } from '../../shared/i18n'
 
 export function EmployeeOverviewPage() {
   const { t } = useI18n()
-  const { data, isLoading, isError, refetch } = useApiQuery<EmployeeOverviewView>(queryKeys.employee('overview'), '/api/v1/me')
-  if (isLoading) return <LoadingState label="Loading your workspace…" />
+  const { data, isLoading, isError, refetch } = useApiQuery<EmployeeOverviewView>(
+    queryKeys.employee('overview'),
+    '/api/v1/me',
+  )
+  if (isLoading) return <LoadingState label={t('Loading your workspace…')} />
   if (isError || !data) return <ErrorState onRetry={() => void refetch()} />
 
   return (
     <>
-      <PageHeader title={`${t('Good afternoon')}, ${data.name.split(' ')[0]}`} description={`${data.organization} · Your personal AI workspace is ready. Company routing, upstream mappings and company costs stay private.`} actions={<AppButton component={Link} to="/employee/models" variant="contained">Choose a model</AppButton>} />
-      <MetricRail metrics={[
-        { label: 'Tokens today', value: number(data.metrics.tokensToday), detail: 'Personal usage only' },
-        { label: 'Estimated cost today', value: currency.format(data.metrics.costToday) },
-        { label: 'Organization budget remaining', value: `${data.metrics.budgetRemaining}%`, tone: 'positive' },
-        { label: 'Available models', value: data.metrics.availableModels, detail: 'Authorized company models' },
-      ]} />
+      <PageHeader
+        title={t('Good afternoon, {name}', { name: data.name.split(' ')[0] })}
+        description={t(
+          '{organization} · Your personal AI workspace is ready. Company routing, upstream mappings and company costs stay private.',
+          { organization: data.organization },
+        )}
+        actions={
+          <AppButton component={Link} to="/employee/models" variant="contained">
+            {t('Choose a model')}
+          </AppButton>
+        }
+      />
+      <MetricRail
+        metrics={[
+          { label: t('Tokens today'), value: number(data.metrics.tokensToday), detail: t('Personal usage only') },
+          { label: t('Estimated cost today'), value: currency.format(data.metrics.costToday) },
+          { label: t('Organization budget remaining'), value: `${data.metrics.budgetRemaining}%`, tone: 'positive' },
+          { label: t('Available models'), value: data.metrics.availableModels, detail: t('Authorized company models') },
+        ]}
+      />
       <Grid container spacing={2.5} sx={{ mt: 2.5 }}>
         <Grid size={{ xs: 12, lg: 7 }}>
-          <Panel title="Current session" description="Short-lived credentials refresh automatically; no long-term Anex API key is required.">
+          <Panel
+            title={t('Current session')}
+            description={t('Short-lived credentials refresh automatically; no long-term Anex API key is required.')}
+          >
             <Stack spacing={2}>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" color="text.secondary">Client</Typography><Typography variant="body2">{data.session.client}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" color="text.secondary">Device</Typography><Typography variant="body2">{data.session.device}</Typography></Stack>
-              <Stack direction="row" justifyContent="space-between"><Typography variant="body2" color="text.secondary">Status</Typography><StatusChip label="active" /></Stack>
-              <Typography variant="caption" color="text.secondary">{data.session.status}</Typography>
-              <AppButton component={Link} to="/employee/devices" size="small">Manage devices</AppButton>
+              <Stack direction="row" justifyContent="space-between">
+                <Typography variant="body2" color="text.secondary">
+                  {t('Client')}
+                </Typography>
+                <Typography variant="body2">{data.session.client}</Typography>
+              </Stack>
+              <Stack direction="row" justifyContent="space-between">
+                <Typography variant="body2" color="text.secondary">
+                  {t('Device')}
+                </Typography>
+                <Typography variant="body2">{data.session.device}</Typography>
+              </Stack>
+              <Stack direction="row" justifyContent="space-between">
+                <Typography variant="body2" color="text.secondary">
+                  {t('Status')}
+                </Typography>
+                <StatusChip label={t('active')} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                {data.session.status}
+              </Typography>
+              <AppButton component={Link} to="/employee/devices" size="small">
+                {t('Manage devices')}
+              </AppButton>
             </Stack>
           </Panel>
         </Grid>
         <Grid size={{ xs: 12, lg: 5 }}>
-          <Panel title="Workspace context" description="Only workspace ID, name and hashes are reported. Local paths are not uploaded." actions={<StatusChip label={data.workspace.status} />}>
+          <Panel
+            title={t('Workspace context')}
+            description={t('Only workspace ID, name and hashes are reported. Local paths are not uploaded.')}
+            actions={<StatusChip label={data.workspace.status} />}
+          >
             <Stack spacing={1.5}>
               <Typography variant="h3">{data.workspace.name}</Typography>
-              <Typography variant="body2" color="text.secondary">Project code: {data.workspace.projectCode}</Typography>
-              <Typography variant="caption" color="text.secondary">Last heartbeat: {formatDate(data.workspace.lastSeen)}</Typography>
-              <AppButton component={Link} to="/employee/workspace" size="small">Inspect workspace</AppButton>
+              <Typography variant="body2" color="text.secondary">
+                {t('Project code:')}
+                {data.workspace.projectCode}
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                {t('Last heartbeat:')}
+                {formatDate(data.workspace.lastSeen)}
+              </Typography>
+              <AppButton component={Link} to="/employee/workspace" size="small">
+                {t('Inspect workspace')}
+              </AppButton>
             </Stack>
           </Panel>
         </Grid>
         <Grid size={{ xs: 12, lg: 7 }}>
-          <Panel title="Frequently used models" description="Company model capabilities and health are visible. Personal route details remain yours.">
+          <Panel
+            title={t('Frequently used models')}
+            description={t('Company model capabilities and health are visible. Personal route details remain yours.')}
+          >
             <Stack divider={<Box sx={{ borderBottom: 1, borderColor: 'divider' }} />}>
-              {data.favoriteModels.map((model) => <Stack key={model.code} direction="row" justifyContent="space-between" alignItems="center" sx={{ py: 1.75 }}><Box><Typography variant="body2" fontWeight={600}>{model.name}</Typography><Typography component="code" variant="caption" color="text.secondary" sx={{ fontFamily: tokens.font.mono }}>{model.code}</Typography></Box><AppButton component={Link} to={`/employee/models?model=${model.code}`} size="small">Open</AppButton></Stack>)}
+              {data.favoriteModels.map((model) => (
+                <Stack
+                  key={model.code}
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  sx={{ py: 1.75 }}
+                >
+                  <Box>
+                    <Typography variant="body2" fontWeight={600}>
+                      {model.name}
+                    </Typography>
+                    <Typography
+                      component="code"
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ fontFamily: tokens.font.mono }}
+                    >
+                      {model.code}
+                    </Typography>
+                  </Box>
+                  <AppButton component={Link} to={`/employee/models?model=${model.code}`} size="small">
+                    {t('Open')}
+                  </AppButton>
+                </Stack>
+              ))}
             </Stack>
           </Panel>
         </Grid>
         <Grid size={{ xs: 12, lg: 5 }}>
-          <Panel title="Recent activity" description="Model, prompt, SKILL and MCP metadata associated with your account.">
-            <Stack spacing={2}>{data.recent.map((item) => <Box key={item.traceId}><Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2">{item.resource}</Typography><StatusChip label={item.type} tone="info" variant="outlined" /></Stack><Typography variant="caption" color="text.secondary">{formatDate(item.occurredAt)} · {item.traceId}</Typography></Box>)}</Stack>
-            <AppButton component={Link} to="/employee/usage" size="small" sx={{ mt: 3 }}>View all usage</AppButton>
+          <Panel
+            title={t('Recent activity')}
+            description={t('Model, prompt, SKILL and MCP metadata associated with your account.')}
+          >
+            <Stack spacing={2}>
+              {data.recent.map((item) => (
+                <Box key={item.traceId}>
+                  <Stack direction="row" justifyContent="space-between" spacing={1}>
+                    <Typography variant="body2">{item.resource}</Typography>
+                    <StatusChip label={t(String(item.type))} tone="info" variant="outlined" />
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary">
+                    {formatDate(item.occurredAt)} · {item.traceId}
+                  </Typography>
+                </Box>
+              ))}
+            </Stack>
+            <AppButton component={Link} to="/employee/usage" size="small" sx={{ mt: 3 }}>
+              {t('View all usage')}
+            </AppButton>
           </Panel>
         </Grid>
       </Grid>
     </>
   )
 }
-

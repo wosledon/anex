@@ -18,9 +18,11 @@ import CircularProgress from '@mui/material/CircularProgress'
 import Alert from '@mui/material/Alert'
 import { AppButton } from '../../components/ui/AppButton'
 import { useAuth } from '../auth'
+import { useI18n } from '../i18n'
 
 export function AuthCallbackPage() {
   const { completeAuthorization, user } = useAuth()
+  const { t } = useI18n()
   const navigate = useNavigate()
   const started = useRef(false)
   const [error, setError] = useState('')
@@ -28,44 +30,75 @@ export function AuthCallbackPage() {
   useEffect(() => {
     if (started.current) return
     started.current = true
-    void completeAuthorization().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Sign-in could not be completed.'))
-  }, [completeAuthorization])
+    void completeAuthorization().catch((reason: unknown) =>
+      setError(reason instanceof Error ? reason.message : t('Sign-in could not be completed.')),
+    )
+  }, [completeAuthorization, t])
 
   useEffect(() => {
-    if (user) navigate(user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin', { replace: true })
+    if (user)
+      navigate(user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin', {
+        replace: true,
+      })
   }, [user, navigate])
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default', p: 3 }}>
       <Stack spacing={2} alignItems="center" sx={{ maxWidth: 480, textAlign: 'center' }}>
-        {error ? <Alert severity="error" sx={{ width: '100%' }}>{error}</Alert> : <><CircularProgress /><Typography variant="h3">Completing company sign-in</Typography><Typography color="text.secondary">Verifying the authorization response and loading your permissions.</Typography></>}
-        {error ? <AppButton component={Link} to="/login">Back to sign in</AppButton> : null}
+        {error ? (
+          <Alert severity="error" sx={{ width: '100%' }}>
+            {error}
+          </Alert>
+        ) : (
+          <>
+            <CircularProgress />
+            <Typography variant="h3">{t('Completing company sign-in')}</Typography>
+            <Typography color="text.secondary">
+              {t('Verifying the authorization response and loading your permissions.')}
+            </Typography>
+          </>
+        )}
+        {error ? (
+          <AppButton component={Link} to="/login">
+            {t('Back to sign in')}
+          </AppButton>
+        ) : null}
       </Stack>
     </Box>
   )
 }
 
 export function ForbiddenPage() {
+  const { t } = useI18n()
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default', p: 3 }}>
       <Stack spacing={2} alignItems="center" sx={{ maxWidth: 520, textAlign: 'center' }}>
         <Typography variant="h1">403</Typography>
-        <Typography variant="h3">This area is outside your permissions</Typography>
-        <Typography color="text.secondary">Your role or data scope does not include this page. Contact an administrator if you believe this is incorrect.</Typography>
-        <AppButton component={Link} to="/">Return to my workspace</AppButton>
+        <Typography variant="h3">{t('This area is outside your permissions')}</Typography>
+        <Typography color="text.secondary">
+          {t(
+            'Your role or data scope does not include this page. Contact an administrator if you believe this is incorrect.',
+          )}
+        </Typography>
+        <AppButton component={Link} to="/">
+          {t('Return to my workspace')}
+        </AppButton>
       </Stack>
     </Box>
   )
 }
 
 export function NotFoundPage() {
+  const { t } = useI18n()
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default', p: 3 }}>
       <Stack spacing={2} alignItems="center" sx={{ maxWidth: 520, textAlign: 'center' }}>
         <Typography variant="h1">404</Typography>
-        <Typography variant="h3">This page does not exist</Typography>
-        <Typography color="text.secondary">The link may be outdated or the page may have moved.</Typography>
-        <AppButton component={Link} to="/">Return to Anex</AppButton>
+        <Typography variant="h3">{t('This page does not exist')}</Typography>
+        <Typography color="text.secondary">{t('The link may be outdated or the page may have moved.')}</Typography>
+        <AppButton component={Link} to="/">
+          {t('Return to Anex')}
+        </AppButton>
       </Stack>
     </Box>
   )

@@ -53,6 +53,6 @@ Playwright starts Vite on `127.0.0.1:4173` in internal mock mode. It does not re
 
 ## Localization
 
-The shared layout includes a persistent English / 简体中文 switch. Navigation, page and panel titles, common actions, form labels, table headers, feedback text, and common validation messages are localized. API paths, protocol names, model codes, Trace IDs, status enums, code samples, and other deliberately technical strings remain in English.
+The shared layout includes a persistent English / 简体中文 switch. Navigation, page and panel content, actions, form labels and validation, DataGrid built-ins, chart labels and empty states, status enums, feedback messages, dynamic sentences, numbers, dates and currency are localized. API paths, protocol names, model codes, Trace IDs, code samples, user-entered content, and other deliberately technical tokens remain unchanged.
 
 Anex is licensed under Apache License 2.0.

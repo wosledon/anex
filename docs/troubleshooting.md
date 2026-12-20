@@ -215,7 +215,7 @@ python scripts/check-coverage.py artifacts/coverage/dotnet --threshold 0.50
 
 ## 14. Playwright E2E 失败或无法启动
 
-当前 Playwright 10 个 E2E 已通过。若后续失败：
+当前 Playwright 12 个 E2E 已通过。若后续失败：
 
 - 安装 Chromium：`npx playwright install --with-deps chromium`。
 - 检查 `playwright.config.ts` 的 webServer 端口和启动命令。

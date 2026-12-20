@@ -12,7 +12,16 @@
 import { describe, expect, it } from 'vitest'
 import { personalRouteSchema, personalSupplierSchema, quotaSchema, alertRuleSchema } from './schemas'
 
-const route = { name: 'Coding', modelCode: 'atlas-code-70b', strategy: 'priority', primarySupplierId: 'default', primaryModel: 'atlas-code-70b', backupSupplierId: '', backupModel: '', enabled: true }
+const route = {
+  name: 'Coding',
+  modelCode: 'atlas-code-70b',
+  strategy: 'priority',
+  primarySupplierId: 'default',
+  primaryModel: 'atlas-code-70b',
+  backupSupplierId: '',
+  backupModel: '',
+  enabled: true,
+}
 
 describe('frontend form schemas', () => {
   it('accepts a personal route without organization conditions', () => {
@@ -26,18 +35,50 @@ describe('frontend form schemas', () => {
   })
 
   it('requires personal supplier policy confirmation and at least one model', () => {
-    const supplier = { name: 'Private', protocol: 'openai', endpoint: 'https://private.example/v1', region: 'personal', credential: 'secret-value', models: [], dataPolicyAccepted: false, enabled: true }
+    const supplier = {
+      name: 'Private',
+      protocol: 'openai',
+      endpoint: 'https://private.example/v1',
+      region: 'personal',
+      credential: 'secret-value',
+      models: [],
+      dataPolicyAccepted: false,
+      enabled: true,
+    }
     const result = personalSupplierSchema.safeParse(supplier)
     expect(result.success).toBe(false)
-    expect(personalSupplierSchema.safeParse({ ...supplier, models: ['private-model'], dataPolicyAccepted: true }).success).toBe(true)
+    expect(
+      personalSupplierSchema.safeParse({ ...supplier, models: ['private-model'], dataPolicyAccepted: true }).success,
+    ).toBe(true)
   })
 
   it('rejects non-positive quotas and permits explicit notification-then-allow', () => {
-    expect(quotaSchema.safeParse({ scope: 'team', dimension: 'tokens', limit: 0, period: 'month', overagePolicy: 'reject' }).success).toBe(false)
-    expect(quotaSchema.safeParse({ scope: 'team', dimension: 'tokens', limit: 1000, period: 'month', overagePolicy: 'notify-and-allow' }).success).toBe(true)
+    expect(
+      quotaSchema.safeParse({ scope: 'team', dimension: 'tokens', limit: 0, period: 'month', overagePolicy: 'reject' })
+        .success,
+    ).toBe(false)
+    expect(
+      quotaSchema.safeParse({
+        scope: 'team',
+        dimension: 'tokens',
+        limit: 1000,
+        period: 'month',
+        overagePolicy: 'notify-and-allow',
+      }).success,
+    ).toBe(true)
   })
 
   it('requires at least one alert notification channel', () => {
-    expect(alertRuleSchema.safeParse({ name: 'Latency', category: 'runtime', metric: 'p95', threshold: 1000, durationMinutes: 5, severity: 'warning', channels: [] }).success).toBe(false)
+    expect(
+      alertRuleSchema.safeParse({
+        name: 'Latency',
+        category: 'runtime',
+        metric: 'p95',
+        threshold: 1000,
+        durationMinutes: 5,
+        severity: 'warning',
+        channels: [],
+      }).success,
+    ).toBe(false)
   })
 })

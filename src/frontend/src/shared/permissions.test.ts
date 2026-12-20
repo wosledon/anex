@@ -10,7 +10,16 @@
 // limitations under the License.
 
 import { describe, expect, it } from 'vitest'
-import { can, canAny, demoAdmin, demoEmployee, permissionsFromBackend, permissionsForRoles, rolePermissions, rolesFromBackend } from './permissions'
+import {
+  can,
+  canAny,
+  demoAdmin,
+  demoEmployee,
+  permissionsFromBackend,
+  permissionsForRoles,
+  rolePermissions,
+  rolesFromBackend,
+} from './permissions'
 
 describe('permission mapping', () => {
   it('grants platform administrators management capabilities', () => {
