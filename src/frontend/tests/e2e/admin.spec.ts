@@ -51,6 +51,18 @@ test('supplier catalog groups models and opens the combined configuration flow',
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Actual model ID' })).toBeVisible()
 })
 
+test('navigation parents expand without navigating and expose their pages as children', async ({ page }) => {
+  await loginAs(page, 'admin')
+  const group = page.getByRole('button', { name: 'Organizations & users' })
+  await expect(group).toHaveAttribute('aria-expanded', 'false')
+  await group.click()
+  await expect(page).toHaveURL(/\/admin$/)
+  await expect(group).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('link', { name: 'Organizations', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/organizations$/)
+  await expect(page.getByRole('heading', { name: 'Organizations & users' })).toBeVisible()
+})
+
 test('call analysis filters by Trace ID and opens request details', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.getByRole('link', { name: 'Call analysis' }).click()

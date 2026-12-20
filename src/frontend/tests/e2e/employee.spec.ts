@@ -70,6 +70,7 @@ test('employee help documents the session connector credential without identity 
 
 test('employee usage records remain personal and filterable', async ({ page }) => {
   await loginAs(page, 'employee')
+  await page.getByRole('button', { name: 'Usage & approvals' }).click()
   await page.getByRole('link', { name: 'Usage records' }).click()
   await expect(page.getByRole('heading', { name: 'Usage records' })).toBeVisible()
   await page.getByLabel('Resource or Trace ID').fill('Code review assistant')
