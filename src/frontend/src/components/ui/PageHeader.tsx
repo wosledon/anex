@@ -48,6 +48,7 @@ export function PageHeader({ title, description, actions, meta }: PageHeaderProp
           direction="row"
           spacing={1}
           flexWrap="wrap"
+          alignItems="center"
           justifyContent={{ xs: 'flex-start', md: 'flex-end' }}
           sx={{ flexShrink: 0, maxWidth: '100%' }}
         >

@@ -72,6 +72,7 @@ export function OverviewPage() {
         actions={
           <>
             <AppSelect
+              fullWidth={false}
               label={t('Time range')}
               value={range}
               onChange={(event) => setRange(event.target.value)}

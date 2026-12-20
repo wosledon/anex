@@ -19,6 +19,19 @@ test('admin overview shows live operations metrics and scoped governance signals
   await expect(page.getByText('Upstream distribution')).toBeVisible()
   await expect(page.getByText('Tool-reported approvals')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Manage suppliers' })).toBeVisible()
+
+  const viewportHeight = page.viewportSize()?.height ?? 0
+  const asideBox = await page.locator('aside').boundingBox()
+  expect(asideBox).not.toBeNull()
+  expect(Math.abs((asideBox?.y ?? 0) + (asideBox?.height ?? 0) - viewportHeight)).toBeLessThanOrEqual(2)
+
+  const rangeBox = await page.getByRole('combobox', { name: /Time range/ }).boundingBox()
+  const exportBox = await page.getByRole('button', { name: 'Export report' }).boundingBox()
+  expect(rangeBox).not.toBeNull()
+  expect(exportBox).not.toBeNull()
+  expect(
+    Math.abs((rangeBox?.y ?? 0) + (rangeBox?.height ?? 0) / 2 - ((exportBox?.y ?? 0) + (exportBox?.height ?? 0) / 2)),
+  ).toBeLessThanOrEqual(2)
 })
 
 test('call analysis filters by Trace ID and opens request details', async ({ page }) => {

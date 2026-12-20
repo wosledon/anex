@@ -145,7 +145,7 @@ export function LoginPage() {
           </Box>
         </Box>
         <Typography variant="caption" sx={{ color: 'secondary.contrastText', opacity: 0.42 }}>
-          {t('Anex v0.1 · Enterprise AI operations console')}
+          {t('Anex v1.0 · Enterprise AI operations console')}
         </Typography>
       </Box>
       <Box sx={{ display: 'grid', placeItems: 'center', p: { xs: 3, md: 7 } }}>

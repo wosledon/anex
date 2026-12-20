@@ -68,7 +68,7 @@ export const zhExtra: Record<string, string> = {
   'Anex uses workspace context to understand current activity, not to assign permissions or costs. Organization membership remains authoritative.':
     'Anex 使用工作区上下文了解当前活动，而非分配权限或费用。组织成员关系仍是权威依据。',
   'Enterprise AI operations console': '企业 AI 运营控制台',
-  'Anex v0.1 · Enterprise AI operations console': 'Anex v0.1 · 企业 AI 运营控制台',
+  'Anex v1.0 · Enterprise AI operations console': 'Anex v1.0 · 企业 AI 运营控制台',
   ' · Backup: {supplier} / {model}': ' · 备用：{supplier} / {model}',
   'Monthly budget usage': '月度预算使用率',
   'Policy inheritance': '策略继承',

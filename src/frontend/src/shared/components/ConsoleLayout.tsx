@@ -222,7 +222,7 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
         }}
       >
         <Typography variant="caption" sx={{ color: 'secondary.contrastText', opacity: 0.44 }} translate="no">
-          Anex v0.1 · Apache 2.0
+          Anex v1.0 · Apache 2.0
         </Typography>
       </Box>
     </Box>
@@ -275,7 +275,8 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           width: drawerWidth,
           flexShrink: 0,
           position: 'fixed',
-          insetY: 0,
+          top: 0,
+          bottom: 0,
           left: 0,
           borderRight: 1,
           borderColor: 'divider',
