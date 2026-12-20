@@ -1,0 +1,92 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { render, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { RealtimeProvider } from './realtime'
+import { queryKeys } from './api/queryKeys'
+
+const hub = vi.hoisted(() => {
+  const handlers = new Map<string, () => void>()
+  const connection = {
+    on: vi.fn((event: string, callback: () => void) => { handlers.set(event, callback); return connection }),
+    onreconnected: vi.fn(() => connection),
+    start: vi.fn().mockResolvedValue(undefined),
+    stop: vi.fn().mockResolvedValue(undefined),
+  }
+  const builder = {
+    withUrl: vi.fn(() => builder),
+    withAutomaticReconnect: vi.fn(() => builder),
+    configureLogging: vi.fn(() => builder),
+    build: vi.fn(() => connection),
+  }
+  return { handlers, connection, builder }
+})
+
+vi.mock('@microsoft/signalr', () => ({
+  HubConnectionBuilder: vi.fn(function () { return hub.builder }),
+  LogLevel: { Warning: 2 },
+}))
+
+vi.mock('./auth', () => ({
+  useAuth: () => ({ user: { id: 'employee-1' }, ready: true, loginDemo: vi.fn(), loginDevelopment: vi.fn(), completeAuthorization: vi.fn(), logout: vi.fn() }),
+}))
+
+function renderRealtime() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const view = render(<QueryClientProvider client={client}><RealtimeProvider><div>realtime</div></RealtimeProvider></QueryClientProvider>)
+  return { client, invalidate, unmount: view.unmount }
+}
+
+describe('realtime query invalidation', () => {
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('registers backend event names and invalidates scoped query keys', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.stubEnv('VITE_SIGNALR_URL', 'http://api.test/api/v1/realtime/dashboard')
+    const { invalidate } = renderRealtime()
+    await waitFor(() => expect(hub.connection.start).toHaveBeenCalled())
+    expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', { withCredentials: true })
+
+    hub.handlers.get('dashboardMetricsUpdated')?.()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex'] })
+    hub.handlers.get('alertTriggered')?.()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'alerts'] })
+    hub.handlers.get('routeUpdated')?.()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'routing'] })
+    hub.handlers.get('usageEventReceived')?.()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'employee'] })
+    hub.handlers.get('configReleaseCompleted')?.()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'config-releases'] })
+    hub.handlers.get('sessionRevoked')?.()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.session })
+    hub.handlers.get('personalRouteStatusChanged')?.()
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.employee('routes') })
+  })
+
+  it('uses the API base fallback and skips connections in mock mode', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.stubEnv('VITE_SIGNALR_URL', '')
+    vi.stubEnv('VITE_API_BASE_URL', 'http://api.test')
+    const live = renderRealtime()
+    await waitFor(() => expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', { withCredentials: true }))
+    live.unmount()
+    hub.connection.start.mockClear()
+    vi.stubEnv('VITE_API_MODE', 'mock')
+    renderRealtime()
+    expect(hub.connection.start).not.toHaveBeenCalled()
+  })
+})

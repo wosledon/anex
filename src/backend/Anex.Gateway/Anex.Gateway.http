@@ -1,0 +1,11 @@
+@Anex.Gateway_HostAddress = http://localhost:5022
+
+GET {{Anex.Gateway_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###
+
+GET {{Anex.Gateway_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

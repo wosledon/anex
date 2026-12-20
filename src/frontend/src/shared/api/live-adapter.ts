@@ -1,0 +1,957 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import type { components } from '../api-schema'
+import type {
+  AlertView,
+  ApprovalEventView,
+  AssetView,
+  AuditView,
+  BudgetView,
+  CallView,
+  ConfigReleaseView,
+  CostRowView,
+  DeviceView,
+  DiagnosticView,
+  EmployeeModelView,
+  EmployeeOverviewView,
+  ModelView,
+  OrganizationView,
+  OverviewView,
+  PersonalRouteView,
+  PersonalSupplierView,
+  QuotaView,
+  ResourceView,
+  RouteGraphView,
+  SecurityEventView,
+  SettingsView,
+  SupplierView,
+  TrendPoint,
+  UsageView,
+  UserView,
+} from './view-models'
+
+type Schema = components['schemas']
+type Json = Record<string, unknown>
+type RawRequest = <T>(path: string, init?: RequestInit) => Promise<T>
+type Page<T> = { items: T[]; totalCount?: number }
+
+/**
+ * Controllers currently expose anonymous responses through ActionResult, so the
+ * generated schema only contains request DTOs. Shared fields below are derived
+ * from those schemas; response-only fields remain structural until the backend
+ * adds ProducesResponseType metadata.
+ */
+type SupplierWire = Omit<Pick<Schema['CreateSupplierRequest'], 'name' | 'region'>, never> & {
+  id: string
+  protocol: string
+  status: string
+  credentialCount: number
+  modelCount: number
+  lastHealthCheckAt?: string | null
+  healthy?: boolean | null
+}
+type ModelWire = Omit<Pick<Schema['CreateModelRequest'], 'logicalName' | 'upstreamModelId' | 'supplierId' | 'version' | 'aliases' | 'capabilities'>, never> & {
+  id: string
+  protocol: string
+  status: string
+  successRate?: number | null
+  averageLatencyMilliseconds?: number | null
+}
+type CallWire = {
+  id: string
+  traceId: string
+  occurredAt: string
+  callerType: string
+  employeeId?: string | null
+  workloadIdentityId?: string | null
+  orgNodeId: string
+  logicalModel: string
+  supplierId: string
+  status: string
+  durationMilliseconds: number
+  retryCount: number
+  failoverCount: number
+  usage: { totalTokens: number }
+  cost: Schema['Money']
+  error?: { code?: string; message?: string } | null
+}
+type OrganizationWire = Pick<Schema['CreateOrganizationNodeRequest'], 'parentId' | 'name'> & {
+  id: string
+  status: string
+  memberCount: number
+  descendantMemberCount: number
+}
+type UserWire = Omit<Pick<Schema['CreateUserRequest'], 'displayName' | 'email' | 'orgNodeId'>, never> & {
+  id: string
+  roles: string[]
+  status: string
+  lastLoginAt?: string | null
+}
+type DeviceWire = {
+  device: { id: string; employeeId: string; name: string; clientType: string; operatingSystem?: string | null; status: string; isCurrent: boolean }
+  session: { id: string; orgNodeId: string; scope: string; expiresAt: string; lastActivityAt: string; status: string; isCurrent: boolean }
+}
+type ResourceWire = Omit<Pick<Schema['CreateResourceRequest'], 'name' | 'version' | 'ownerEmployeeId' | 'orgNodeId' | 'description'>, never> & {
+  id: string
+  type: string
+  status: string
+  todayInvocationCount: number
+  successRate?: number | null
+}
+type AssetWire = Omit<Pick<Schema['CreateAssetRequest'], 'name' | 'resourceId' | 'resourceVersion' | 'ownerEmployeeId' | 'orgNodeId'>, never> & {
+  id: string
+  type: string
+  sharingScope: string
+  status: string
+  todayInvocationCount: number
+}
+type RouteWire = {
+  id: string
+  name: string
+  version: number
+  status: string
+  nodes: Schema['RouteNode'][]
+  edges: Schema['RouteEdge'][]
+  reliability: Schema['ReliabilityPolicy']
+}
+type PersonalRouteWire = {
+  id: string
+  modelId: string
+  modelName: string
+  strategy: string
+  primarySupplierId: string
+  primarySupplierName: string
+  backupSupplierId?: string | null
+  backupSupplierName?: string | null
+  status: string
+  stopReason?: string | null
+}
+type PersonalRouteDetailWire = { route: PersonalRouteWire; primaryModelId: string; backupModelId?: string | null }
+type PersonalSupplierWire = {
+  id: string
+  name: string
+  protocol: string
+  status: string
+  isEnterpriseDefault: boolean
+  credentialConfigured: boolean
+  modelIds: string[]
+  healthy?: boolean | null
+}
+type PersonalSupplierDetailWire = { supplier: PersonalSupplierWire; endpoint?: string | null; models: { modelId: string; displayName: string }[] }
+type QuotaWire = Omit<Pick<Schema['CreateQuotaRequest'], 'name' | 'subjectType' | 'subjectId'>, never> & {
+  id: string
+  dimension: string
+  limit: number
+  period: string
+  overQuotaPolicy: string
+  status: string
+}
+type QuotaUsageWire = { quotaId: string; subjectType: string; dimension: string; limit: number; used: number; usagePercent: number; periodStart: string; periodEnd: string; status: string }
+type BudgetWire = {
+  id: string
+  orgNodeId: string
+  totalBudget: Schema['Money']
+  usedAmount: Schema['Money']
+  remainingAmount: Schema['Money']
+  usagePercent: number
+  status: string
+}
+type SecurityEventWire = {
+  id: string
+  eventType: string
+  employeeId?: string | null
+  workloadIdentityId?: string | null
+  orgNodeId?: string | null
+  riskLevel: string
+  status: string
+  occurredAt: string
+  traceId: string
+}
+type AlertWire = {
+  id: string
+  ruleName: string
+  category: string
+  severity: string
+  status: string
+  objectType: string
+  objectId: string
+  assigneeEmployeeId?: string | null
+  triggeredAt: string
+}
+type AuditWire = {
+  id: string
+  eventType: string
+  occurredAt: string
+  actorEmployeeId?: string | null
+  actorWorkloadIdentityId?: string | null
+  actorDisplayName?: string | null
+  resourceType: string
+  resourceId: string
+  result: string
+  traceId: string
+  signatureOrHash: string
+  category: string
+  sourceSystem?: string | null
+}
+type ConfigReleaseWire = {
+  id: string
+  configVersionId: string
+  status: string
+  createdBy: string
+  createdAt: string
+  rollbackTargetVersion?: string | null
+}
+type WorkspaceWire = Schema['WorkspaceContext']
+
+const references = {
+  suppliers: new Map<string, string>(),
+  models: new Map<string, string>(),
+  organizations: new Map<string, string>(),
+  users: new Map<string, string>(),
+  loaded: false as boolean,
+}
+let referencePromise: Promise<void> | null = null
+
+function record(value: unknown): Json {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
+}
+function text(value: unknown, fallback = '') {
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : fallback
+}
+function numeric(value: unknown, fallback = 0) {
+  const converted = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(converted) ? converted : fallback
+}
+function boolean(value: unknown, fallback = false) {
+  return typeof value === 'boolean' ? value : fallback
+}
+function list<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value as T[] : []
+}
+function items<T>(payload: unknown): T[] {
+  return list<T>(record(payload).items)
+}
+function percentValue(value: unknown, fallback = 0) {
+  const converted = numeric(value, fallback)
+  return converted <= 1 ? converted * 100 : converted
+}
+function protocol(value: string): SupplierView['protocol'] {
+  if (value.toLowerCase().includes('anthropic')) return 'anthropic'
+  if (value.toLowerCase().includes('responses')) return 'openai-responses'
+  return 'openai'
+}
+function entityStatus(value: string): 'active' | 'disabled' {
+  return value.toLowerCase() === 'active' || value.toLowerCase() === 'enabled' ? 'active' : 'disabled'
+}
+function health(value: unknown): SupplierView['health'] {
+  if (value === true) return 'healthy'
+  if (value === false) return 'unhealthy'
+  return 'degraded'
+}
+function resourceKind(value: string): ResourceView['kind'] {
+  const normalized = value.toLowerCase()
+  if (normalized.includes('skill')) return 'skill'
+  if (normalized.includes('tool')) return 'tool'
+  if (normalized.includes('mcp')) return 'mcp'
+  if (normalized.includes('agent')) return 'agent'
+  return 'prompt'
+}
+function quotaDimension(value: string): QuotaView['dimension'] {
+  if (value.toLowerCase().includes('concurrent')) return 'concurrency'
+  if (value.toLowerCase().includes('request')) return 'requests'
+  if (value.toLowerCase().includes('token')) return 'tokens'
+  return 'calls'
+}
+function overagePolicy(value: string): QuotaView['overagePolicy'] {
+  const normalized = value.toLowerCase()
+  if (normalized.includes('notify')) return 'notify-and-allow'
+  if (normalized.includes('queue')) return 'queue'
+  if (normalized.includes('degrade')) return 'degrade'
+  if (normalized.includes('read')) return 'read-only'
+  return 'reject'
+}
+function money(value: unknown) {
+  return numeric(record(value).amount)
+}
+function name(map: Map<string, string>, id: string) {
+  return map.get(id) ?? id
+}
+
+function capabilities(value: Schema['ModelCapabilities']) {
+  const result: string[] = []
+  if (value.text) result.push('text')
+  if (value.multimodal || value.imageInput) result.push('vision')
+  if (value.toolCalling) result.push('tools')
+  if (value.structuredOutput) result.push('structured-output')
+  if (value.embeddings) result.push('embedding')
+  if (value.rerank) result.push('rerank')
+  if (value.audioInput || value.audioOutput) result.push('audio')
+  return result
+}
+
+function mapSupplier(value: SupplierWire): SupplierView {
+  references.suppliers.set(value.id, value.name)
+  return {
+    id: value.id,
+    name: value.name,
+    protocol: protocol(value.protocol),
+    endpoint: 'Configured in supplier detail',
+    region: value.region ?? 'Not specified',
+    credentialStatus: value.credentialCount > 0 ? 'configured' : 'missing',
+    health: health(value.healthy),
+    requests: 0,
+    latency: 0,
+    errorRate: 0,
+    models: value.modelCount,
+  }
+}
+
+function mapModel(value: ModelWire): ModelView {
+  references.models.set(value.id, value.logicalName)
+  return {
+    id: value.id,
+    name: value.logicalName,
+    code: value.logicalName,
+    supplierId: value.supplierId,
+    supplierName: name(references.suppliers, value.supplierId),
+    protocol: protocol(value.protocol),
+    capabilities: capabilities(value.capabilities),
+    contextLength: numeric(value.capabilities.contextWindow),
+    inputPrice: 0,
+    outputPrice: 0,
+    currency: 'CNY',
+    health: 'healthy',
+    successRate: percentValue(value.successRate, 100),
+    latency: numeric(value.averageLatencyMilliseconds),
+    status: value.status.toLowerCase() === 'active' ? 'active' : value.status.toLowerCase() === 'maintenance' ? 'maintenance' : 'disabled',
+  }
+}
+
+function mapEmployeeModel(value: ModelWire): EmployeeModelView {
+  references.models.set(value.id, value.logicalName)
+  return {
+    id: value.id,
+    name: value.logicalName,
+    code: value.logicalName,
+    capabilities: capabilities(value.capabilities),
+    contextLength: numeric(value.capabilities.contextWindow),
+    health: 'healthy',
+    successRate: percentValue(value.successRate, 100),
+    latency: numeric(value.averageLatencyMilliseconds),
+    status: value.status.toLowerCase() === 'active' ? 'active' : value.status.toLowerCase() === 'maintenance' ? 'maintenance' : 'disabled',
+    description: `Authorized ${value.protocol} model with ${numeric(value.capabilities.contextWindow).toLocaleString()} token context.`,
+  }
+}
+
+function mapCall(value: CallWire): CallView {
+  return {
+    id: value.id,
+    occurredAt: value.occurredAt,
+    actor: value.employeeId ? name(references.users, value.employeeId) : value.workloadIdentityId ? `workload:${value.workloadIdentityId}` : 'Unknown caller',
+    organization: name(references.organizations, value.orgNodeId),
+    model: value.logicalModel,
+    supplier: name(references.suppliers, value.supplierId),
+    status: value.status.toLowerCase() === 'succeeded' ? 'success' : value.durationMilliseconds > 2000 ? 'slow' : 'failed',
+    tokens: numeric(value.usage?.totalTokens),
+    cost: money(value.cost),
+    latency: numeric(value.durationMilliseconds),
+    traceId: value.traceId,
+    errorCode: value.error?.code,
+    retries: numeric(value.retryCount),
+  }
+}
+
+function mapOrganization(value: OrganizationWire): OrganizationView {
+  references.organizations.set(value.id, value.name)
+  return {
+    id: value.id,
+    name: value.name,
+    parentId: value.parentId ?? undefined,
+    members: numeric(value.memberCount),
+    tokensToday: 0,
+    costToday: 0,
+    budgetUsage: 0,
+    status: entityStatus(value.status),
+  }
+}
+
+function mapUser(value: UserWire): UserView {
+  references.users.set(value.id, value.displayName)
+  return {
+    id: value.id,
+    name: value.displayName,
+    email: value.email ?? '',
+    organization: name(references.organizations, value.orgNodeId),
+    role: value.roles.filter(Boolean).join(', ') || 'Employee',
+    status: value.status.toLowerCase() === 'active' ? 'active' : value.status.toLowerCase() === 'pending' ? 'invited' : 'disabled',
+    lastLogin: value.lastLoginAt ?? '—',
+  }
+}
+
+function mapDevice(value: DeviceWire): DeviceView {
+  return {
+    id: value.device.id,
+    employee: name(references.users, value.device.employeeId),
+    organization: name(references.organizations, value.session.orgNodeId),
+    client: value.device.clientType,
+    device: `${value.device.name} · ${value.device.operatingSystem ?? 'Unknown OS'}`,
+    location: 'Not reported',
+    scopes: value.session.scope.split(' ').filter(Boolean),
+    expiresAt: value.session.expiresAt,
+    lastActivity: value.session.lastActivityAt,
+    status: value.session.status.toLowerCase() === 'active' ? 'active' : value.session.status.toLowerCase() === 'revoked' ? 'revoked' : 'expired',
+    current: value.session.isCurrent,
+  }
+}
+
+function mapResource(value: ResourceWire): ResourceView {
+  return {
+    id: value.id,
+    name: value.name,
+    kind: resourceKind(value.type),
+    version: value.version,
+    owner: value.ownerEmployeeId ? name(references.users, value.ownerEmployeeId) : 'Unassigned',
+    organization: name(references.organizations, value.orgNodeId),
+    status: value.status.toLowerCase() === 'published' ? 'published' : value.status.toLowerCase() === 'draft' ? 'draft' : 'disabled',
+    callsToday: numeric(value.todayInvocationCount),
+    successRate: percentValue(value.successRate, 100),
+    description: value.description ?? '',
+  }
+}
+
+function mapAsset(value: AssetWire): AssetView {
+  return {
+    id: value.id,
+    name: value.name,
+    kind: resourceKind(value.type),
+    owner: value.ownerEmployeeId ? name(references.users, value.ownerEmployeeId) : 'Unassigned',
+    organization: name(references.organizations, value.orgNodeId),
+    resourceId: value.resourceId,
+    version: value.resourceVersion,
+    scope: value.sharingScope,
+    callsToday: numeric(value.todayInvocationCount),
+    status: value.status.toLowerCase() === 'active' || value.status.toLowerCase() === 'enabled' ? 'active' : value.status.toLowerCase() === 'archived' ? 'archived' : 'draft',
+  }
+}
+
+function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
+  const routes = items<RouteWire>(payload)
+  const nodes: RouteGraphView['nodes'] = [{ id: 'gateway', kind: 'gateway', label: 'Anex Gateway', subtitle: 'Live enterprise routes', status: 'healthy', metric: `${calls.length} calls` }]
+  const edges: RouteGraphView['edges'] = []
+  for (const route of routes) {
+    for (const node of route.nodes) {
+      const kind = String(node.kind) === 'modelEntry' ? 'model' : String(node.kind) === 'strategy' ? 'strategy' : 'supplier'
+      nodes.push({ id: node.id, kind, label: node.name, subtitle: node.modelId ? name(references.models, node.modelId) : node.strategy == null ? undefined : String(node.strategy), status: 'healthy', metric: node.configuration?.health, modelId: node.modelId ?? undefined, supplierId: node.supplierId ?? undefined, strategy: node.strategy == null ? undefined : String(node.strategy) })
+    }
+    for (const edge of route.edges) {
+      const rawWeight = edge.weight == null ? undefined : numeric(edge.weight)
+      edges.push({ id: edge.id, source: edge.fromNodeId, target: edge.toNodeId, weight: rawWeight == null ? undefined : rawWeight <= 1 ? rawWeight * 100 : rawWeight, priority: edge.priority == null ? undefined : numeric(edge.priority), failover: numeric(edge.failoverOrder) > 0, condition: edge.conditions?.[0]?.description ?? undefined })
+    }
+    const entry = route.nodes.find((node) => String(node.kind) === 'modelEntry')
+    if (entry) edges.push({ id: `gateway-${route.id}`, source: 'gateway', target: entry.id, weight: 1 })
+  }
+  const reliability = routes.find((route) => numeric(route.reliability.maxRetries) > 0)?.reliability ?? routes[0]?.reliability
+  const failed = calls.filter((call) => call.status.toLowerCase() !== 'succeeded').length
+  return {
+    routeId: routes[0]?.id,
+    nodes,
+    edges,
+    version: `v${Math.max(0, ...routes.map((route) => numeric(route.version)))}`,
+    published: routes.length > 0 && routes.every((route) => route.status.toLowerCase() === 'published'),
+    metrics: {
+      models: routes.length,
+      strategies: nodes.filter((node) => node.kind === 'strategy').length,
+      healthyUpstreams: nodes.filter((node) => node.kind === 'supplier').length,
+      successRate: calls.length ? Number((100 - (failed / calls.length) * 100).toFixed(1)) : 100,
+      failovers: calls.reduce((sum, call) => sum + numeric(call.failoverCount), 0),
+    },
+    reliability: {
+      retries: numeric(reliability?.maxRetries),
+      connectionTimeout: numeric(reliability?.connectTimeoutMilliseconds) / 1000,
+      firstTokenTimeout: numeric(reliability?.firstTokenTimeoutMilliseconds) / 1000,
+      circuitBreaker: numeric(reliability?.circuitBreakerErrorRate) * 100,
+      degradation: reliability?.degradationOrder.join(' → ') || 'explicit error',
+    },
+  }
+}
+
+async function ensureReferences(request: RawRequest) {
+  if (references.loaded) return
+  if (!referencePromise) {
+    referencePromise = Promise.all([
+      request<Page<SupplierWire>>('/api/v1/admin/suppliers'),
+      request<Page<ModelWire>>('/api/v1/admin/models'),
+      request<Page<OrganizationWire>>('/api/v1/admin/organizations'),
+      request<Page<UserWire>>('/api/v1/admin/users'),
+    ]).then(([suppliers, models, organizations, users]) => {
+      items<SupplierWire>(suppliers).forEach((value) => references.suppliers.set(value.id, value.name))
+      items<ModelWire>(models).forEach((value) => references.models.set(value.id, value.logicalName))
+      items<OrganizationWire>(organizations).forEach((value) => references.organizations.set(value.id, value.name))
+      items<UserWire>(users).forEach((value) => references.users.set(value.id, value.displayName))
+      references.loaded = true
+    }).catch(() => undefined).finally(() => {
+      referencePromise = null
+    })
+  }
+  await referencePromise
+}
+
+function trendFromCalls(calls: CallWire[]): TrendPoint[] {
+  const groups = new Map<string, { requests: number; latency: number; firstToken: number; cost: number }>()
+  for (const call of calls) {
+    const label = new Date(call.occurredAt).toLocaleDateString('en-GB', { month: 'short', day: '2-digit' })
+    const current = groups.get(label) ?? { requests: 0, latency: 0, firstToken: 0, cost: 0 }
+    current.requests += 1
+    current.latency += numeric(call.durationMilliseconds)
+    current.firstToken += numeric(record(call).timeToFirstTokenMilliseconds)
+    current.cost += money(call.cost)
+    groups.set(label, current)
+  }
+  return [...groups.entries()].map(([label, value]) => ({ label, requests: value.requests, p95: Math.round(value.latency / value.requests), firstToken: Math.round(value.firstToken / value.requests), cost: Number(value.cost.toFixed(2)) }))
+}
+
+async function adaptOverview(payload: unknown, request: RawRequest): Promise<OverviewView> {
+  await ensureReferences(request)
+  const [callsPage, usersPage, budgetPage, auditPage] = await Promise.all([
+    request<Page<CallWire>>('/api/v1/admin/calls'),
+    request<Page<UserWire>>('/api/v1/admin/users'),
+    request<Page<BudgetWire>>('/api/v1/admin/costs/budgets'),
+    request<Page<AuditWire>>('/api/v1/admin/audit-logs'),
+  ])
+  const root = record(payload)
+  const analytics = record(root.analytics)
+  const calls = items<CallWire>(callsPage)
+  const supplierRows = list<SupplierWire>(root.suppliers).map((supplier) => {
+    const supplierCalls = calls.filter((call) => call.supplierId === supplier.id)
+    return { name: supplier.name, value: calls.length ? (supplierCalls.length / calls.length) * 100 : 0, latency: supplierCalls.length ? Math.round(supplierCalls.reduce((sum, call) => sum + call.durationMilliseconds, 0) / supplierCalls.length) : 0, health: health(supplier.healthy) }
+  })
+  const audits = items<AuditWire>(auditPage)
+  const approvals = audits.filter((audit) => audit.category.toLowerCase().includes('approval'))
+  const approved = approvals.filter((audit) => audit.result.toLowerCase() === 'succeeded').length
+  const rejected = approvals.filter((audit) => audit.result.toLowerCase() === 'failed' || audit.result.toLowerCase() === 'denied').length
+  const totalBudget = items<BudgetWire>(budgetPage).reduce((sum, budget) => sum + money(budget.totalBudget), 0)
+  const usedBudget = items<BudgetWire>(budgetPage).reduce((sum, budget) => sum + money(budget.usedAmount), 0)
+  const organizations = items<OrganizationWire>(await request<Page<OrganizationWire>>('/api/v1/admin/organizations'))
+  return {
+    metrics: {
+      requests: numeric(analytics.requestCount),
+      activeEmployees: items<UserWire>(usersPage).filter((user) => user.status.toLowerCase() === 'active').length,
+      tokens: numeric(analytics.inputTokens) + numeric(analytics.outputTokens),
+      cacheHitRate: numeric(analytics.cachedInputTokens) / Math.max(1, numeric(analytics.inputTokens)) * 100,
+      cost: money(analytics.estimatedCost),
+      budgetUsage: totalBudget ? usedBudget / totalBudget * 100 : 0,
+      successRate: percentValue(analytics.successRate),
+      p95Latency: numeric(analytics.p95DurationMilliseconds),
+      approvals: approvals.length,
+    },
+    trend: trendFromCalls(calls),
+    suppliers: supplierRows,
+    approvals: { approved, rejected, timedOut: 0, revoked: 0, sources: [] },
+    organizations: organizations.map((organization) => ({ name: organization.name, activeEmployees: organization.memberCount })),
+    serviceHealth: [
+      { name: 'Authentication', status: 'healthy', checkedAt: text(root.checkedAt) },
+      { name: 'Model gateway', status: 'healthy', checkedAt: text(root.checkedAt) },
+      { name: 'Event ingestion', status: calls.length ? 'healthy' : 'degraded', checkedAt: text(root.checkedAt) },
+      { name: 'Cost calibration', status: 'healthy', checkedAt: text(root.checkedAt) },
+    ],
+  }
+}
+
+async function adaptCosts(payload: unknown, request: RawRequest): Promise<{ items: CostRowView[]; trend: TrendPoint[]; insights: { today: number; change: number; cacheSavings: number; highCostModelShare: number; anomalies: string[] }; allocations: { organization: string; amount: number }[] }> {
+  await ensureReferences(request)
+  const [trendPage, modelPage, allocationPage] = await Promise.all([
+    request<Page<{ timestamp: string; amount: number; callCount: number }>>('/api/v1/admin/costs/trend'),
+    request<Page<{ modelId: string; amount: number; costSharePercent: number; callCount: number }>>('/api/v1/admin/costs/models'),
+    request<Page<{ orgNodeId: string; allocatedAmount: number; callCount: number }>>('/api/v1/admin/costs/allocations'),
+  ])
+  const summary = record(payload)
+  const rows = items<{ modelId: string; amount: number; costSharePercent: number; callCount: number }>(modelPage).map((value, index) => ({
+    id: `cost-${value.modelId}-${index}`,
+    organization: 'Visible organizations',
+    model: name(references.models, value.modelId),
+    supplier: 'Resolved by route',
+    amount: numeric(value.amount),
+    currency: text(summary.currency, 'CNY'),
+    tokens: 0,
+    requests: numeric(value.callCount),
+    change: numeric(summary.changePercent),
+  }))
+  return {
+    items: rows,
+    trend: items<{ timestamp: string; amount: number; callCount: number }>(trendPage).map((point) => ({ label: new Date(point.timestamp).toLocaleDateString('en-GB', { month: 'short', day: '2-digit' }), requests: numeric(point.callCount), p95: 0, firstToken: 0, cost: numeric(point.amount) })),
+    insights: { today: numeric(summary.estimatedCost), change: numeric(summary.changePercent), cacheSavings: money(summary.cachedTokenSavings), highCostModelShare: Math.max(0, ...items<{ costSharePercent: number }>(modelPage).map((item) => numeric(item.costSharePercent))), anomalies: [] },
+    allocations: items<{ orgNodeId: string; allocatedAmount: number }>(allocationPage).map((item) => ({ organization: name(references.organizations, item.orgNodeId), amount: numeric(item.allocatedAmount) })),
+  }
+}
+
+function mapBudget(value: BudgetWire): BudgetView {
+  return {
+    id: value.id,
+    organization: name(references.organizations, value.orgNodeId),
+    used: money(value.usedAmount),
+    total: money(value.totalBudget),
+    currency: value.totalBudget.currency,
+    usage: numeric(value.usagePercent),
+    status: value.status.toLowerCase().includes('exceed') ? 'over-budget' : numeric(value.usagePercent) >= 80 ? 'near-limit' : 'normal',
+  }
+}
+
+async function adaptQuotas(payload: unknown, request: RawRequest) {
+  await ensureReferences(request)
+  const [usagePage, ratePage] = await Promise.all([request<Page<QuotaUsageWire>>('/api/v1/admin/quotas/usage'), request<Page<{ id: string; name: string; subjectId: string; requestsPerSecond?: number | null; maxConcurrentRequests?: number | null }>>('/api/v1/admin/quotas/rate-limits')])
+  const usage = new Map(items<QuotaUsageWire>(usagePage).map((item) => [item.quotaId, item]))
+  const quotas = items<QuotaWire>(payload).map((item) => {
+    const current = usage.get(item.id)
+    const used = numeric(current?.used)
+    const total = numeric(current?.limit, numeric(item.limit))
+    return {
+      id: item.id,
+      scope: item.subjectType === 'organization' ? name(references.organizations, item.subjectId) : name(references.users, item.subjectId),
+      dimension: quotaDimension(item.dimension),
+      used,
+      total,
+      period: item.period,
+      status: numeric(current?.usagePercent) >= 100 ? 'exceeded' as const : numeric(current?.usagePercent) >= 80 ? 'near-limit' as const : 'normal' as const,
+      overagePolicy: overagePolicy(item.overQuotaPolicy),
+    }
+  })
+  const rateLimits = items<{ id: string; name: string; subjectId: string; requestsPerSecond?: number | null; maxConcurrentRequests?: number | null }>(ratePage).map((item) => ({ id: item.id, scope: item.name || item.subjectId, dimension: item.requestsPerSecond != null ? 'requests' : 'concurrency', limit: numeric(item.requestsPerSecond ?? item.maxConcurrentRequests), window: item.requestsPerSecond != null ? 'second' : 'concurrent' }))
+  return { items: quotas, total: quotas.length, rateLimits }
+}
+
+async function adaptSecurity(payload: unknown, request: RawRequest) {
+  await ensureReferences(request)
+  const [eventsPage, retention, compliance] = await Promise.all([
+    request<Page<SecurityEventWire>>('/api/v1/admin/security/events'),
+    request<Schema['RetentionPolicy']>('/api/v1/admin/security/retention'),
+    request<{ standard: string; periodStart: string; periodEnd: string }>('/api/v1/admin/security/compliance/report'),
+  ])
+  const policies = items<{ name: string; zeroDataRetention: boolean }>(payload)
+  return {
+    events: items<SecurityEventWire>(eventsPage).map((event): SecurityEventView => ({ id: event.id, type: event.eventType, actor: event.employeeId ? name(references.users, event.employeeId) : event.workloadIdentityId ? `workload:${event.workloadIdentityId}` : 'System', organization: event.orgNodeId ? name(references.organizations, event.orgNodeId) : 'Enterprise', risk: event.riskLevel.toLowerCase() as SecurityEventView['risk'], status: event.status.toLowerCase() === 'closed' ? 'resolved' : event.status.toLowerCase() === 'investigating' ? 'investigating' : 'pending', occurredAt: event.occurredAt, traceId: event.traceId })),
+    policies: policies.map((policy) => policy.name),
+    classifications: [{ name: 'Public', level: 1, policy: 'Standard logging' }, { name: 'Internal', level: 2, policy: 'Authorized suppliers only' }, { name: 'Confidential', level: 3, policy: 'Private models only' }, { name: 'Sensitive', level: 4, policy: 'Redaction + private models' }],
+    retention: { prompts: text(retention.rawPromptRetention, 'None'), securityContextDays: numeric(retention.securityContextRetentionDays, 30), auditDays: numeric(retention.auditRetentionDays, 365), zeroRetention: policies.some((policy) => policy.zeroDataRetention) },
+    legalHolds: [],
+    reports: [{ name: `${text(compliance.standard, 'Compliance')} report`, period: `${text(compliance.periodStart).slice(0, 10)} – ${text(compliance.periodEnd).slice(0, 10)}`, status: 'ready' }],
+  }
+}
+
+function mapAlert(value: AlertWire): AlertView {
+  return {
+    id: value.id,
+    category: value.category.toLowerCase() === 'operational' ? 'runtime' : value.category.toLowerCase() as AlertView['category'],
+    rule: value.ruleName,
+    object: value.objectId || value.objectType,
+    severity: value.severity.toLowerCase() === 'error' ? 'critical' : value.severity.toLowerCase() as AlertView['severity'],
+    status: value.status.toLowerCase() === 'open' ? 'firing' : value.status.toLowerCase() as AlertView['status'],
+    owner: value.assigneeEmployeeId ? name(references.users, value.assigneeEmployeeId) : 'Unassigned',
+    triggeredAt: value.triggeredAt,
+  }
+}
+
+function mapAudit(value: AuditWire): AuditView {
+  return {
+    id: value.id,
+    occurredAt: value.occurredAt,
+    actor: value.actorDisplayName || (value.actorEmployeeId ? name(references.users, value.actorEmployeeId) : value.actorWorkloadIdentityId ? `workload:${value.actorWorkloadIdentityId}` : value.sourceSystem || 'System'),
+    event: value.eventType,
+    object: `${value.resourceType}:${value.resourceId}`,
+    result: value.result.toLowerCase() === 'succeeded' ? 'success' : 'failed',
+    traceId: value.traceId,
+    integrity: value.signatureOrHash ? 'verified' : 'pending',
+    type: value.category.toLowerCase().includes('approval') ? 'approval' : 'management',
+  }
+}
+
+function mapPersonalRoute(value: PersonalRouteWire, detail?: PersonalRouteDetailWire | null): PersonalRouteView {
+  return {
+    id: value.id,
+    name: value.modelName,
+    model: value.modelName,
+    modelCode: value.modelId,
+    strategy: value.strategy.toLowerCase() === 'lowestcost' ? 'lowest-cost' : value.strategy.toLowerCase() === 'lowestlatency' ? 'lowest-latency' : 'priority',
+    primarySupplier: value.primarySupplierName,
+    primaryModel: detail?.primaryModelId ?? value.primarySupplierName,
+    backupSupplier: value.backupSupplierName ?? '',
+    backupModel: detail?.backupModelId ?? '',
+    status: entityStatus(value.status) === 'active' ? 'active' : 'stopped',
+    reason: value.stopReason ?? undefined,
+  }
+}
+
+async function adaptPersonalRoutes(payload: unknown, request: RawRequest) {
+  const routes = items<PersonalRouteWire>(payload)
+  const details = await Promise.all(routes.map((route) => request<PersonalRouteDetailWire>(`/api/v1/me/routes/${route.id}`).catch(() => null)))
+  const mapped = routes.map((route, index) => mapPersonalRoute(route, details[index]))
+  return { items: mapped, total: mapped.length }
+}
+
+async function adaptPersonalSuppliers(payload: unknown, request: RawRequest) {
+  const suppliers = items<PersonalSupplierWire>(payload)
+  const details = await Promise.all(suppliers.map((supplier) => request<PersonalSupplierDetailWire>(`/api/v1/me/suppliers/${supplier.id}`).catch(() => null)))
+  const mapped = suppliers.map((supplier, index): PersonalSupplierView => {
+    const detail = details[index]
+    return {
+      id: supplier.id,
+      name: supplier.name,
+      kind: supplier.isEnterpriseDefault ? 'enterprise-default' : 'personal',
+      protocol: protocol(supplier.protocol),
+      endpoint: supplier.isEnterpriseDefault ? undefined : detail?.endpoint ?? undefined,
+      credentialStatus: supplier.credentialConfigured ? 'configured' : 'not-configured',
+      health: health(supplier.healthy),
+      models: supplier.modelIds.length ? supplier.modelIds : detail?.models.map((model) => model.modelId) ?? [],
+      status: entityStatus(supplier.status) === 'active' ? 'active' : 'stopped',
+      dataPolicyAccepted: !supplier.isEnterpriseDefault,
+    }
+  })
+  return { items: mapped }
+}
+
+function mapUsage(value: CallWire): UsageView {
+  return {
+    id: value.id,
+    occurredAt: value.occurredAt,
+    resource: value.logicalModel,
+    type: 'model',
+    status: value.status.toLowerCase() === 'succeeded' ? 'success' : 'failed',
+    tokens: numeric(value.usage?.totalTokens),
+    cost: money(value.cost),
+    latency: numeric(value.durationMilliseconds),
+    traceId: value.traceId,
+    error: value.error?.message,
+  }
+}
+
+async function adaptEmployeeQuotas(payload: unknown, request: RawRequest) {
+  await ensureReferences(request).catch(() => undefined)
+  const [budgetPage, usagePage] = await Promise.all([request<Page<BudgetWire>>('/api/v1/me/budgets'), request<Page<CallWire>>('/api/v1/me/usage')])
+  const quotas = items<QuotaUsageWire>(payload).map((item): QuotaView => ({ id: item.quotaId, scope: item.subjectType === 'organization' ? 'Organization quota' : 'Personal quota', dimension: quotaDimension(item.dimension), used: numeric(item.used), total: numeric(item.limit), period: `${item.periodStart.slice(0, 10)} – ${item.periodEnd.slice(0, 10)}`, status: numeric(item.usagePercent) >= 100 ? 'exceeded' : numeric(item.usagePercent) >= 80 ? 'near-limit' : 'normal', overagePolicy: 'reject' }))
+  const budget = mapBudget(items<BudgetWire>(budgetPage)[0] ?? { id: 'budget', orgNodeId: '', totalBudget: { amount: 0, currency: 'CNY' }, usedAmount: { amount: 0, currency: 'CNY' }, remainingAmount: { amount: 0, currency: 'CNY' }, usagePercent: 0, status: 'normal' })
+  const calls = items<CallWire>(usagePage)
+  const byModel = new Map<string, { calls: number; amount: number }>()
+  for (const call of calls) {
+    const current = byModel.get(call.logicalModel) ?? { calls: 0, amount: 0 }
+    current.calls += 1
+    current.amount += money(call.cost)
+    byModel.set(call.logicalModel, current)
+  }
+  const total = [...byModel.values()].reduce((sum, item) => sum + item.amount, 0)
+  const costs = [...byModel.entries()].map(([model, value], index) => ({ id: `cost-${index}`, model, calls: value.calls, amount: Number(value.amount.toFixed(2)), share: total ? value.amount / total * 100 : 0 }))
+  return { quotas, budget: { ...budget, remaining: budget.total - budget.used }, period: { label: quotas[0]?.period ?? 'Current period', refreshAt: quotas[0]?.period.split('–')[1]?.trim() ?? '', billing: 'Real-time estimate calibrated against supplier usage' }, costs }
+}
+
+async function adaptEmployeeOverview(payload: unknown, request: RawRequest): Promise<EmployeeOverviewView> {
+  const root = record(payload)
+  const user = record(root.user)
+  const workspace = record(root.workspace) as unknown as WorkspaceWire
+  const [modelsPage, devicesPage, budgetPage, callsPage] = await Promise.all([
+    request<Page<ModelWire>>('/api/v1/me/models'),
+    request<Page<DeviceWire>>('/api/v1/me/devices'),
+    request<Page<BudgetWire>>('/api/v1/me/budgets'),
+    request<Page<CallWire>>('/api/v1/me/usage'),
+  ])
+  const quotaItems = list<QuotaUsageWire>(root.quotaUsage)
+  const calls = items<CallWire>(callsPage)
+  const current = items<DeviceWire>(devicesPage).find((item) => item.session.isCurrent) ?? items<DeviceWire>(devicesPage)[0]
+  const budget = items<BudgetWire>(budgetPage)[0]
+  return {
+    name: text(user.displayName, text(user.name, 'Employee')),
+    organization: text(user.orgNodeId, 'Anex'),
+    session: { client: current?.device.clientType ?? 'Web', device: current?.device.name ?? 'Current device', status: 'Active · refreshes automatically' },
+    workspace: { name: workspace.workspace_name ?? 'No workspace reported', projectCode: workspace.project_code ?? '—', lastSeen: workspace.last_seen_at ?? '', status: workspace.workspace_id ? 'healthy' : 'missing', reportedPath: Boolean(workspace.local_path_hash) },
+    metrics: { tokensToday: quotaItems.reduce((sum, item) => sum + numeric(item.used), 0), costToday: Number(calls.reduce((sum, call) => sum + money(call.cost), 0).toFixed(2)), budgetRemaining: budget ? 100 - numeric(budget.usagePercent) : 0, availableModels: numeric(root.availableModelCount, items<ModelWire>(modelsPage).length) },
+    recent: calls.slice(0, 5).map((call) => ({ resource: call.logicalModel, type: 'Model', occurredAt: call.occurredAt, traceId: call.traceId })),
+    favoriteModels: items<ModelWire>(modelsPage).slice(0, 3).map((model) => ({ code: model.logicalName, name: model.logicalName })),
+  }
+}
+
+function mapSettings(payload: unknown): SettingsView {
+  const root = record(payload)
+  const runtime = record(root.runtime)
+  const sync = record(root.organizationSync)
+  const security = record(root.security)
+  const retention = record(security.retention)
+  const notifications = record(root.notifications)
+  return {
+    environment: runtime.operatingMode === 'normal' ? 'Production' : text(runtime.operatingMode, 'Production'),
+    logLevel: text(runtime.logLevel, 'Information'),
+    debugMode: boolean(runtime.debugMode),
+    syncSource: text(sync.source, 'HR Directory API'),
+    syncFrequency: text(sync.frequency, 'Daily'),
+    syncAuth: text(sync.authenticationMethod, 'Workload identity'),
+    promptRetention: text(retention.rawPromptRetention, 'None').toLowerCase() === 'none' ? 'none' : 'security-events',
+    securityRetentionDays: numeric(retention.securityContextRetentionDays, 30),
+    auditRetentionDays: numeric(retention.auditRetentionDays, 365),
+    accessTokenMinutes: numeric(security.accessTokenMinutes, 15),
+    refreshTokenHours: numeric(security.refreshTokenHours, 8),
+    vaultEnabled: boolean(record(root.keyManagement).enabled),
+    notificationChannels: list<{ type: string }>(notifications.channels).map((channel) => channel.type),
+  }
+}
+
+function mapReleases(payload: unknown) {
+  const releases = items<ConfigReleaseWire>(payload).map((release): ConfigReleaseView => ({ id: release.id, version: `v${release.configVersionId}`, status: release.status.toLowerCase() as ConfigReleaseView['status'], author: release.createdBy, publishedAt: release.createdAt, changes: 0, scope: 'Configured release target' }))
+  return { items: releases, runningMode: 'normal', diff: [] }
+}
+
+function mapDiagnostics(payload: unknown) {
+  const root = record(payload)
+  const instances = list<{ instanceId: string; healthy: boolean; activeVersion: number; lastHeartbeatAt: string }>(root.instances)
+  const rows: DiagnosticView[] = [
+    { service: 'Gateway API', status: boolean(root.serviceHealthy, true) ? 'healthy' : 'unhealthy', latency: 0, detail: `${instances.length} instance(s) reporting`, checkedAt: text(root.checkedAt) },
+    { service: 'Configuration', status: boolean(root.configurationLoaded, true) ? 'healthy' : 'degraded', latency: 0, detail: `Active version ${numeric(root.activeVersion)}`, checkedAt: text(root.checkedAt) },
+    ...instances.map((instance) => ({ service: instance.instanceId, status: instance.healthy ? 'healthy' as const : 'unhealthy' as const, latency: 0, detail: `Active version ${instance.activeVersion}`, checkedAt: instance.lastHeartbeatAt })),
+  ]
+  return { items: rows, mode: 'normal', observability: false }
+}
+
+export async function adaptLiveResponse<T>(path: string, payload: unknown, request: RawRequest): Promise<T> {
+  const url = new URL(path, 'https://anex.internal')
+  let adapted: unknown = payload
+  switch (url.pathname) {
+    case '/api/v1/admin/overview':
+      adapted = await adaptOverview(payload, request)
+      break
+    case '/api/v1/admin/suppliers':
+      adapted = { items: items<SupplierWire>(payload).map(mapSupplier), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/admin/models':
+      adapted = { items: items<ModelWire>(payload).map(mapModel), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/admin/calls':
+      await ensureReferences(request)
+      adapted = { items: items<CallWire>(payload).map(mapCall), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/admin/routing':
+      await ensureReferences(request)
+      adapted = mapRouteGraph(payload, items<CallWire>(await request<Page<CallWire>>('/api/v1/admin/calls')))
+      break
+    case '/api/v1/admin/organizations':
+      references.organizations.clear()
+      adapted = { items: items<OrganizationWire>(payload).map(mapOrganization), syncHistory: items<{ id: string; startedAt: string; triggerType: string; status: string; addedCount: number; updatedCount: number; conflictCount: number }>(await request<Page<{ id: string; startedAt: string; triggerType: string; status: string; addedCount: number; updatedCount: number; conflictCount: number }>>('/api/v1/admin/organizations/sync-jobs')).map((job) => ({ id: job.id, startedAt: job.startedAt, trigger: job.triggerType, status: job.status, added: job.addedCount, updated: job.updatedCount, conflicts: job.conflictCount })) }
+      break
+    case '/api/v1/admin/organizations/sync-jobs':
+      adapted = { syncHistory: items<{ id: string; startedAt: string; triggerType: string; status: string; addedCount: number; updatedCount: number; conflictCount: number }>(payload).map((job) => ({ id: job.id, startedAt: job.startedAt, trigger: job.triggerType, status: job.status, added: job.addedCount, updated: job.updatedCount, conflicts: job.conflictCount })) }
+      break
+    case '/api/v1/admin/users':
+      adapted = { items: items<UserWire>(payload).map(mapUser), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/admin/permissions': {
+      await ensureReferences(request)
+      const [modelsPage, workloadsPage] = await Promise.all([request<Page<ModelWire>>('/api/v1/admin/models'), request<Page<{ id: string; name: string; ownerEmployeeId: string; organizationId: string; authenticationMethods: string[]; quotaId?: string | null; status: string }>>('/api/v1/admin/workloads')])
+      adapted = { roles: list<{ name: string }>(record(payload).roles).map((role) => role.name), matrix: list<{ name: string; permissions: string[] }>(record(payload).roles).map((role) => ({ role: role.name, scope: role.name === 'PlatformAdmin' ? 'All organizations' : 'Assigned scope', models: role.permissions.some((permission) => permission.includes('model')) ? 'Authorized' : 'None', network: role.permissions.includes('permission:manage') ? 'Manage' : 'View', workloads: role.permissions.includes('permission:manage') ? 'Manage' : 'View' })), modelAccess: items<ModelWire>(modelsPage).map((model) => ({ id: model.id, model: model.logicalName, scope: 'Authorized organization', mode: 'invoke' })), networkRules: [], workloads: items<{ id: string; name: string; ownerEmployeeId: string; organizationId: string; authenticationMethods: string[]; quotaId?: string | null; status: string }>(workloadsPage).map((workload) => ({ id: workload.id, name: workload.name, owner: name(references.users, workload.ownerEmployeeId), organization: name(references.organizations, workload.organizationId), auth: workload.authenticationMethods.join(', '), quota: workload.quotaId ?? 'Organization default', status: entityStatus(workload.status) })) }
+      break
+    }
+    case '/api/v1/admin/devices':
+      await ensureReferences(request)
+      adapted = { items: items<DeviceWire>(payload).map(mapDevice), metrics: await request('/api/v1/admin/devices/metrics') }
+      break
+    case '/api/v1/admin/workloads':
+      await ensureReferences(request)
+      adapted = { items: items<{ id: string; name: string; ownerEmployeeId: string; organizationId: string; authenticationMethods: string[]; quotaId?: string | null; status: string }>(payload).map((workload) => ({ id: workload.id, name: workload.name, owner: name(references.users, workload.ownerEmployeeId), organization: name(references.organizations, workload.organizationId), auth: workload.authenticationMethods.join(', '), quota: workload.quotaId ?? 'Organization default', status: entityStatus(workload.status) })) }
+      break
+    case '/api/v1/admin/assets/insights': {
+      await ensureReferences(request)
+      const observations = items<ResourceWire & { assetCandidate: boolean; candidateOwnerEmployeeId?: string | null; candidateOrgNodeId?: string | null; averageLatencyMilliseconds?: number }>(await request<Page<ResourceWire & { assetCandidate: boolean; candidateOwnerEmployeeId?: string | null; candidateOrgNodeId?: string | null; averageLatencyMilliseconds?: number }>>('/api/v1/admin/assets/observations'))
+      adapted = { metrics: { observed: numeric(record(payload).observedResourceCount), active: numeric(record(payload).activeResourceCountLast7Days), candidates: numeric(record(payload).assetCandidateCount), enterpriseAssets: numeric(record(payload).enterpriseAssetCount) }, items: observations.map(mapResource), candidates: observations.filter((item) => item.assetCandidate).map((item) => ({ id: item.id, name: item.name, kind: resourceKind(item.type), owner: item.candidateOwnerEmployeeId ? name(references.users, item.candidateOwnerEmployeeId) : 'Unassigned', organization: item.candidateOrgNodeId ? name(references.organizations, item.candidateOrgNodeId) : 'Anex', resourceId: item.id, version: item.version, scope: 'Candidate', callsToday: numeric(item.todayInvocationCount), status: 'draft', score: Math.round(percentValue(item.successRate, 100)), reason: `Observed success rate ${percentValue(item.successRate, 100)}%.` })), insights: [...list<{ recommendation: string }>(record(payload).duplicateGroups).map((item) => item.recommendation), ...list<{ description: string }>(record(payload).painPoints).map((item) => item.description)] }
+      break
+    }
+    case '/api/v1/admin/assets':
+      await ensureReferences(request)
+      adapted = { items: items<AssetWire>(payload).map(mapAsset), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/admin/resources':
+      await ensureReferences(request)
+      adapted = { items: items<ResourceWire>(payload).map(mapResource), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/admin/costs/summary':
+      adapted = await adaptCosts(payload, request)
+      break
+    case '/api/v1/admin/costs/budgets':
+      await ensureReferences(request)
+      adapted = { items: items<BudgetWire>(payload).map(mapBudget) }
+      break
+    case '/api/v1/admin/quotas':
+      adapted = await adaptQuotas(payload, request)
+      break
+    case '/api/v1/admin/quotas/rate-limits':
+      adapted = { rateLimits: items<{ id: string; name: string; subjectId: string; requestsPerSecond?: number | null; inputTokensPerMinute?: number | null; outputTokensPerMinute?: number | null; maxConcurrentRequests?: number | null }>(payload).map((item) => ({ id: item.id, scope: item.name || item.subjectId, dimension: item.requestsPerSecond != null ? 'requests' : item.inputTokensPerMinute != null || item.outputTokensPerMinute != null ? 'tokens' : 'concurrency', limit: numeric(item.requestsPerSecond ?? item.inputTokensPerMinute ?? item.outputTokensPerMinute ?? item.maxConcurrentRequests), window: item.maxConcurrentRequests != null ? 'concurrent' : 'minute' })) }
+      break
+    case '/api/v1/admin/security/policies':
+      adapted = await adaptSecurity(payload, request)
+      break
+    case '/api/v1/admin/security/retention': {
+      const retention = payload as Schema['RetentionPolicy']
+      adapted = { retention: { prompts: retention.rawPromptRetention, securityContextDays: numeric(retention.securityContextRetentionDays), auditDays: numeric(retention.auditRetentionDays), zeroRetention: retention.zeroDataRetentionPrecedence }, legalHolds: [] }
+      break
+    }
+    case '/api/v1/admin/security/compliance/report':
+      adapted = { reports: [{ name: `${text(record(payload).standard, 'Compliance')} report`, period: `${text(record(payload).periodStart).slice(0, 10)} – ${text(record(payload).periodEnd).slice(0, 10)}`, status: 'ready' }] }
+      break
+    case '/api/v1/admin/alerts':
+      await ensureReferences(request)
+      adapted = { items: items<AlertWire>(payload).map(mapAlert), channels: ['Email', 'Webhook', 'Slack', 'Teams', 'Feishu', 'WeCom'], suppression: [] }
+      break
+    case '/api/v1/admin/audit-logs':
+      await ensureReferences(request)
+      adapted = { items: items<AuditWire>(payload).map(mapAudit), total: numeric(record(payload).totalCount), integrity: { algorithm: 'SHA-256', verified: 100, lastArchive: new Date().toISOString().slice(0, 10) } }
+      break
+    case '/api/v1/admin/developer-portal': {
+      const root = record(payload)
+      const calls = items<CallWire>(root.calls).map(mapCall)
+      const workload = list<{ name: string; ownerEmployeeId: string; authenticationMethods: string[]; quotaId?: string | null }>(root.workloads)[0]
+      adapted = { commands: list<string>(root.commands), protocols: list<string>(root.protocols).map((item) => ({ name: item, path: item.includes('Responses') ? '/v1/responses' : item.includes('Anthropic') ? '/v1/messages' : item.includes('Embeddings') ? '/v1/embeddings' : item.includes('Rerank') ? '/v1/rerank' : '/v1/chat/completions' })), models: items<ModelWire>(root.models).map(mapEmployeeModel), workload: { name: workload?.name ?? 'No workload assigned', owner: workload?.ownerEmployeeId ?? '—', quota: workload?.quotaId ?? 'Organization default', auth: workload?.authenticationMethods.join(', ') ?? 'mTLS' }, calls }
+      break
+    }
+    case '/api/v1/admin/settings':
+      adapted = mapSettings(payload)
+      break
+    case '/api/v1/admin/config-releases':
+      adapted = mapReleases(payload)
+      break
+    case '/api/v1/admin/config-releases/diagnostics':
+      adapted = mapDiagnostics(payload)
+      break
+    case '/api/v1/me':
+      adapted = await adaptEmployeeOverview(payload, request)
+      break
+    case '/api/v1/me/workspace':
+      adapted = payload && typeof payload === 'object' ? { name: text(record(payload).workspace_name, 'No workspace reported'), projectCode: text(record(payload).project_code, '—'), lastSeen: text(record(payload).last_seen_at), status: text(record(payload).workspace_id) ? 'healthy' : 'missing', reportedPath: Boolean(record(payload).local_path_hash) } : { name: 'No workspace reported', projectCode: '—', lastSeen: '', status: 'missing', reportedPath: false }
+      break
+    case '/api/v1/me/models':
+      adapted = { items: items<ModelWire>(payload).map(mapEmployeeModel), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/me/routes':
+      adapted = await adaptPersonalRoutes(payload, request)
+      break
+    case '/api/v1/me/suppliers':
+      adapted = await adaptPersonalSuppliers(payload, request)
+      break
+    case '/api/v1/me/usage':
+      adapted = { items: items<CallWire>(payload).map(mapUsage), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/me/approval-events':
+      adapted = { items: items<{ eventId: string; sourceApprovalId: string; toolName: string; status: string; approverId?: string | null; requestedAt: string; resolvedAt?: string | null; traceId: string; signatureOrHash: string }>(payload).map((event): ApprovalEventView => ({ id: event.eventId, sourceApprovalId: event.sourceApprovalId, tool: event.toolName, result: event.status.toLowerCase() as ApprovalEventView['result'], approver: event.approverId ?? '—', requestedAt: event.requestedAt, resolvedAt: event.resolvedAt ?? undefined, traceId: event.traceId, integrity: event.signatureOrHash ? 'verified' : 'pending' })), total: numeric(record(payload).totalCount) }
+      break
+    case '/api/v1/me/quotas':
+      adapted = await adaptEmployeeQuotas(payload, request)
+      break
+    case '/api/v1/me/devices':
+      await ensureReferences(request).catch(() => undefined)
+      adapted = { items: items<DeviceWire>(payload).map(mapDevice) }
+      break
+    default:
+      adapted = payload
+  }
+  return adapted as T
+}

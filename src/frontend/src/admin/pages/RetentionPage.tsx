@@ -1,0 +1,67 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { useState } from 'react'
+import Box from '@mui/material/Box'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { Panel } from '../../shared/components/Panel'
+import { AppTextField } from '../../components/ui/AppTextField'
+import { AppSelect } from '../../components/ui/AppSelect'
+import { AppSwitch } from '../../components/ui/AppSwitch'
+import { AppButton } from '../../components/ui/AppButton'
+import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
+import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
+import { queryKeys } from '../../shared/api/queryKeys'
+import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import { dataDeletionRequest, settingsRequest } from '../../shared/api/payloads'
+import type { SettingsView } from '../../shared/api/view-models'
+import type { SettingsFormValues } from '../../shared/forms/schemas'
+
+type RetentionResponse = { retention: { prompts: string; securityContextDays: number; auditDays: number; zeroRetention: boolean }; legalHolds: { id: string }[] }
+
+export function RetentionPage() {
+  const [open, setOpen] = useState(false)
+  const [zeroRetention, setZeroRetention] = useState(true)
+  const { showSnackbar } = useSnackbar()
+  const { data, isLoading, isError, refetch } = useApiQuery<RetentionResponse>(queryKeys.admin('retention'), '/api/v1/admin/security/retention')
+  const settings = useApiQuery<SettingsView>(queryKeys.admin('settings'), '/api/v1/admin/settings')
+  const save = useApiMutation<ReturnType<typeof settingsRequest>>({ path: '/api/v1/admin/settings', method: 'PUT', invalidate: [queryKeys.admin('retention'), queryKeys.admin('settings')] })
+  const remove = useApiMutation<ReturnType<typeof dataDeletionRequest>>({ path: '/api/v1/admin/security/deletions', method: 'POST', invalidate: [queryKeys.admin('retention')] })
+
+  return (
+    <>
+      <PageHeader title="Retention & deletion" description="Minimize stored content by default. Legal hold always takes precedence over scheduled deletion." actions={<AppButton variant="contained" loading={save.isPending} disabled={!settings.data} onClick={() => { if (!settings.data) return; void save.mutateAsync(settingsRequest({ ...settings.data, logLevel: settings.data.logLevel as SettingsFormValues['logLevel'], promptRetention: data?.retention.prompts === 'Not retained by default' ? 'none' : 'security-events', securityRetentionDays: data?.retention.securityContextDays ?? 30, auditRetentionDays: data?.retention.auditDays ?? 365 })).then(() => showSnackbar('Retention policy saved.')) }}>Save policy</AppButton>} />
+      {isLoading ? <Typography>Loading retention policy…</Typography> : isError || !data ? <ErrorStatePanel onRetry={() => void refetch()} /> : <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2.5 }}>
+        <Panel title="Content retention" bodySx={{ p: 2.5 }}><Stack spacing={2.5}>
+          <AppSelect label="Prompt and response retention" value={data.retention.prompts} onChange={() => undefined} options={[{ value: 'Not retained by default', label: 'Not retained by default' }, { value: 'Security events only', label: 'Security events only' }]} />
+          <AppTextField label="Security context retention (days)" type="number" defaultValue={data.retention.securityContextDays} />
+          <AppTextField label="Audit retention (days)" type="number" defaultValue={data.retention.auditDays} />
+          <AppSwitch checked={zeroRetention} onChange={setZeroRetention} label="Zero data retention for supported suppliers" />
+          <Typography variant="body2" color="text.secondary">When zero retention conflicts with security-event retention, retain only redacted metadata or hashes.</Typography>
+        </Stack></Panel>
+        <Panel title="Deletion controls" bodySx={{ p: 2.5 }}><Stack spacing={2}>
+          <Typography variant="body2">Next scheduled cleanup: daily at 03:30</Typography>
+          <Typography variant="body2">Active legal holds: {data.legalHolds.length}</Typography>
+          <Typography variant="body2">Deletion results and policy changes are written to the audit log.</Typography>
+          <AppButton color="error" variant="outlined" onClick={() => setOpen(true)}>Run verified deletion</AppButton>
+        </Stack></Panel>
+      </Box>}
+      <ConfirmDialog open={open} onClose={() => setOpen(false)} title="Run deletion now?" description="Eligible expired content will be permanently deleted. Records under legal hold are excluded. This action cannot be undone." confirmLabel="Delete eligible content" tone="error" onConfirm={async () => { await remove.mutateAsync(dataDeletionRequest()); showSnackbar('Deletion completed; legal holds were preserved.'); setOpen(false) }} />
+    </>
+  )
+}
+
+function ErrorStatePanel({ onRetry }: { onRetry: () => void }) {
+  return <Panel title="Retention policy could not be loaded"><AppButton onClick={onRetry}>Try again</AppButton></Panel>
+}
+

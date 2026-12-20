@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\shared\Anex.Core\Anex.Core.csproj" />
+    <ProjectReference Include="..\..\shared\Anex.Contracts\Anex.Contracts.csproj" />
+    <ProjectReference Include="..\..\shared\Anex.Protocol\Anex.Protocol.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

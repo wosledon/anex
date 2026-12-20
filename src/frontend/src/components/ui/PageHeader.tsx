@@ -1,0 +1,37 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { type ReactNode } from 'react'
+import Stack from '@mui/material/Stack'
+import Box from '@mui/material/Box'
+import Typography from '@mui/material/Typography'
+import { useI18n } from '../../shared/i18n'
+
+export type PageHeaderProps = {
+  title: string
+  description?: string
+  actions?: ReactNode
+  meta?: ReactNode
+}
+
+export function PageHeader({ title, description, actions, meta }: PageHeaderProps) {
+  const { t } = useI18n()
+  return (
+    <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'flex-start' }} spacing={2} sx={{ mb: 3 }}>
+      <Box>
+        <Typography variant="h1" component="h1">{t(title)}</Typography>
+        {description ? <Typography color="text.secondary" sx={{ mt: 1, maxWidth: 760 }}>{t(description)}</Typography> : null}
+        {meta ? <Box sx={{ mt: 1.5 }}>{meta}</Box> : null}
+      </Box>
+      {actions ? <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end">{actions}</Stack> : null}
+    </Stack>
+  )
+}

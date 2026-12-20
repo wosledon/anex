@@ -1,0 +1,29 @@
+# Copyright 2026 Anex contributors
+# SPDX-License-Identifier: Apache-2.0
+
+.git
+.github
+.env
+.env.*
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/playwright-report
+**/test-results
+artifacts
+docs
+tests
+.impeccable
+
+# Runtime data and secrets must never enter the build context.
+**/keys
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite
+**/*.sqlite3
+**/*.pfx
+**/*.p12
+**/*.pem
+**/*.key

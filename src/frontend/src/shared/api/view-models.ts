@@ -1,0 +1,362 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+export type Protocol = 'openai' | 'openai-responses' | 'anthropic'
+export type Health = 'healthy' | 'degraded' | 'unhealthy'
+
+export type SupplierView = {
+  id: string
+  name: string
+  protocol: Protocol
+  endpoint: string
+  region: string
+  credentialStatus: 'configured' | 'reference' | 'missing'
+  health: Health
+  requests: number
+  latency: number
+  errorRate: number
+  models: number
+}
+
+export type ModelView = {
+  id: string
+  name: string
+  code: string
+  supplierId: string
+  supplierName: string
+  protocol: Protocol
+  capabilities: string[]
+  contextLength: number
+  inputPrice: number
+  outputPrice: number
+  currency: string
+  health: Health
+  successRate: number
+  latency: number
+  status: 'active' | 'maintenance' | 'disabled'
+}
+
+export type EmployeeModelView = {
+  id: string
+  name: string
+  code: string
+  capabilities: string[]
+  contextLength: number
+  health: Health
+  successRate: number
+  latency: number
+  status: 'active' | 'maintenance' | 'disabled'
+  description: string
+}
+
+export type CallView = {
+  id: string
+  occurredAt: string
+  actor: string
+  organization: string
+  model: string
+  supplier: string
+  status: 'success' | 'failed' | 'slow'
+  tokens: number
+  cost: number
+  latency: number
+  traceId: string
+  errorCode?: string
+  retries: number
+}
+
+export type DagNodeKind = 'gateway' | 'model' | 'strategy' | 'supplier'
+export type DagNode = {
+  id: string
+  kind: DagNodeKind
+  label: string
+  subtitle?: string
+  status?: Health | 'active'
+  metric?: string
+  modelId?: string
+  supplierId?: string
+  strategy?: string
+}
+
+export type DagEdge = {
+  id: string
+  source: string
+  target: string
+  weight?: number
+  priority?: number
+  condition?: string
+  failover?: boolean
+}
+
+export type RouteGraphView = {
+  routeId?: string
+  nodes: DagNode[]
+  edges: DagEdge[]
+  version: string
+  published: boolean
+  metrics: { models: number; strategies: number; healthyUpstreams: number; successRate: number; failovers: number }
+  reliability: { retries: number; connectionTimeout: number; firstTokenTimeout: number; circuitBreaker: number; degradation: string }
+}
+
+export type PersonalRouteView = {
+  id: string
+  name: string
+  model: string
+  modelCode: string
+  strategy: 'priority' | 'lowest-cost' | 'lowest-latency'
+  primarySupplier: string
+  primaryModel: string
+  backupSupplier: string
+  backupModel: string
+  status: 'active' | 'stopped'
+  reason?: string
+}
+
+export type PersonalSupplierView = {
+  id: string
+  name: string
+  kind: 'enterprise-default' | 'personal'
+  protocol: Protocol
+  endpoint?: string
+  credentialStatus: 'configured' | 'not-configured'
+  health: Health
+  models: string[]
+  status: 'active' | 'stopped'
+  dataPolicyAccepted: boolean
+}
+
+export type OrganizationView = {
+  id: string
+  name: string
+  parentId?: string
+  members: number
+  tokensToday: number
+  costToday: number
+  budgetUsage: number
+  status: 'active' | 'disabled'
+}
+
+export type UserView = {
+  id: string
+  name: string
+  email: string
+  organization: string
+  role: string
+  status: 'active' | 'disabled' | 'invited'
+  lastLogin: string
+}
+
+export type DeviceView = {
+  id: string
+  employee: string
+  organization: string
+  client: string
+  device: string
+  location: string
+  scopes: string[]
+  expiresAt: string
+  lastActivity: string
+  status: 'active' | 'expired' | 'revoked'
+  current?: boolean
+}
+
+export type ResourceView = {
+  id: string
+  name: string
+  kind: 'prompt' | 'skill' | 'tool' | 'mcp' | 'agent'
+  version: string
+  owner: string
+  organization: string
+  status: 'published' | 'draft' | 'disabled'
+  callsToday: number
+  successRate: number
+  description: string
+}
+
+export type AssetView = {
+  id: string
+  name: string
+  kind: 'prompt' | 'skill' | 'tool' | 'mcp' | 'agent'
+  owner: string
+  organization: string
+  resourceId: string
+  version: string
+  scope: string
+  callsToday: number
+  status: 'active' | 'archived' | 'draft'
+  score?: number
+  reason?: string
+}
+
+export type CostRowView = {
+  id: string
+  organization: string
+  model: string
+  supplier: string
+  amount: number
+  currency: string
+  tokens: number
+  requests: number
+  change: number
+}
+
+export type BudgetView = {
+  id: string
+  organization: string
+  used: number
+  total: number
+  currency: string
+  usage: number
+  status: 'normal' | 'near-limit' | 'over-budget'
+}
+
+export type QuotaView = {
+  id: string
+  scope: string
+  dimension: 'requests' | 'tokens' | 'concurrency' | 'calls'
+  used: number
+  total: number
+  period: string
+  status: 'normal' | 'near-limit' | 'exceeded'
+  overagePolicy: 'reject' | 'queue' | 'degrade' | 'read-only' | 'notify-and-allow'
+}
+
+export type SecurityEventView = {
+  id: string
+  type: string
+  actor: string
+  organization: string
+  risk: 'low' | 'medium' | 'high' | 'critical'
+  status: 'pending' | 'investigating' | 'resolved'
+  occurredAt: string
+  traceId: string
+}
+
+export type AlertView = {
+  id: string
+  category: 'runtime' | 'cost' | 'security' | 'model'
+  rule: string
+  object: string
+  severity: 'info' | 'warning' | 'critical'
+  status: 'firing' | 'acknowledged' | 'resolved'
+  owner: string
+  triggeredAt: string
+}
+
+export type AuditView = {
+  id: string
+  occurredAt: string
+  actor: string
+  event: string
+  object: string
+  result: 'success' | 'failed'
+  traceId: string
+  integrity: 'verified' | 'pending'
+  type: 'management' | 'approval'
+}
+
+export type UsageView = {
+  id: string
+  occurredAt: string
+  resource: string
+  type: 'model' | 'tool' | 'mcp' | 'approval'
+  status: 'success' | 'failed'
+  tokens: number
+  cost: number
+  latency: number
+  traceId: string
+  resourceId?: string
+  version?: string
+  error?: string
+}
+
+export type ApprovalEventView = {
+  id: string
+  sourceApprovalId: string
+  tool: string
+  result: 'approved' | 'rejected' | 'expired' | 'revoked' | 'pending'
+  approver: string
+  requestedAt: string
+  resolvedAt?: string
+  traceId: string
+  integrity: 'verified' | 'pending'
+}
+
+export type OverviewMetrics = {
+  requests: number
+  activeEmployees: number
+  tokens: number
+  cacheHitRate: number
+  cost: number
+  budgetUsage: number
+  successRate: number
+  p95Latency: number
+  approvals: number
+}
+
+export type TrendPoint = { label: string; requests: number; p95: number; firstToken: number; cost?: number }
+
+export type DistributionRow = { name: string; value: number; latency: number; health: Health }
+
+export type OverviewView = {
+  metrics: OverviewMetrics
+  trend: TrendPoint[]
+  suppliers: DistributionRow[]
+  approvals: { approved: number; rejected: number; timedOut: number; revoked: number; sources: DistributionRow[] }
+  organizations: { name: string; activeEmployees: number }[]
+  serviceHealth: { name: string; status: Health; checkedAt: string }[]
+}
+
+export type EmployeeOverviewView = {
+  name: string
+  organization: string
+  session: { client: string; device: string; status: string }
+  workspace: { name: string; projectCode: string; lastSeen: string; status: 'healthy' | 'missing' | 'stale'; reportedPath: boolean }
+  metrics: { tokensToday: number; costToday: number; budgetRemaining: number; availableModels: number }
+  recent: { resource: string; type: string; occurredAt: string; traceId: string }[]
+  favoriteModels: { code: string; name: string }[]
+}
+
+export type SettingsView = {
+  environment: string
+  logLevel: string
+  debugMode: boolean
+  syncSource: string
+  syncFrequency: string
+  syncAuth: string
+  promptRetention: 'none' | 'security-events'
+  securityRetentionDays: number
+  auditRetentionDays: number
+  accessTokenMinutes: number
+  refreshTokenHours: number
+  vaultEnabled: boolean
+  notificationChannels: string[]
+}
+
+export type ConfigReleaseView = {
+  id: string
+  version: string
+  status: 'published' | 'draft' | 'canary' | 'rolled-back'
+  author: string
+  publishedAt: string
+  changes: number
+  scope: string
+}
+
+export type DiagnosticView = {
+  service: string
+  status: Health
+  latency: number
+  detail: string
+  checkedAt: string
+}
+
+export type QueryPage<T> = { items: T[]; total?: number }

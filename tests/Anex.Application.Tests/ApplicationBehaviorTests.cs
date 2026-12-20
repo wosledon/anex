@@ -1,0 +1,538 @@
+// Copyright (c) 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using System.Linq.Expressions;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Anex.Application.Catalog;
+using Anex.Application.Common;
+using Anex.Application.Cost;
+using Anex.Application.Iam;
+using Anex.Application.Resources;
+using Anex.Application.Routing;
+using Anex.Application.Security;
+using Anex.Application.Telemetry;
+using Anex.Contracts.Catalog;
+using Anex.Contracts.Common;
+using Anex.Contracts.Identity;
+using Anex.Contracts.Routing;
+using Anex.Contracts.Telemetry;
+using Anex.Core.Primitives;
+using Anex.Domain;
+using Anex.Domain.Cost;
+using Anex.Domain.Iam;
+using Anex.Domain.Security;
+using Anex.Domain.Telemetry;
+using Microsoft.Extensions.DependencyInjection;
+using ApplicationException = Anex.Application.Common.ApplicationException;
+
+namespace Anex.Application.Tests;
+
+public sealed class ApplicationBehaviorTests
+{
+    [Fact]
+    public async Task OrganizationAdminCanManageOnlyAuthorizedSubtree()
+    {
+        var fixture = new Fixture();
+        var root = new Organization(Guid.NewGuid(), "Root", "ROOT", null, 0);
+        var other = new Organization(Guid.NewGuid(), "Other", "OTHER", null, 1);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(root);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(other);
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), root.Id, DataScopeKind.Organization,
+            [Permissions.OrganizationRead, Permissions.OrganizationManage], [root.Id]);
+        var service = fixture.GetService<IdentityService>(s => s.AddScoped<IIdentityService, IdentityService>());
+
+        var created = await service.CreateOrganizationAsync(new CreateOrganizationNodeRequest(root.Id.ToString(), "Child", "CHILD", null, 0, null));
+        Assert.True(created.IsSuccess);
+        var denied = await service.GetOrganizationAsync(other.Id.ToString());
+        Assert.True(denied.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, denied.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task PersonalSupplierSecretIsWriteOnlyAndOwnedByEmployee()
+    {
+        var fixture = new Fixture();
+        fixture.Permissions.Current = fixture.EmployeeContext();
+        var service = fixture.GetService<CatalogService>(s => s.AddScoped<ICatalogService, CatalogService>());
+        var request = new CreatePersonalSupplierRequest("Personal", Anex.Contracts.Catalog.ModelProtocol.OpenAiChatCompletions,
+            "http://127.0.0.1:8787/v1", SupplierAuthenticationMethod.BearerToken, "super-secret", null,
+            [new PersonalSupplierModel("offer", "model", null)], true);
+
+        var created = await service.CreatePersonalSupplierAsync(request);
+        Assert.True(created.IsSuccess);
+        Assert.True(created.Value.CredentialConfigured);
+        Assert.DoesNotContain("super-secret", created.Value.Name);
+        var storedSupplier = fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().Query()
+            .Single(item => item.Id.ToString() == created.Value.Id);
+        foreach (var offer in storedSupplier.Models)
+        {
+            await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalModelOffer>().AddAsync(offer);
+        }
+
+        var list = await service.GetPersonalSuppliersAsync(1, 50);
+        Assert.Contains("offer", list.Value.Items.Single().ModelIds);
+        var detail = await service.GetPersonalSupplierAsync(created.Value.Id);
+        Assert.Equal("offer", detail.Value.Models.Single().ModelId);
+        var routing = fixture.GetService<RoutingService>(s => s.AddScoped<IRoutingService, RoutingService>());
+        var route = await routing.CreatePersonalRouteAsync(new CreatePersonalRouteRequest("model", "model",
+            PersonalRouteStrategy.Priority, created.Value.Id, "offer"));
+        Assert.True(route.IsSuccess, route.Error?.ToString());
+
+        fixture.Permissions.Current = fixture.EmployeeContext(Guid.NewGuid());
+        var denied = await service.GetPersonalSupplierAsync(created.Value.Id);
+        Assert.True(denied.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, denied.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task PersonalRouteMustReferenceAnOwnedSupplierAndOffer()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), context.SubjectId, "Personal",
+            Anex.Domain.ModelProtocol.OpenAiCompletions, new Uri("https://personal.invalid/v1"), "BearerToken", "encrypted");
+        supplier.ConfirmPolicy(false, fixture.Clock.UtcNow);
+        supplier.AddModel("model", "upstream", 1, 2, "CNY", 8192);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(supplier);
+        var offer = supplier.Models.Single();
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalModelOffer>().AddAsync(offer);
+        var service = fixture.GetService<RoutingService>(s => s.AddScoped<IRoutingService, RoutingService>());
+        var request = new CreatePersonalRouteRequest("model", "model", PersonalRouteStrategy.LowestCost,
+            supplier.Id.ToString(), offer.Id.ToString(), null, null, Anex.Contracts.Common.EntityStatus.Active);
+
+        var created = await service.CreatePersonalRouteAsync(request);
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        Assert.Equal(PersonalRouteStrategy.LowestCost, created.Value.Strategy);
+
+        var invalid = await service.CreatePersonalRouteAsync(request with { PrimaryModelId = Guid.NewGuid().ToString() });
+        Assert.True(invalid.IsFailure);
+        Assert.Equal("invalid-model", invalid.Error!.Code);
+    }
+
+    [Fact]
+    public async Task EventUploadIsIdempotentAndRejectsRawContent()
+    {
+        var fixture = new Fixture();
+        fixture.Permissions.Current = fixture.EmployeeContext();
+        var service = fixture.GetService<TelemetryService>(s => s.AddScoped<ITelemetryService, TelemetryService>());
+        var envelope = new EventEnvelope("event-1", 1, EventTypes.PromptUsed, fixture.Clock.UtcNow,
+            fixture.Permissions.Current.SubjectId.ToString(), fixture.Permissions.Current.OrganizationId!.Value.ToString(),
+            fixture.Permissions.Current.SessionId!.Value.ToString(), "device", null, null, TraceId.New(),
+            Json("{\"resource_id\":\"prompt-1\",\"content_hash\":\"hash\",\"registered\":true}"));
+
+        var first = await service.UploadEventsAsync(new EventBatchUploadRequest([envelope]));
+        var second = await service.UploadEventsAsync(new EventBatchUploadRequest([envelope]));
+        Assert.Equal(1, first.Value.AcceptedCount);
+        Assert.Equal(1, second.Value.DuplicateCount);
+
+        var raw = envelope with { EventId = "event-2", Payload = Json("{\"rawPrompt\":\"secret\"}") };
+        var rejected = await service.UploadEventsAsync(new EventBatchUploadRequest([raw]));
+        Assert.Equal(1, rejected.Value.RejectedCount);
+    }
+
+    [Fact]
+    public async Task RoleDelegationCannotGrantPlatformAdminOrUndelegablePermissions()
+    {
+        var fixture = new Fixture();
+        var organization = new Organization(Guid.NewGuid(), "Root", "ROOT", null, 0);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(organization);
+        var managerId = Guid.NewGuid();
+        fixture.Permissions.Current = new PermissionContext(managerId, organization.Id, DataScopeKind.Organization,
+            Anex.Domain.Permissions.NodeAdmin, [organization.Id]);
+        var platformRole = new Role(Guid.NewGuid(), "PlatformAdmin", "Platform");
+        platformRole.Permissions.Add(new RolePermission { RoleId = platformRole.Id, Permission = Anex.Domain.Permissions.PlatformAdmin });
+        await fixture.UnitOfWork.Repository<Role>().AddAsync(platformRole);
+        var service = fixture.GetService<IdentityService>(s => s.AddScoped<IIdentityService, IdentityService>());
+
+        var reserved = await service.CreateUserAsync(new CreateUserRequest(null, "User", null, organization.Id.ToString(),
+            [platformRole.Id.ToString()]));
+        Assert.True(reserved.IsFailure);
+        Assert.Equal("platform-admin-reserved", reserved.Error!.Code);
+
+        var escalation = await service.CreateRoleAsync(new CreateRoleRequest("Escalated", null,
+            [Anex.Domain.Permissions.SupplierManage]));
+        Assert.True(escalation.IsFailure);
+        Assert.Equal("permission-delegation", escalation.Error!.Code);
+
+        var self = new User(Guid.NewGuid(), "self", "Self", "self@example.invalid", organization.Id);
+        await fixture.UnitOfWork.Repository<User>().AddAsync(self);
+        fixture.Permissions.Current = fixture.Permissions.Current with { SubjectId = self.Id };
+        var selfEscalation = await service.UpdateUserAsync(self.Id.ToString(), new UpdateUserRequest("Self", null,
+            organization.Id.ToString(), [platformRole.Id.ToString()], UserStatus.Active));
+        Assert.True(selfEscalation.IsFailure);
+        Assert.Equal("platform-admin-reserved", selfEscalation.Error!.Code);
+
+        var elevatedRole = new Role(Guid.NewGuid(), "Elevated", "Elevated");
+        elevatedRole.Permissions.Add(new RolePermission { RoleId = elevatedRole.Id, Permission = Anex.Domain.Permissions.SupplierManage });
+        await fixture.UnitOfWork.Repository<Role>().AddAsync(elevatedRole);
+        var selfPermissionEscalation = await service.UpdateUserAsync(self.Id.ToString(), new UpdateUserRequest("Self", null,
+            organization.Id.ToString(), [elevatedRole.Id.ToString()], UserStatus.Active));
+        Assert.True(selfPermissionEscalation.IsFailure);
+        Assert.Equal("self-escalation", selfPermissionEscalation.Error!.Code);
+    }
+
+    [Fact]
+    public async Task GlobalNetworkPoliciesRequirePlatformAdminAndScopesArePersisted()
+    {
+        var fixture = new Fixture();
+        var organization = new Organization(Guid.NewGuid(), "Root", "ROOT", null, 0);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(organization);
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), organization.Id, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.PermissionManage], [organization.Id]);
+        var role = new Role(Guid.NewGuid(), "Scoped", "Scoped");
+        await fixture.UnitOfWork.Repository<Role>().AddAsync(role);
+        var service = fixture.GetService<IdentityService>(s => s.AddScoped<IIdentityService, IdentityService>());
+        var global = await service.CreateNetworkRuleAsync(new CreateNetworkAccessRuleRequest("global", "allow", ["127.0.0.1/32"], [], []));
+        Assert.True(global.IsFailure);
+        Assert.Equal("global-network-policy", global.Error!.Code);
+        var roleOnly = await service.CreateNetworkRuleAsync(new CreateNetworkAccessRuleRequest("role-only", "deny", ["0.0.0.0/0"],
+            [], [role.Id.ToString()]));
+        Assert.True(roleOnly.IsFailure);
+        Assert.Equal("global-network-policy", roleOnly.Error!.Code);
+
+        var platformRole = new Role(Guid.NewGuid(), "PlatformAdmin", "Platform");
+        platformRole.Permissions.Add(new RolePermission { RoleId = platformRole.Id, Permission = Anex.Domain.Permissions.PlatformAdmin });
+        var elevatedRole = new Role(Guid.NewGuid(), "Elevated", "Elevated");
+        elevatedRole.Permissions.Add(new RolePermission { RoleId = elevatedRole.Id, Permission = Anex.Domain.Permissions.SupplierManage });
+        await fixture.UnitOfWork.Repository<Role>().AddAsync(platformRole);
+        await fixture.UnitOfWork.Repository<Role>().AddAsync(elevatedRole);
+        var reserved = await service.CreateNetworkRuleAsync(new CreateNetworkAccessRuleRequest("reserved", "allow", ["127.0.0.1/32"],
+            [organization.Id.ToString()], [platformRole.Id.ToString()]));
+        Assert.Equal("platform-admin-reserved", reserved.Error!.Code);
+        var undelegable = await service.CreateNetworkRuleAsync(new CreateNetworkAccessRuleRequest("undelegable", "allow", ["127.0.0.1/32"],
+            [organization.Id.ToString()], [elevatedRole.Id.ToString()]));
+        Assert.Equal("permission-delegation", undelegable.Error!.Code);
+        var missing = await service.CreateNetworkRuleAsync(new CreateNetworkAccessRuleRequest("missing", "allow", ["127.0.0.1/32"],
+            [organization.Id.ToString()], [Guid.NewGuid().ToString()]));
+        Assert.Equal("role-not-found", missing.Error!.Code);
+
+        var scoped = await service.CreateNetworkRuleAsync(new CreateNetworkAccessRuleRequest("scoped", "allow", ["127.0.0.1/32"],
+            [organization.Id.ToString()], [role.Id.ToString()]));
+        Assert.True(scoped.IsSuccess);
+        var policy = fixture.UnitOfWork.Repository<NetworkPolicy>().Query().Single();
+        Assert.Contains(organization.Id.ToString(), System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.List<string>>(policy.OrgNodeIdsJson!)!);
+        Assert.Contains(role.Id.ToString(), System.Text.Json.JsonSerializer.Deserialize<System.Collections.Generic.List<string>>(policy.RoleIdsJson!)!);
+    }
+
+    [Fact]
+    public async Task EmployeeAndWorkloadUsageQueriesDoNotCompareNullableWorkloadIds()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var workloadId = Guid.NewGuid();
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Self,
+            [Anex.Domain.Permissions.CallRead, Anex.Domain.Permissions.QuotaRead], []);
+        var now = fixture.Clock.UtcNow;
+        var employeeCall = new CallRecord(Guid.NewGuid(), "employee", Anex.Domain.ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+        employeeCall.SetIdentity(employeeId, null, null, organizationId);
+        var workloadCall = new CallRecord(Guid.NewGuid(), "workload", Anex.Domain.ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+        workloadCall.SetIdentity(null, workloadId, null, organizationId);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(employeeCall);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(workloadCall);
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(new Quota(Guid.NewGuid(), "employee", QuotaDimension.Requests,
+            QuotaPeriod.Day, 10, organizationId, employeeId, null, null));
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(new Quota(Guid.NewGuid(), "workload", QuotaDimension.Requests,
+            QuotaPeriod.Day, 10, null, null, workloadId, null));
+        await fixture.UnitOfWork.Repository<Budget>().AddAsync(new Budget(Guid.NewGuid(), organizationId, null, "Budget",
+            100m, "CNY", now.AddDays(-1), now.AddDays(1)));
+        var telemetry = fixture.GetService<TelemetryService>(s => s.AddScoped<ITelemetryService, TelemetryService>());
+        var costs = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+
+        var calls = await telemetry.GetMyCallsAsync(null, null, 1, 50);
+        Assert.Equal("employee", Assert.Single(calls.Value.Items).TraceId);
+        var quotas = await costs.GetMyQuotaUsageAsync();
+        Assert.Equal(employeeId.ToString(), Assert.Single(quotas.Value.Items).SubjectId);
+        Assert.Single((await costs.GetMyBudgetsAsync()).Value.Items);
+
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), organizationId, DataScopeKind.Workload,
+            [Anex.Domain.Permissions.CallRead, Anex.Domain.Permissions.QuotaRead], [], workloadId);
+        var workloadCalls = await telemetry.GetMyCallsAsync(null, null, 1, 50);
+        Assert.Equal("workload", Assert.Single(workloadCalls.Value.Items).TraceId);
+        Assert.Empty((await costs.GetMyBudgetsAsync()).Value.Items);
+    }
+
+    [Fact]
+    public async Task QuotaUsageUsesCalendarDayWeekMonthAndCustomWindows()
+    {
+        var fixture = new Fixture();
+        var employeeId = Guid.NewGuid();
+        fixture.Permissions.Current = new PermissionContext(employeeId, Guid.NewGuid(), DataScopeKind.Self,
+            [Anex.Domain.Permissions.QuotaRead], []);
+        var quotas = new[]
+        {
+            new Quota(Guid.NewGuid(), "day", QuotaDimension.Requests, QuotaPeriod.Day, 1, null, employeeId, null, null),
+            new Quota(Guid.NewGuid(), "week", QuotaDimension.Requests, QuotaPeriod.Week, 1, null, employeeId, null, null),
+            new Quota(Guid.NewGuid(), "month", QuotaDimension.Requests, QuotaPeriod.Month, 1, null, employeeId, null, null),
+            new Quota(Guid.NewGuid(), "custom", QuotaDimension.Requests, QuotaPeriod.Custom, 1, null, employeeId, null, null)
+        };
+        quotas[3].SetCustomPeriod(new DateTimeOffset(2026, 1, 2, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 1, 3, 0, 0, 0, TimeSpan.Zero));
+        foreach (var quota in quotas) await fixture.UnitOfWork.Repository<Quota>().AddAsync(quota);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+        var result = await service.GetMyQuotaUsageAsync();
+        var byId = result.Value.Items.ToDictionary(item => item.QuotaId);
+        Assert.Equal(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), byId[quotas[0].Id.ToString()].PeriodStart);
+        Assert.Equal(new DateTimeOffset(2025, 12, 29, 0, 0, 0, TimeSpan.Zero), byId[quotas[1].Id.ToString()].PeriodStart);
+        Assert.Equal(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), byId[quotas[2].Id.ToString()].PeriodStart);
+        Assert.Equal(new DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero), byId[quotas[2].Id.ToString()].PeriodEnd);
+        Assert.Equal(quotas[3].CustomPeriodStart, byId[quotas[3].Id.ToString()].PeriodStart);
+        Assert.Equal(quotas[3].CustomPeriodEnd, byId[quotas[3].Id.ToString()].PeriodEnd);
+    }
+
+    [Fact]
+    public async Task QuotaAmountsUseMajorCurrencyUnitsAndCustomPeriodWindows()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Self,
+            [Anex.Domain.Permissions.ModelInvoke], []);
+        var now = fixture.Clock.UtcNow;
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var call = new CallRecord(Guid.NewGuid(), "cost", Anex.Domain.ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+        call.SetIdentity(employeeId, null, null, organizationId);
+        call.RecordUsage(1, 1, 0, 0, 999.5m, "CNY");
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(call);
+        var amountQuota = new Quota(Guid.NewGuid(), "amount", QuotaDimension.Amount, QuotaPeriod.Day, 1000,
+            organizationId, employeeId, null, null);
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(amountQuota);
+        var customQuota = new Quota(Guid.NewGuid(), "custom", QuotaDimension.Requests, QuotaPeriod.Custom, 1,
+            organizationId, employeeId, null, null);
+        customQuota.SetCustomPeriod(now.AddHours(-2), now.AddHours(1));
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(customQuota);
+        var costs = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+
+        var amount = await costs.CheckUsageAsync("model", 1, 1, 0.6m);
+        Assert.False(amount.Value.Allowed);
+        Assert.Equal("quota-exceeded", amount.Value.Reason);
+        var custom = await costs.CheckUsageAsync("model", 1, 1, 0m);
+        Assert.False(custom.Value.Allowed);
+    }
+
+    [Fact]
+    public async Task EmployeeModelListingUsesRoleAndAncestorGrantPolicy()
+    {
+        var fixture = new Fixture();
+        var root = new Organization(Guid.NewGuid(), "Root", "ROOT", null, 0);
+        var child = new Organization(Guid.NewGuid(), "Child", "CHILD", root.Id, 0);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(root);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(child);
+        var userId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var granted = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "granted", "Granted", supplierId,
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        var ungranted = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "ungranted", "Ungranted", supplierId,
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(granted);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(ungranted);
+        await fixture.UnitOfWork.Repository<UserRole>().AddAsync(new UserRole { UserId = userId, RoleId = roleId });
+        await fixture.UnitOfWork.Repository<ModelGrant>().AddAsync(new ModelGrant { ModelId = granted.Id, RoleId = roleId });
+        fixture.Permissions.Current = new PermissionContext(userId, child.Id, DataScopeKind.Self,
+            [Anex.Domain.Permissions.ModelRead], []);
+        var service = fixture.GetService<CatalogService>(s => s.AddScoped<ICatalogService, CatalogService>());
+        var result = await service.GetEmployeeModelsAsync(null, null);
+        Assert.Equal("granted", Assert.Single(result.Value.Items).LogicalName);
+    }
+
+    [Fact]
+    public async Task SecurityMutationsEnforceGlobalAndObjectOrganizationScope()
+    {
+        var fixture = new Fixture();
+        var root = new Organization(Guid.NewGuid(), "Root", "ROOT", null, 0);
+        var other = new Organization(Guid.NewGuid(), "Other", "OTHER", null, 0);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(root);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(other);
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), root.Id, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.SecurityManage, Anex.Domain.Permissions.SecurityRead], [root.Id]);
+        var service = fixture.GetService<SecurityService>(s => s.AddScoped<ISecurityService, SecurityService>());
+        var global = await service.CreatePolicyAsync(new SaveSecurityPolicyRequest("global", null, false, false, 30, 365,
+            DataClassification.Internal, null));
+        Assert.True(global.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, global.Error!.Kind);
+
+        var securityEvent = new SecurityEvent(Guid.NewGuid(), "test", SecurityRisk.Low, null, null, other.Id,
+            "trace", fixture.Clock.UtcNow);
+        await fixture.UnitOfWork.Repository<SecurityEvent>().AddAsync(securityEvent);
+        var resolved = await service.ResolveEventAsync(securityEvent.Id.ToString(), new ResolveSecurityEventRequest("fixed", "admin"));
+        Assert.True(resolved.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, resolved.Error!.Kind);
+
+        var globalAudit = new AuditLog(Guid.NewGuid(), "action", "resource", "id", "actor", "Success", "trace",
+            fixture.Clock.UtcNow, null);
+        await fixture.UnitOfWork.Repository<AuditLog>().AddAsync(globalAudit);
+        var hold = await service.SetLegalHoldAsync(new LegalHoldRequest("audit", globalAudit.Id.ToString(), true));
+        Assert.True(hold.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, hold.Error!.Kind);
+    }
+
+    [Fact]
+    public void OutboundEndpointsBlockUnsafeAddressesAndCsvNeutralizesFormulas()
+    {
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://127.0.0.1/v1", false));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://10.0.0.1/v1", true));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://169.254.169.254/v1", true));
+        Assert.Equal("http://127.0.0.1/v1", OutboundEndpointValidator.Validate("http://127.0.0.1/v1", true).ToString());
+        Assert.Equal("\"'=1+1\"", CsvEncoder.Encode("=1+1"));
+        Assert.Equal("\"'+safe\"", CsvEncoder.Encode("+safe"));
+        Assert.Equal("\"'-safe\"", CsvEncoder.Encode("-safe"));
+        Assert.Equal("\"'@safe\"", CsvEncoder.Encode("@safe"));
+        Assert.Equal("\"plain\"", CsvEncoder.Encode("plain"));
+    }
+
+    [Fact]
+    public void PermissionContextDefaultDeniesAndScopesOrganizations()
+    {
+        var context = new PermissionContext(Guid.NewGuid(), Guid.NewGuid(), DataScopeKind.Organization,
+            [Permissions.OrganizationRead], [Guid.NewGuid()]);
+        Assert.Throws<UnauthorizedAccessException>(() => context.Require(Permissions.UserManage));
+        Assert.True(context.CanAccessOrganization(context.OrganizationId!.Value));
+        Assert.False(context.CanAccessOrganization(Guid.NewGuid()));
+    }
+
+    private static JsonElement Json(string value)
+    {
+        using var document = JsonDocument.Parse(value);
+        return document.RootElement.Clone();
+    }
+
+    private sealed class Fixture
+    {
+        public FakeUnitOfWork UnitOfWork { get; } = new();
+        public MutablePermissions Permissions { get; } = new();
+        public TestClock Clock { get; } = new(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        public PermissionContext EmployeeContext(Guid? subject = null) => new(subject ?? Guid.NewGuid(), Guid.NewGuid(),
+            DataScopeKind.Self, [Anex.Domain.Permissions.ModelInvoke, Anex.Domain.Permissions.WorkspaceReport, Anex.Domain.Permissions.TelemetryWrite,
+                Anex.Domain.Permissions.ToolReport, Anex.Domain.Permissions.McpReport, Anex.Domain.Permissions.ModelRead, Anex.Domain.Permissions.QuotaRead, Anex.Domain.Permissions.SessionRead],
+            [], null, Guid.NewGuid(), "device");
+
+        public T GetService<T>(Action<IServiceCollection> register) where T : notnull
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IUnitOfWork>(UnitOfWork);
+            services.AddSingleton<IPermissionContextAccessor>(Permissions);
+            services.AddSingleton<IAuditWriter, FakeAuditWriter>();
+            services.AddSingleton<IApplicationClock>(new SystemApplicationClock(Clock));
+            services.AddSingleton<ITraceContextAccessor, FixedTraceContext>();
+            services.AddSingleton<PreviewStore>();
+            services.AddSingleton<IJobEnqueuer, FakeJobEnqueuer>();
+            services.AddSingleton<ISecretProtector, FakeSecrets>();
+            services.AddSingleton<ISupplierProbe, FakeProbe>();
+            services.AddSingleton<IOutboundEndpointPolicy, DevelopmentEndpointPolicy>();
+            services.AddSingleton<IModelsDevCatalog, FakeModelsDev>();
+            services.AddSingleton<IOutboxWriter, FakeOutbox>();
+            services.AddSingleton<IResourceUsageCollector, FakeResourceUsageCollector>();
+            register(services);
+            services.AddScoped(typeof(T));
+            return services.BuildServiceProvider().GetRequiredService<T>()!;
+        }
+    }
+
+    private sealed class MutablePermissions : IPermissionContextAccessor
+    {
+        public PermissionContext Current { get; set; } = new(Guid.Empty, null, DataScopeKind.Self, [], []);
+    }
+
+    private sealed class FakeUnitOfWork : IUnitOfWork
+    {
+        private readonly Dictionary<Type, object> _sets = [];
+        public IRepository<T> Repository<T>() where T : class => new FakeRepository<T>(GetSet<T>());
+        private List<T> GetSet<T>() where T : class
+        {
+            if (!_sets.TryGetValue(typeof(T), out var value))
+            {
+                value = new List<T>();
+                _sets[typeof(T)] = value;
+            }
+
+            return (List<T>)value;
+        }
+
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(1);
+        public Task<Result> InTransactionAsync(Func<Task<Result>> operation, CancellationToken cancellationToken = default) => operation();
+        public Task<Result<T>> InTransactionAsync<T>(Func<Task<Result<T>>> operation, CancellationToken cancellationToken = default) => operation();
+    }
+
+    private sealed class FakeRepository<T>(List<T> set) : IRepository<T> where T : class
+    {
+        public IQueryable<T> Query(params Expression<Func<T, object?>>[] includes) => set.AsQueryable();
+        public Task<T?> FindAsync(Guid id, CancellationToken cancellationToken = default) =>
+            Task.FromResult(set.Cast<Entity>().FirstOrDefault(entity => entity.Id == id) as T);
+        public Task AddAsync(T entity, CancellationToken cancellationToken = default) { set.Add(entity); return Task.CompletedTask; }
+        public void Remove(T entity) => set.Remove(entity);
+    }
+
+    private sealed class FakeAuditWriter : IAuditWriter
+    {
+        public Task WriteAsync(string action, string resourceType, string resourceId, string result, string traceId,
+            string metadataJson = "{}", string category = "Management", Guid? organizationId = null,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeSecrets : ISecretProtector
+    {
+        public Task<string> ProtectAsync(string secret, CancellationToken cancellationToken = default) => Task.FromResult("encrypted:" + secret);
+        public Task<string> UnprotectAsync(string protectedSecret, CancellationToken cancellationToken = default) => Task.FromResult(protectedSecret.Replace("encrypted:", ""));
+    }
+
+    private sealed class FakeProbe : ISupplierProbe
+    {
+        public Task<SupplierHealthResponse> ProbeAsync(Anex.Domain.Catalog.Supplier supplier, Anex.Domain.Catalog.SupplierCredential credential, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SupplierHealthResponse(supplier.Id.ToString(), true, DateTimeOffset.UtcNow, 1, 0));
+        public Task<SupplierHealthResponse> ProbeAsync(Anex.Domain.Catalog.PersonalSupplier supplier, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SupplierHealthResponse(supplier.Id.ToString(), true, DateTimeOffset.UtcNow, 1, 0));
+    }
+
+    private sealed class FakeModelsDev : IModelsDevCatalog
+    {
+        public Task<ModelsDevImportPreview> PreviewAsync(string? sourceUrl, IReadOnlyCollection<string>? supplierNames, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ModelsDevImportPreview("preview", 0, 0, 0, []));
+        public Task<OperationResponse> ImportAsync(ModelsDevImportRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new OperationResponse(request.PreviewId, "Completed"));
+    }
+
+    private sealed class FakeOutbox : IOutboxWriter
+    {
+        public Task PublishAsync(string eventType, object payload, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class FakeJobEnqueuer : IJobEnqueuer
+    {
+        public Task EnqueueOrganizationSyncAsync(Guid runId) => Task.CompletedTask;
+        public Task EnqueueModelsDevSyncAsync() => Task.CompletedTask;
+        public Task EnqueueHealthChecksAsync() => Task.CompletedTask;
+        public Task EnqueueRetentionCleanupAsync() => Task.CompletedTask;
+        public Task EnqueueAlertEscalationAsync() => Task.CompletedTask;
+    }
+
+    private sealed class FakeResourceUsageCollector : IResourceUsageCollector
+    {
+        public Task CollectAsync(Anex.Domain.Telemetry.UsageEvent usageEvent, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class DevelopmentEndpointPolicy : IOutboundEndpointPolicy
+    {
+        public bool AllowLoopback => true;
+    }
+
+    private sealed class FixedTraceContext : ITraceContextAccessor
+    {
+        public string TraceId => "test-trace";
+    }
+}

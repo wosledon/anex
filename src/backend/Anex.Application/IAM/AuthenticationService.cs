@@ -1,0 +1,753 @@
+// Copyright (c) 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using System.Security.Cryptography;
+using System.Text;
+using Anex.Application.Common;
+using Anex.Contracts.Auth;
+using Anex.Contracts.Common;
+using Anex.Contracts.Identity;
+using Anex.Core.Primitives;
+using Anex.Domain;
+using Anex.Domain.Iam;
+using Anex.Domain.Security;
+using ApplicationException = Anex.Application.Common.ApplicationException;
+using AuthorizationRequestDomain = Anex.Domain.Iam.AuthorizationRequest;
+using EntityStatus = Anex.Domain.EntityStatus;
+using ModelCapabilities = Anex.Domain.Catalog.ModelCapabilities;
+using ModelProtocol = Anex.Domain.ModelProtocol;
+
+namespace Anex.Application.Iam;
+
+public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
+    IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
+    IEmployeeTokenIssuer employeeTokens, IWorkloadTokenIssuer workloadTokens, ITokenPolicy tokenPolicy,
+    IAuthConfiguration configuration, IOidcClient oidcClient, ISecretProtector secrets,
+    IWorkloadAuthenticator workloadAuthenticator)
+    : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), IAuthenticationService
+{
+    public Task<Result<AuthorizationStartResponse>> StartAuthorizationAsync(Anex.Contracts.Auth.AuthorizationRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            ValidateRedirectUri(new Uri(request.RedirectUri));
+            ValidateScopes(request.Scope);
+            var verifier = RandomToken();
+            var challenge = PkceChallenge(verifier);
+            var state = RandomToken();
+            var nonce = RandomToken();
+            var callbackUri = new Uri(configuration.Issuer.TrimEnd('/') + "/oauth/authorize/callback");
+            var pending = new AuthorizationRequestDomain(Guid.NewGuid(), request.ClientId, request.DeviceId,
+                request.RedirectUri, challenge, "S256", request.Scope, Clock.UtcNow.AddMinutes(10),
+                await secrets.ProtectAsync(verifier), nonce);
+            pending.AttachState(Hash(state));
+            pending.AttachStateValue(state);
+            await UnitOfWork.Repository<AuthorizationRequestDomain>().AddAsync(pending);
+            await UnitOfWork.SaveChangesAsync();
+            var url = configuration.DevelopmentIdentitiesEnabled
+                ? $"{configuration.Issuer.TrimEnd('/')}/oauth/authorize?request_id={pending.Id}"
+                : oidcClient.BuildAuthorizationUrl(pending.Id.ToString(), callbackUri, challenge, state, nonce,
+                    request.Scope, request.LoginHint);
+            return new AuthorizationStartResponse(url, state, verifier, pending.ExpiresAt);
+        });
+
+    public Task<Result<ExternalAuthorizationRedirect>> CompleteExternalAuthorizationAsync(string state, string code, string callbackUri) =>
+        ExecuteAsync(async () =>
+        {
+            var pending = UnitOfWork.Repository<AuthorizationRequestDomain>().Query()
+                .SingleOrDefault(r => r.StateHash == Hash(state)) ?? throw new ApplicationException(400, "invalid-state", "The authorization state is invalid.");
+            var identity = await oidcClient.ExchangeCodeAsync(code, new Uri(callbackUri),
+                await secrets.UnprotectAsync(pending.ProtectedCodeVerifier), pending.Nonce);
+            var user = UnitOfWork.Repository<User>().Query().SingleOrDefault(u => u.Subject == identity.Subject)
+                       ?? throw new ApplicationException(403, "identity-not-provisioned", "The identity has not been provisioned by organization synchronization.");
+            EnsureUserActive(user);
+            var authorizationCode = RandomToken();
+            pending.Approve(user.Id, Hash(authorizationCode), null, Hash(state), Hash(identity.Subject), Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync();
+            return new ExternalAuthorizationRedirect(pending.RedirectUri, authorizationCode, state);
+        });
+
+    public Task<Result<ExternalAuthorizationRedirect>> ApproveDevelopmentAuthorizationAsync(Guid requestId) =>
+        ExecuteAsync(async () =>
+        {
+            if (!configuration.DevelopmentIdentitiesEnabled)
+            {
+                throw new ApplicationException(404, "not-found", "Development authorization is disabled.");
+            }
+
+            var pending = await UnitOfWork.Repository<AuthorizationRequestDomain>().FindAsync(requestId)
+                          ?? throw new ApplicationException(404, "not-found", "The authorization request was not found.");
+            var user = UnitOfWork.Repository<User>().Query().Single(u => u.Subject == configuration.DevelopmentSubject);
+            EnsureUserActive(user);
+            var authorizationCode = RandomToken();
+            var state = pending.StateValue ?? throw new ApplicationException(409, "state-missing", "The authorization request has no original state.");
+            pending.Approve(user.Id, Hash(authorizationCode), null, Hash(state), Hash(user.Subject), Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.login", "Session", user.Id.ToString(), category: "Authentication", organizationId: user.OrganizationId);
+            return new ExternalAuthorizationRedirect(pending.RedirectUri, authorizationCode, state);
+        });
+
+    public Task<Result<TokenResponse>> ExchangeAuthorizationCodeAsync(AuthorizationCodeTokenRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var pending = UnitOfWork.Repository<AuthorizationRequestDomain>().Query()
+                .SingleOrDefault(r => r.AuthorizationCodeHash == Hash(request.Code) && r.ClientId == request.ClientId)
+                ?? throw new ApplicationException(400, "invalid-code", "The authorization code is invalid.");
+            if (pending.RedirectUri != request.RedirectUri || pending.ExpiresAt <= Clock.UtcNow || pending.Status != EntityStatus.Enabled)
+            {
+                throw new ApplicationException(400, "invalid-code", "The authorization code is invalid or expired.");
+            }
+
+            if (PkceChallenge(request.CodeVerifier) != pending.CodeChallenge)
+            {
+                throw new ApplicationException(400, "invalid-pkce", "The PKCE verifier is invalid.");
+            }
+
+            var user = await UnitOfWork.Repository<User>().FindAsync(pending.UserId!.Value) ?? throw new KeyNotFoundException();
+            EnsureUserActive(user);
+            var response = await IssueEmployeeSessionAsync(user, pending.DeviceId ?? Guid.NewGuid().ToString("N"),
+                request.ClientId, pending.Scopes, Clock.UtcNow, ["pwd", "mfa"]);
+            pending.Complete(Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.token.issue", "Session", response.RefreshToken is null ? user.Id.ToString() : user.Id.ToString(),
+                category: "Authentication", organizationId: user.OrganizationId);
+            return response;
+        });
+
+    public Task<Result<DeviceAuthorizationResponse>> StartDeviceAuthorizationAsync(DeviceAuthorizationRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            ValidateScopes(request.Scope);
+            var deviceCode = RandomToken();
+            var userCode = RandomToken(8);
+            var pending = new AuthorizationRequestDomain(Guid.NewGuid(), request.ClientId, request.DeviceId,
+                $"{configuration.Issuer.TrimEnd('/')}/oauth/device", PkceChallenge(deviceCode), "S256", request.Scope,
+                Clock.UtcNow.AddMinutes(15), await secrets.ProtectAsync(deviceCode), RandomToken(), true);
+            pending.AttachUserCode(Hash(userCode));
+            pending.AttachDeviceCode(Hash(deviceCode));
+            await UnitOfWork.Repository<AuthorizationRequestDomain>().AddAsync(pending);
+            await UnitOfWork.SaveChangesAsync();
+            var verification = $"{configuration.Issuer.TrimEnd('/')}/oauth/device";
+            return new DeviceAuthorizationResponse(deviceCode, userCode, verification, 900,
+                verification + "?user_code=" + userCode, 5);
+        });
+
+    public Task<Result<DeviceAuthorizationResponse>> ApproveDeviceAuthorizationAsync(Guid deviceRequestId) =>
+        ExecuteAsync(async () =>
+        {
+            var pending = await UnitOfWork.Repository<AuthorizationRequestDomain>().FindAsync(deviceRequestId)
+                          ?? throw new ApplicationException(404, "not-found", "The device request was not found.");
+            return await ApproveDeviceRequestAsync(pending);
+        });
+
+    public Task<Result<DeviceAuthorizationResponse>> ApproveDeviceAuthorizationByUserCodeAsync(string userCode) =>
+        ExecuteAsync(async () =>
+        {
+            var pending = UnitOfWork.Repository<AuthorizationRequestDomain>().Query()
+                .SingleOrDefault(r => r.UserCodeHash == Hash(userCode))
+                ?? throw new ApplicationException(404, "not-found", "The device request was not found.");
+            return await ApproveDeviceRequestAsync(pending);
+        });
+
+    private async Task<DeviceAuthorizationResponse> ApproveDeviceRequestAsync(AuthorizationRequestDomain pending)
+    {
+        var context = Permissions.Current;
+        if (context.SubjectId == Guid.Empty)
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        var user = await UnitOfWork.Repository<User>().FindAsync(context.SubjectId) ?? throw new KeyNotFoundException();
+        EnsureUserActive(user);
+        var code = RandomToken();
+        pending.Approve(user.Id, Hash(code), pending.UserCodeHash, null, Hash(user.Subject), Clock.UtcNow);
+        await UnitOfWork.SaveChangesAsync();
+        return new DeviceAuthorizationResponse(pending.UserCodeHash ?? string.Empty, string.Empty,
+            $"{configuration.Issuer.TrimEnd('/')}/oauth/device", 900, null, 5);
+    }
+
+    public Task<Result<TokenResponse>> ExchangeDeviceCodeAsync(DeviceTokenRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var result = await UnitOfWork.InTransactionAsync(async () =>
+            {
+                var pending = UnitOfWork.Repository<AuthorizationRequestDomain>().Query()
+                    .SingleOrDefault(r => r.DeviceFlow && r.Status == EntityStatus.Enabled &&
+                        r.ExpiresAt > Clock.UtcNow && r.DeviceCodeHash == Hash(request.DeviceCode) && r.ClientId == request.ClientId)
+                    ?? throw new ApplicationException(400, "invalid_grant", "The device code is invalid.");
+                if (pending.UserId is null)
+                {
+                    throw new ApplicationException(400, "authorization_pending", "The user has not completed authorization.");
+                }
+
+                var user = await UnitOfWork.Repository<User>().FindAsync(pending.UserId.Value) ?? throw new KeyNotFoundException();
+                EnsureUserActive(user);
+                var response = await IssueEmployeeSessionAsync(user, pending.DeviceId ?? Guid.NewGuid().ToString("N"),
+                    request.ClientId, pending.Scopes, Clock.UtcNow, ["pwd", "mfa"]);
+                pending.Complete(Clock.UtcNow);
+                await UnitOfWork.SaveChangesAsync();
+                return Result.Success(response);
+            });
+            if (result.IsFailure)
+            {
+                throw new ApplicationException(400, "invalid_grant", "The device code is invalid or was already consumed.");
+            }
+
+            return result.Value;
+        });
+
+    public Task<Result<TokenResponse>> RefreshTokenAsync(RefreshTokenRequest request) =>
+        ExecuteAsync(() => RotateRefreshTokenAsync(request.RefreshToken, request.DeviceId));
+
+    public async Task<Result<TokenResponse>> ExchangeTokenAsync(TokenRequest request)
+    {
+        try
+        {
+            return request.GrantType switch
+            {
+                "refresh_token" when !string.IsNullOrWhiteSpace(request.RefreshToken) =>
+                    Result.Success(await RotateRefreshTokenAsync(request.RefreshToken, null)),
+                "authorization_code" when !string.IsNullOrWhiteSpace(request.Code) => await ExchangeAuthorizationCodeAsync(
+                    new AuthorizationCodeTokenRequest(request.Code, request.RedirectUri ?? string.Empty,
+                        request.ClientId ?? string.Empty, request.CodeVerifier ?? string.Empty)),
+                "urn:ietf:params:oauth:grant-type:device_code" when !string.IsNullOrWhiteSpace(request.DeviceCode) =>
+                    await ExchangeDeviceCodeAsync(new DeviceTokenRequest(request.DeviceCode, request.ClientId ?? string.Empty)),
+                _ => throw new ApplicationException(400, "unsupported_grant", "The requested grant is not supported.")
+            };
+        }
+        catch (Exception exception)
+        {
+            return ResultFactory.FromException<TokenResponse>(exception);
+        }
+    }
+
+    public Task<Result<RevokeResponse>> RevokeAsync(RevokeTokenRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            Session? session;
+            if (!string.IsNullOrWhiteSpace(request.Token))
+            {
+                var token = UnitOfWork.Repository<RefreshToken>().Query(t => t.Session)
+                    .SingleOrDefault(t => t.TokenHash == Hash(request.Token));
+                session = token?.Session;
+            }
+            else if (!string.IsNullOrWhiteSpace(request.SessionId))
+            {
+                var context = Permissions.Current;
+                if (context.SubjectId == Guid.Empty)
+                {
+                    throw new ApplicationException(401, "unauthorized", "Authentication is required to revoke by session identifier.");
+                }
+
+                session = UnitOfWork.Repository<Session>().Query().SingleOrDefault(s => s.Id == ParseId(request.SessionId));
+                if (session is not null && !context.IsPlatformAdmin && session.UserId != context.SubjectId)
+                {
+                    throw new UnauthorizedAccessException();
+                }
+            }
+            else
+            {
+                return new RevokeResponse(false, null);
+            }
+
+            if (session is null)
+            {
+                return new RevokeResponse(false, null);
+            }
+
+            session.Revoke(Clock.UtcNow, "token-revoked");
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.token.revoke", "Session", session.Id.ToString(), category: "Authentication", organizationId: session.OrganizationId);
+            return new RevokeResponse(true, session.Id.ToString());
+        });
+
+    public Task<Result<LogoutResponse>> LogoutAsync(LogoutRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var context = Permissions.Current;
+            if (context.SubjectId == Guid.Empty)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query().Where(s => s.UserId == context.SubjectId &&
+                s.Status == EntityStatus.Enabled && s.RefreshExpiresAt > Clock.UtcNow);
+            if (!request.RevokeAllDevices)
+            {
+                var sessionId = request.SessionId is null ? context.SessionId?.ToString() : request.SessionId;
+                query = query.Where(s => s.Id == ParseId(sessionId!));
+            }
+
+            var sessions = query.ToArray();
+            foreach (var session in sessions)
+            {
+                session.Revoke(Clock.UtcNow, "logout");
+            }
+
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.logout", "Session", context.SessionId?.ToString() ?? string.Empty, category: "Authentication", organizationId: context.OrganizationId);
+            return new LogoutResponse(true, sessions.Length);
+        });
+
+    public Task<Result<UserInfoResponse>> GetUserInfoAsync() =>
+        ExecuteAsync(async () =>
+        {
+            var context = Permissions.Current;
+            if (context.SubjectId == Guid.Empty)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var user = await UnitOfWork.Repository<User>().FindAsync(context.SubjectId) ?? throw new KeyNotFoundException();
+            var session = UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User)
+                .SingleOrDefault(s => s.Id == context.SessionId!.Value);
+            var roles = UnitOfWork.Repository<UserRole>().Query(r => r.Role).Where(r => r.UserId == user.Id).Select(r => r.Role!.Name).ToArray();
+            return new UserInfoResponse(user.Id.ToString(), user.Id.ToString(), user.OrganizationId.ToString(),
+                session?.Id.ToString() ?? string.Empty, roles, session?.Scopes ?? string.Empty,
+                session?.Device?.Identifier, user.DisplayName, user.Email);
+        });
+
+    public Task<Result<PagedResponse<DeviceSessionResponse>>> GetMyDevicesAsync(int page, int pageSize) =>
+        ExecuteAsync(() =>
+        {
+            var context = Permissions.Current;
+            if (context.SubjectId == Guid.Empty)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            return PageAsync(UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User).Where(s => s.UserId == context.SubjectId)
+                .OrderByDescending(s => s.LastActivityAt).ToArray().Select(s => ToDeviceSession(s, context.SessionId)).AsQueryable(), page, pageSize);
+        });
+
+    public Task<Result<PagedResponse<DeviceSessionResponse>>> GetDevicesAsync(int page, int pageSize) =>
+        ExecuteAsync(() =>
+        {
+            Permissions.Current.Require(Anex.Domain.Permissions.SessionRead);
+            var context = Permissions.Current;
+            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User);
+            if (!context.IsPlatformAdmin)
+            {
+                query = query.Where(s => s.UserId == context.SubjectId || context.OrganizationScope.Contains(s.OrganizationId));
+            }
+
+            return PageAsync(query.OrderByDescending(s => s.LastActivityAt).ToArray()
+                .Select(s => ToDeviceSession(s, context.SessionId)).AsQueryable(), page, pageSize);
+        }, Anex.Domain.Permissions.SessionRead);
+
+    public Task<Result<string>> ExportDevicesAsync() =>
+        ExecuteAsync(() =>
+        {
+            Permissions.Current.Require(Anex.Domain.Permissions.SessionRead);
+            var context = Permissions.Current;
+            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User);
+            if (!context.IsPlatformAdmin)
+            {
+                query = query.Where(s => s.UserId == context.SubjectId || context.OrganizationScope.Contains(s.OrganizationId));
+            }
+
+            var csv = new System.Text.StringBuilder("sessionId,employeeId,orgNodeId,clientType,device,lastActivityAt,status\n");
+            foreach (var session in query.ToArray())
+            {
+                csv.AppendLine(Anex.Application.Common.CsvEncoder.Line(session.Id, session.UserId, session.OrganizationId, session.ClientId,
+                    session.Device?.DisplayName, session.LastActivityAt.ToString("O"), session.Status));
+            }
+
+            return Task.FromResult(csv.ToString());
+        }, Anex.Domain.Permissions.SessionRead);
+
+    public Task<Result<RevokeResponse>> RevokeDeviceAsync(RevokeDeviceRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var context = Permissions.Current;
+            if (context.SubjectId == Guid.Empty)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var deviceId = ParseId(request.DeviceId);
+            var device = await UnitOfWork.Repository<Device>().FindAsync(deviceId);
+            var sessions = UnitOfWork.Repository<Session>().Query(s => s.Device).Where(s => s.DeviceId == deviceId).ToArray();
+            if (sessions.Length == 0 && device is null)
+            {
+                return new RevokeResponse(false, null);
+            }
+
+            var organizationId = sessions.FirstOrDefault()?.OrganizationId;
+            var exclusivelyOwn = sessions.Length > 0 && sessions.All(session => session.UserId == context.SubjectId);
+            if (!exclusivelyOwn && !context.Has(Anex.Domain.Permissions.SessionRevoke))
+            {
+                throw new ApplicationException(403, "session-revoke-required", "Device-wide or shared-device revocation requires session revocation permission.");
+            }
+
+            if (!context.IsPlatformAdmin && (sessions.Length == 0 || !sessions.All(session => session.UserId == context.SubjectId ||
+                context.OrganizationScope.Contains(session.OrganizationId))))
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var result = await UnitOfWork.InTransactionAsync(async () =>
+            {
+                foreach (var session in sessions)
+                {
+                    session.Revoke(Clock.UtcNow, request.Reason ?? "device-revoked");
+                }
+
+                device?.Revoke(Clock.UtcNow);
+                await UnitOfWork.SaveChangesAsync();
+                return Result.Success();
+            });
+            if (result.IsFailure)
+            {
+                throw new ApplicationException(409, "device-revoke-conflict", "The device revocation conflicted with another request.");
+            }
+
+            await AuditAsync("auth.device.revoke", "Device", deviceId.ToString(), category: "Authentication", organizationId: organizationId);
+            return new RevokeResponse(true, sessions.FirstOrDefault()?.Id.ToString());
+        });
+
+    public Task<Result<DeviceSecurityMetrics>> GetDeviceSecurityMetricsAsync() =>
+        ExecuteAsync(() =>
+        {
+            var context = Permissions.Current;
+            Permissions.Current.Require(Anex.Domain.Permissions.SessionRead);
+            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query(s => s.Device);
+            if (!context.IsPlatformAdmin)
+            {
+                query = query.Where(s => s.UserId == context.SubjectId);
+            }
+
+            var sessions = query.ToArray();
+            var failedLogins = UnitOfWork.Repository<AuditLog>().Query().Count(a => a.Category == "Authentication" && a.Result == "Failure");
+            return Task.FromResult(new DeviceSecurityMetrics(sessions.Sum(s => s.RefreshCount), sessions.Sum(s => s.ReplayCount),
+                sessions.Count(s => s.Status == EntityStatus.Disabled), failedLogins, sessions.Length > 0 ? 1m : 0m));
+        }, Anex.Domain.Permissions.SessionRead);
+
+    public Task<Result<SessionHeartbeatResponse>> HeartbeatAsync(SessionHeartbeatRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var context = Permissions.Current;
+            var session = await UnitOfWork.Repository<Session>().FindAsync(ParseId(request.SessionId)) ?? throw new KeyNotFoundException();
+            if (session.UserId != context.SubjectId && !context.IsPlatformAdmin)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            session.Touch(request.OccurredAt ?? Clock.UtcNow);
+            session.Device?.Touch(Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync();
+            return new SessionHeartbeatResponse(session.Id.ToString(), session.LastActivityAt, Clock.UtcNow);
+        });
+
+    public Task<Result<TokenResponse>> DevelopmentLoginAsync(DevelopmentLoginRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            if (!configuration.DevelopmentIdentitiesEnabled)
+            {
+                throw new ApplicationException(404, "not-found", "Development login is disabled.");
+            }
+
+            var user = UnitOfWork.Repository<User>().Query().SingleOrDefault(u => u.Subject == request.Subject)
+                       ?? throw new ApplicationException(404, "not-found", "The development identity was not found.");
+            EnsureUserActive(user);
+            user.RecordLogin(Clock.UtcNow, "pwd,mfa");
+            var response = await IssueEmployeeSessionAsync(user, request.DeviceId ?? "development-device",
+                request.ClientId ?? "anex-cli", string.Join(' ', Anex.Domain.Permissions.Employee), Clock.UtcNow, ["pwd", "mfa"]);
+            await UnitOfWork.SaveChangesAsync();
+            return response;
+        });
+
+    public Task<Result<WorkloadTokenResponse>> IssueWorkloadTokenAsync(WorkloadTokenRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var workload = await UnitOfWork.Repository<WorkloadIdentity>().FindAsync(ParseId(request.WorkloadIdentityId))
+                          ?? throw new ApplicationException(404, "not-found", "The workload identity was not found.");
+            if (workload.Status != EntityStatus.Enabled)
+            {
+                throw new ApplicationException(403, "workload-disabled", "The workload identity is disabled.");
+            }
+
+            if (!await workloadAuthenticator.AuthenticateAsync(workload.CertificateThumbprint, request.SignedRequest))
+            {
+                throw new ApplicationException(403, "workload-authentication-failed", "The workload proof is invalid.");
+            }
+
+            if (!request.Scope.Split(' ').All(s => s == Anex.Domain.Permissions.ModelInvoke))
+            {
+                throw new ApplicationException(403, "invalid-workload-scope", "Workload tokens support model invocation only.");
+            }
+
+            var result = await workloadTokens.IssueAsync(workload, request.Scope);
+            workload.RotateCertificate(workload.CertificateThumbprint, Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("workload.token.issue", "WorkloadIdentity", workload.Id.ToString(), category: "Authentication", organizationId: workload.OrganizationId);
+            return result;
+        });
+
+    public Task<Result<PagedResponse<WorkloadIdentitySummary>>> GetWorkloadsAsync(int page, int pageSize) =>
+        ExecuteAsync(() =>
+        {
+            var context = Permissions.Current;
+            if (!context.Has(Anex.Domain.Permissions.PermissionRead) && context.SubjectId == Guid.Empty)
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            return PageAsync(UnitOfWork.Repository<WorkloadIdentity>().Query()
+                .Where(w => context.IsPlatformAdmin || w.OwnerUserId == context.SubjectId)
+                .ToArray().Select(ToWorkloadSummary).AsQueryable(), page, pageSize);
+        });
+
+    public Task<Result<WorkloadIdentitySummary>> CreateWorkloadAsync(CreateWorkloadIdentityRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var organizationId = ParseId(request.OrgNodeId);
+            Permissions.Current.RequireOrganization(organizationId);
+            if (request.CertificateThumbprints is null || request.CertificateThumbprints.Count == 0)
+            {
+                throw new ApplicationException(400, "certificate-required", "A workload certificate thumbprint is required.");
+            }
+
+            var owner = await UnitOfWork.Repository<User>().FindAsync(ParseId(request.OwnerEmployeeId))
+                ?? throw new ApplicationException(404, "owner-not-found", "The workload owner was not found.");
+            if (owner.OrganizationId != organizationId)
+            {
+                throw new ApplicationException(400, "owner-organization-mismatch", "The workload owner must belong to the workload organization.");
+            }
+
+            if (!Permissions.Current.IsPlatformAdmin && owner.Id != Permissions.Current.SubjectId &&
+                !Permissions.Current.CanAccessOrganization(organizationId))
+            {
+                throw new UnauthorizedAccessException();
+            }
+
+            var workload = new WorkloadIdentity(Guid.NewGuid(), request.Name, owner.Id,
+                organizationId, request.CertificateThumbprints[0])
+            { QuotaId = ParseNullableId(request.QuotaId) };
+            await UnitOfWork.Repository<WorkloadIdentity>().AddAsync(workload);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("workload.create", "WorkloadIdentity", workload.Id.ToString(), Serialize(new { request.Name }), organizationId: organizationId);
+            return ToWorkloadSummary(workload);
+        }, Anex.Domain.Permissions.PermissionManage);
+
+    public Task<Result<WorkloadIdentitySummary>> RotateWorkloadCertificateAsync(string id, RotateWorkloadCertificateRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var workload = await UnitOfWork.Repository<WorkloadIdentity>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            EnsureWorkloadMutationAllowed(workload);
+            if (string.IsNullOrWhiteSpace(request.CertificateThumbprint))
+            {
+                throw new ApplicationException(400, "certificate-required", "A certificate thumbprint is required.");
+            }
+
+            workload.RotateCertificate(request.CertificateThumbprint, Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("workload.certificate.rotate", "WorkloadIdentity", id, category: "Credential", organizationId: workload.OrganizationId);
+            return ToWorkloadSummary(workload);
+        }, Anex.Domain.Permissions.PermissionManage);
+
+    public Task<Result<WorkloadIdentitySummary>> SetWorkloadStatusAsync(string id, UpdateWorkloadIdentityRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            var workload = await UnitOfWork.Repository<WorkloadIdentity>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            EnsureWorkloadMutationAllowed(workload);
+            var organizationId = ParseId(request.OrgNodeId);
+            Permissions.Current.RequireOrganization(organizationId);
+            var owner = await UnitOfWork.Repository<User>().FindAsync(workload.OwnerUserId)
+                ?? throw new KeyNotFoundException();
+            if (owner.OrganizationId != organizationId)
+            {
+                throw new ApplicationException(400, "owner-organization-mismatch", "The workload owner must belong to the workload organization.");
+            }
+
+            workload.Update(request.Name, organizationId, ParseNullableId(request.QuotaId));
+            if (DtoMapping.ToDomain(request.Status) == EntityStatus.Disabled)
+            {
+                workload.Disable(Clock.UtcNow);
+            }
+
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("workload.update", "WorkloadIdentity", id, Serialize(new { request.Status }), organizationId: workload.OrganizationId);
+            return ToWorkloadSummary(workload);
+        }, Anex.Domain.Permissions.PermissionManage);
+
+    private void EnsureWorkloadMutationAllowed(WorkloadIdentity workload)
+    {
+        var context = Permissions.Current;
+        if (!context.IsPlatformAdmin && workload.OwnerUserId != context.SubjectId &&
+            !context.OrganizationScope.Contains(workload.OrganizationId))
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        context.RequireOrganization(workload.OrganizationId);
+    }
+
+    public Task<Result<PermissionSetResponse>> ValidateCurrentSessionAsync() =>
+        ExecuteAsync(async () =>
+        {
+            var context = Permissions.Current;
+            if (context.SessionId is null)
+            {
+                throw new ApplicationException(401, "session-required", "An employee session is required.");
+            }
+
+            var session = UnitOfWork.Repository<Session>().Query(s => s.User, s => s.Device)
+                .SingleOrDefault(s => s.Id == context.SessionId.Value) ?? throw new KeyNotFoundException();
+            if (!session.IsActive(Clock.UtcNow) || session.User?.Status != EntityStatus.Enabled)
+            {
+                throw new ApplicationException(401, "session-inactive", "The session is no longer active.");
+            }
+
+            session.Touch(Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync();
+            return new PermissionSetResponse(context.SubjectId.ToString(), session.OrganizationId.ToString(),
+                UnitOfWork.Repository<UserRole>().Query(r => r.Role).Where(r => r.UserId == session.UserId).Select(r => r.Role!.Name).ToArray(),
+                context.Permissions.ToArray(), [], []);
+        });
+
+    private async Task<TokenResponse> RotateRefreshTokenAsync(string rawToken, string? deviceId)
+    {
+        var token = UnitOfWork.Repository<RefreshToken>().Query(t => t.Session, t => t.Session!).SingleOrDefault(t => t.TokenHash == Hash(rawToken))
+                    ?? throw new ApplicationException(401, "invalid-refresh-token", "The refresh token is invalid.");
+        var session = token.Session!;
+        var user = session.User ?? await UnitOfWork.Repository<User>().FindAsync(session.UserId);
+        var device = session.Device ?? await UnitOfWork.Repository<Device>().FindAsync(session.DeviceId);
+        if (token.Status != EntityStatus.Enabled)
+        {
+            if (token.RevocationReason == "rotated")
+            {
+                session.RecordReplay(Clock.UtcNow);
+            }
+
+            await UnitOfWork.SaveChangesAsync();
+            await AuditWriter.WriteAsync("auth.refresh.replay", "Session", session.Id.ToString(), "Failure", TraceContext.TraceId,
+                category: "Authentication", organizationId: session.OrganizationId);
+            throw new ApplicationException(401, "refresh-token-replay", "Refresh token replay was detected; the session was revoked.");
+        }
+
+        if (!session.IsActive(Clock.UtcNow) || Clock.UtcNow >= token.ExpiresAt)
+        {
+            throw new ApplicationException(401, "invalid-refresh-token", "The refresh token is expired or revoked.");
+        }
+
+        if (deviceId is not null && device?.Identifier != deviceId)
+        {
+            throw new ApplicationException(403, "device-mismatch", "The refresh token is bound to another device.");
+        }
+
+        var result = await UnitOfWork.InTransactionAsync(async () =>
+        {
+            var replacementId = Guid.NewGuid();
+            token.Consume(replacementId, Clock.UtcNow);
+            session.RotateAccessToken(Clock.UtcNow, Clock.UtcNow.Add(tokenPolicy.AccessTokenLifetime));
+            var response = await employeeTokens.IssueAsync(user!, device!, session, session.Scopes,
+                user!.LastLoginAt ?? Clock.UtcNow, (user.AuthenticationMethods ?? "pwd,mfa").Split(','));
+            var replacement = new RefreshToken(replacementId, session.Id, Hash(response.RefreshToken!), token.ExpiresAt);
+            await UnitOfWork.Repository<RefreshToken>().AddAsync(replacement);
+            await UnitOfWork.SaveChangesAsync();
+            return Result.Success(response with { RefreshTokenExpiresIn = (int)tokenPolicy.RefreshTokenLifetime.TotalSeconds });
+        });
+        if (result.IsFailure)
+        {
+            session.RecordReplay(Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync(CancellationToken.None);
+            await AuditWriter.WriteAsync("auth.refresh.replay", "Session", session.Id.ToString(), "Failure", TraceContext.TraceId,
+                category: "Authentication", organizationId: session.OrganizationId);
+            throw new ApplicationException(401, "refresh-token-concurrent", "The refresh token was already used by a concurrent request.");
+        }
+
+        await AuditAsync("auth.token.rotate", "Session", session.Id.ToString(), category: "Authentication", organizationId: session.OrganizationId);
+        return result.Value;
+    }
+
+    private async Task<TokenResponse> IssueEmployeeSessionAsync(User user, string deviceIdentifier, string clientId,
+        string scopes, DateTimeOffset authenticationTime, IReadOnlyCollection<string> methods)
+    {
+        var device = UnitOfWork.Repository<Device>().Query().FirstOrDefault(d => d.Identifier == deviceIdentifier && d.ClientType == clientId);
+        if (device is null)
+        {
+            device = new Device(Guid.NewGuid(), deviceIdentifier, clientId, deviceIdentifier, Environment.OSVersion.VersionString);
+            await UnitOfWork.Repository<Device>().AddAsync(device);
+        }
+
+        if (device.Status != EntityStatus.Enabled)
+        {
+            throw new ApplicationException(403, "device-revoked", "The device has been revoked.");
+        }
+
+        device.Touch(Clock.UtcNow);
+        var session = new Session(Guid.NewGuid(), user.Id, device.Id, user.OrganizationId, clientId, scopes,
+            Clock.UtcNow.Add(tokenPolicy.AccessTokenLifetime), Clock.UtcNow.Add(tokenPolicy.RefreshTokenLifetime));
+        await UnitOfWork.Repository<Session>().AddAsync(session);
+        var response = await employeeTokens.IssueAsync(user, device, session, scopes, authenticationTime, methods);
+        await UnitOfWork.Repository<RefreshToken>().AddAsync(new RefreshToken(Guid.NewGuid(), session.Id,
+            Hash(response.RefreshToken!), session.RefreshExpiresAt));
+        user.RecordLogin(Clock.UtcNow, string.Join(',', methods));
+        return response;
+    }
+
+    private DeviceSessionResponse ToDeviceSession(Session session, Guid? currentSessionId) =>
+        new(new DeviceSummary(session.DeviceId.ToString(), session.UserId.ToString(), session.Device?.DisplayName ?? session.DeviceId.ToString(),
+                Enum.TryParse<ClientType>(session.ClientId, true, out var type) ? type : ClientType.Web,
+                session.Device?.OperatingSystem, null,
+                session.Device?.Status == EntityStatus.Enabled ? DeviceStatus.Active : DeviceStatus.Revoked,
+                session.Device?.FirstSeenAt ?? session.StartedAt, session.Device?.LastSeenAt ?? session.LastActivityAt,
+                session.Id == currentSessionId),
+            new SessionSummary(session.Id.ToString(), session.UserId.ToString(), session.OrganizationId.ToString(),
+                session.Device?.Identifier ?? session.DeviceId.ToString(), Enum.TryParse<ClientType>(session.ClientId, true, out var sessionType) ? sessionType : ClientType.Web,
+                session.Scopes, (session.User?.AuthenticationMethods ?? "pwd,mfa").Split(','), session.StartedAt, session.RefreshExpiresAt,
+                session.LastActivityAt, session.IsActive(Clock.UtcNow) ? TokenStatus.Active : TokenStatus.Revoked, session.Id == currentSessionId));
+
+    private static WorkloadIdentitySummary ToWorkloadSummary(WorkloadIdentity workload) =>
+        new(workload.Id.ToString(), workload.Name, workload.OwnerUserId.ToString(), workload.OrganizationId.ToString(),
+            workload.OrganizationId.ToString(), [WorkloadAuthenticationMethod.MutualTls, WorkloadAuthenticationMethod.SignedRequest],
+            [workload.CertificateThumbprint], DtoMapping.ToContract(workload.Status), workload.CreatedAt, workload.LastUsedAt);
+
+    private void EnsureUserActive(User user)
+    {
+        if (user.Status != EntityStatus.Enabled)
+        {
+            throw new ApplicationException(403, "account-disabled", "The employee account is disabled.");
+        }
+    }
+
+    private void ValidateRedirectUri(Uri redirectUri)
+    {
+        var value = redirectUri.ToString();
+        var loopback = redirectUri.IsLoopback && (redirectUri.Scheme == "http" || redirectUri.Scheme == "https");
+        if (!loopback && !configuration.AllowedRedirectUris.Contains(value, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new ApplicationException(400, "invalid-redirect-uri", "The redirect URI is not registered.");
+        }
+    }
+
+    private static void ValidateScopes(string scopes)
+    {
+        var allowed = new[] { Anex.Domain.Permissions.ModelInvoke, Anex.Domain.Permissions.WorkspaceReport, Anex.Domain.Permissions.TelemetryWrite, Anex.Domain.Permissions.ToolReport, Anex.Domain.Permissions.McpReport, "openid", "profile", "email", "offline_access" };
+        if (scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(scope => !allowed.Contains(scope)))
+        {
+            throw new ApplicationException(400, "invalid-scope", "The requested scope is not supported.");
+        }
+    }
+
+    private static string RandomToken(int bytes = 32) =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static string Hash(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
+    private static string PkceChallenge(string verifier) =>
+        Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static Guid? ParseNullableId(string? value) => string.IsNullOrWhiteSpace(value) ? null : ParseId(value);
+}

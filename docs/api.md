@@ -1,0 +1,506 @@
+# Anex API 文档
+
+> 本文按当前 Gateway Controller、OpenAPI 生成结果和前端/客户端调用方式整理。2026-12-20 的运行快照包含 178 个 OpenAPI 路径、214 个操作；请求参数、响应 Schema 和持续变化以部署环境的 `/openapi/v1.json` 为准。
+
+## 1. 接口分组
+
+| 分组 | 前缀 | 说明 |
+| --- | --- | --- |
+| 管理 API | `/api/v1/admin/*` | 平台/组织/节点管理员、安全审计人员 |
+| 员工 API | `/api/v1/me/*` | 员工本人数据和公司只读信息 |
+| 认证 API | `/api/v1/auth/*`、`/oauth/*` | OIDC、设备码、刷新、撤销 |
+| 模型兼容 API | `/v1/*` | OpenAI、OpenAI Responses、Anthropic Messages |
+| 实时 API | `/api/v1/realtime/*` | SignalR Hub |
+| 上下文与事件 | `/v1/context/*`、`/v1/events/*` | 工作区心跳、事件批量上报 |
+| 审计与资源查询 | `/v1/approval-events/*`、`/v1/tool-events`、`/v1/mcp-events` | 工具/MCP/审批事件审计 |
+| 健康检查 | `/health/live`、`/health/ready`、`/health` | 编排系统和负载均衡 |
+| 辅助网关 | `/v1/files/*`、`/v1/batches/*`、`/v1/token/count` | 文件、批处理和 Token 计数 |
+| 开发模拟 | `/mock/v1/*` | 仅 Development 且显式开启时可用，不进入 OpenAPI |
+
+管理路径使用 lower-kebab-case，例如 `/api/v1/admin/calls`、`/api/v1/me/routes`。JSON 属性使用 camelCase。
+
+## 2. OpenAPI 与类型生成
+
+Gateway 当前在所有环境映射：
+
+- `GET /openapi/v1.json`：OpenAPI 3.2 文档。
+- `/swagger`：Swagger UI。
+- `/hangfire`：Hangfire Dashboard，仅平台管理员可访问。
+
+OpenAPI 和 Swagger UI 当前没有环境级访问控制；生产环境必须在反向代理或企业网关限制来源，不能直接暴露到公网。
+
+```powershell
+dotnet run --project src/backend/Anex.Gateway
+npm run generate:api --prefix src/frontend
+```
+
+`generate:api` 默认读取 `http://127.0.0.1:5022/openapi/v1.json`，生成 `src/frontend/shared/api-schema.ts`。前端 TypeScript API 类型由 OpenAPI 生成，不手写第二份 `Anex.Contracts` DTO。
+
+契约测试使用 Development 登录获取短期 Token，并对 GET 操作运行 Schemathesis `examples,coverage`：
+
+```powershell
+python -m pip install -r tests/contract/requirements.txt
+pwsh -NoLogo -NoProfile -File tests/contract/run-contract-tests.ps1 -BaseUrl http://127.0.0.1:5022
+```
+
+Gateway 必须以 Development、临时 SQLite 数据库和 `Auth:DevelopmentIdentitiesEnabled=true` 启动。CI 的 `api-contract` job 负责启动、等待 `/health/live`、执行脚本并始终停止进程。
+
+## 3. 认证与授权
+
+### 员工
+
+1. 使用企业 OIDC/OAuth 2.0 授权码 + PKCE 或设备授权码。
+2. 企业 IdP 完成登录和 MFA。
+3. Anex 签发短期 Access Token，默认 15 分钟。
+4. Refresh Token 默认 8 小时，使用后轮转；重放会撤销会话。
+5. 调用 API 时发送 `Authorization: Bearer <access-token>`。
+
+### Web Cookie 会话
+
+当客户端 ID 为 `anex-web`，或刷新请求使用 Cookie 时，Gateway 将 Refresh Token 写入 `anex_refresh`：
+
+- `HttpOnly=true`，前端 JavaScript 不可读取。
+- `SameSite=Strict`，`Path=/`。
+- `Secure` 随当前请求是否为 HTTPS 设置；生产必须使用 HTTPS。
+- Web Token 响应中的 `refresh_token` 和 `refresh_token_expires_in` 被清空，只返回 Access Token。
+- `POST /api/v1/auth/token/refresh` 接受空 Body 并使用 Cookie；CLI 可在 Body 中传 Refresh Token。
+- 前端将 Access Token 保存在内存，会话用户/设备 ID 保存在 `localStorage`，PKCE verifier/state 保存在 `sessionStorage`；刷新失败会清除本地会话。
+
+### Development 登录
+
+`POST /api/v1/auth/development/login` 不在 OpenAPI 中展示。只有 `Auth:DevelopmentIdentitiesEnabled=true` 时可用，否则返回 404。Development 种子数据提供：
+
+- `dev-platform-admin`
+- `dev-employee`
+
+前端仅在 `VITE_ENABLE_DEVELOPMENT_LOGIN=true` 时显示开发登录按钮；该模式必须配合 `VITE_API_MODE=live`。Development 登录不得用于生产。
+
+### 工作负载
+
+`POST /api/v1/auth/workload/token` 校验工作负载身份、证书指纹或 Development proof，只签发 `model:invoke` 范围。生产服务间调用使用工作负载身份或 mTLS，不使用长期静态 API Key。
+
+员工 Token 至少包含：
+
+```text
+sub, org_node_id, session_id, device_id, client_id, scope,
+aud, exp, iat, jti, auth_time, amr
+```
+
+授权范围包括：
+
+- `model:invoke`
+- `workspace:report`
+- `telemetry:write`
+- `tool:report`
+- `mcp:report`
+
+### 服务间调用
+
+使用工作负载身份、短期令牌、签名请求或 mTLS。不得向员工或服务下发长期静态 Anex 身份 API Key。
+
+### 数据范围
+
+| 角色 | 范围 |
+| --- | --- |
+| 平台管理员 | 全企业 |
+| 组织管理员 | 本组织及下级节点 |
+| 节点管理员 | 本节点及下级节点 |
+| 安全审计人员 | 授权的安全相关调用和事件 |
+| 员工 | 本人记录与公司只读信息 |
+| 开发者/工作负载所有者 | 自己的工作负载身份调用 |
+
+前端权限检查只用于 UX。每个 API 必须在后端独立校验身份、角色、数据范围和字段权限。
+
+## 4. 管理 API
+
+所有管理 API 位于 `/api/v1/admin/*`，由后端角色、组织和字段权限独立校验。集合端点采用统一分页、筛选、排序和字段选择契约；具体参数以 OpenAPI 为准。
+
+### 4.1 运行总览与调用分析
+
+| 方法 | 路径 |
+| --- | --- |
+| GET | `/api/v1/admin/overview` |
+| GET | `/api/v1/admin/calls` |
+| GET | `/api/v1/admin/calls/analytics` |
+| GET | `/api/v1/admin/calls/failures` |
+| GET | `/api/v1/admin/calls/slow` |
+| GET | `/api/v1/admin/calls/models` |
+| GET | `/api/v1/admin/calls/export` |
+| GET | `/api/v1/admin/calls/{traceId}` |
+| GET | `/api/v1/admin/developer-portal` |
+
+### 4.2 供应商与模型
+
+| 方法 | 路径 |
+| --- | --- |
+| GET, POST | `/api/v1/admin/suppliers` |
+| GET, PUT, DELETE | `/api/v1/admin/suppliers/{id}` |
+| POST | `/api/v1/admin/suppliers/{id}/credentials` |
+| PUT | `/api/v1/admin/supplier-credentials/{id}` |
+| POST | `/api/v1/admin/suppliers/{id}/test` |
+| GET, POST | `/api/v1/admin/models` |
+| GET, PUT | `/api/v1/admin/models/{id}` |
+| POST | `/api/v1/admin/models/{id}/status` |
+| POST | `/api/v1/admin/models/models-dev/preview` |
+| POST | `/api/v1/admin/models/models-dev/import` |
+
+### 4.3 路由 DAG 与可靠性
+
+| 方法 | 路径 |
+| --- | --- |
+| GET, POST | `/api/v1/admin/routing` |
+| GET | `/api/v1/admin/routing/{id}` |
+| POST | `/api/v1/admin/routing/{id}/validate` |
+| POST | `/api/v1/admin/routing/{id}/publish` |
+| POST | `/api/v1/admin/routing/{id}/rollback` |
+| POST | `/api/v1/admin/routing/simulate` |
+
+### 4.4 组织、用户、权限、设备与工作负载
+
+| 方法 | 路径 |
+| --- | --- |
+| GET, POST | `/api/v1/admin/organizations` |
+| GET, PUT | `/api/v1/admin/organizations/{id}` |
+| POST | `/api/v1/admin/organizations/{id}/move` |
+| POST | `/api/v1/admin/organizations/migration/preview` |
+| POST | `/api/v1/admin/organizations/migration/execute` |
+| POST | `/api/v1/admin/organizations/sync` |
+| GET | `/api/v1/admin/organizations/sync-jobs` |
+| GET | `/api/v1/admin/organizations/sync-conflicts` |
+| POST | `/api/v1/admin/organizations/sync-conflicts/resolve` |
+| GET, POST | `/api/v1/admin/users` |
+| GET | `/api/v1/admin/users/export` |
+| GET, PUT | `/api/v1/admin/users/{id}` |
+| POST | `/api/v1/admin/users/{id}/status` |
+| GET | `/api/v1/admin/permissions` |
+| GET | `/api/v1/admin/permissions/export` |
+| POST | `/api/v1/admin/permissions/roles` |
+| PUT | `/api/v1/admin/permissions/roles/{id}` |
+| POST | `/api/v1/admin/permissions/model-grants` |
+| POST | `/api/v1/admin/permissions/network-rules` |
+| GET | `/api/v1/admin/devices` |
+| GET | `/api/v1/admin/devices/export` |
+| GET | `/api/v1/admin/devices/metrics` |
+| POST | `/api/v1/admin/devices/{id}/revoke` |
+| GET, POST | `/api/v1/admin/workloads` |
+| POST | `/api/v1/admin/workloads/{id}/certificate` |
+| PUT | `/api/v1/admin/workloads/{id}` |
+
+### 4.5 智能体资源与企业资产
+
+| 方法 | 路径 |
+| --- | --- |
+| GET, POST | `/api/v1/admin/resources` |
+| GET, PUT | `/api/v1/admin/resources/{id}` |
+| POST | `/api/v1/admin/resources/{id}/publish` |
+| POST | `/api/v1/admin/resources/authorizations` |
+| GET | `/api/v1/admin/resources/export` |
+| GET | `/api/v1/admin/assets/observations` |
+| GET | `/api/v1/admin/assets/insights` |
+| POST | `/api/v1/admin/assets/promote` |
+| GET, POST | `/api/v1/admin/assets` |
+| GET, PUT | `/api/v1/admin/assets/{id}` |
+
+### 4.6 成本、预算、配额与限流
+
+| 方法 | 路径 |
+| --- | --- |
+| GET | `/api/v1/admin/costs/summary` |
+| GET | `/api/v1/admin/costs/trend` |
+| GET | `/api/v1/admin/costs/models` |
+| GET | `/api/v1/admin/costs/allocations` |
+| GET | `/api/v1/admin/costs/export` |
+| GET | `/api/v1/admin/costs/estimate` |
+| GET, POST | `/api/v1/admin/costs/budgets` |
+| PUT | `/api/v1/admin/costs/budgets/{id}` |
+| GET, POST | `/api/v1/admin/quotas` |
+| PUT | `/api/v1/admin/quotas/{id}` |
+| GET | `/api/v1/admin/quotas/usage` |
+| GET | `/api/v1/admin/quotas/rate-limits` |
+| POST | `/api/v1/admin/quotas/rate-limits` |
+| POST | `/api/v1/admin/costs/currency-rates` |
+
+### 4.7 安全、保留、法律保全与审计
+
+| 方法 | 路径 |
+| --- | --- |
+| GET, POST | `/api/v1/admin/security/policies` |
+| PUT | `/api/v1/admin/security/policies/{id}` |
+| GET | `/api/v1/admin/security/events` |
+| GET, PUT | `/api/v1/admin/security/events/{id}` |
+| GET | `/api/v1/admin/audit-logs` |
+| GET | `/api/v1/admin/audit-logs/{id}` |
+| GET | `/api/v1/admin/audit-logs/export` |
+| POST | `/api/v1/admin/security/legal-holds` |
+| POST | `/api/v1/admin/security/legal-holds/release` |
+| POST | `/api/v1/admin/security/deletions` |
+| GET | `/api/v1/admin/security/retention` |
+| GET, POST | `/api/v1/admin/security/compliance/report` |
+
+### 4.8 统一告警
+
+| 方法 | 路径 |
+| --- | --- |
+| GET, POST | `/api/v1/admin/alerts/rules` |
+| GET | `/api/v1/admin/alerts` |
+| GET | `/api/v1/admin/alerts/export` |
+| GET | `/api/v1/admin/alerts/{id}` |
+| POST | `/api/v1/admin/alerts/{id}/acknowledge` |
+| POST | `/api/v1/admin/alerts/{id}/assign` |
+| POST | `/api/v1/admin/alerts/{id}/resolve` |
+| POST | `/api/v1/admin/alerts/{id}/close` |
+| POST | `/api/v1/admin/alerts/{id}/suppress` |
+| POST | `/api/v1/admin/alerts/escalate` |
+| POST | `/api/v1/admin/alerts/evaluate` |
+
+### 4.9 系统设置与配置发布
+
+| 方法 | 路径 |
+| --- | --- |
+| GET, POST | `/api/v1/admin/config-releases/versions` |
+| GET | `/api/v1/admin/config-releases/versions/{id}` |
+| POST | `/api/v1/admin/config-releases/versions/{id}/validate` |
+| GET | `/api/v1/admin/config-releases/diff` |
+| POST | `/api/v1/admin/config-releases/publish` |
+| POST | `/api/v1/admin/config-releases/rollback` |
+| GET | `/api/v1/admin/config-releases` |
+| GET, PUT | `/api/v1/admin/settings` |
+| POST | `/api/v1/admin/config-releases/run-mode` |
+| GET | `/api/v1/admin/config-releases/diagnostics` |
+
+## 5. 员工、上下文与事件 API
+
+| 方法 | 路径 |
+| --- | --- |
+| GET | `/api/v1/me` |
+| GET | `/api/v1/me/workspace` |
+| POST | `/v1/context/heartbeat` |
+| POST | `/v1/context/changed` |
+| POST | `/v1/events/batch` |
+| GET | `/v1/events` |
+| GET | `/v1/resources/usage` |
+| GET | `/api/v1/me/models` |
+| GET, POST | `/api/v1/me/routes` |
+| GET, PUT, DELETE | `/api/v1/me/routes/{id}` |
+| GET, POST | `/api/v1/me/suppliers` |
+| GET, PUT, DELETE | `/api/v1/me/suppliers/{id}` |
+| POST | `/api/v1/me/suppliers/{id}/test` |
+| GET | `/api/v1/me/usage` |
+| GET | `/api/v1/me/usage/export` |
+| GET | `/api/v1/me/quotas` |
+| GET | `/api/v1/me/budgets` |
+| GET | `/api/v1/me/devices` |
+| POST | `/api/v1/me/devices/revoke` |
+| POST | `/api/v1/me/devices/revoke-others` |
+| GET | `/api/v1/me/approval-events` |
+| GET | `/v1/approval-events` |
+| GET | `/api/v1/me/help` |
+| GET | `/api/v1/cli/connector/status` |
+
+员工接口不得返回公司路由映射、真实上游供应商、组织路由策略、公司调用量或公司成本。个人供应商凭据只写不可读。
+
+事件信封字段：
+
+```text
+event_id, schema_version, event_type, occurred_at,
+employee_id, org_node_id, session_id, device_id,
+workspace_id, trace_id, payload
+```
+
+`event_id` 是上传幂等键。默认每 5 秒或累计 50 条刷新一次；离线队列默认上限 100 MB。原始提示词、响应和敏感工具参数默认不上传。
+
+## 6. 认证 API
+
+| 方法 | 路径 |
+| --- | --- |
+| POST | `/api/v1/auth/authorize` |
+| GET | `/oauth/authorize` |
+| GET | `/oauth/authorize/callback` |
+| POST | `/api/v1/auth/callback` |
+| POST | `/api/v1/auth/token` |
+| POST | `/oauth/token` |
+| POST | `/oauth/device_authorization` |
+| POST | `/api/v1/auth/device/challenge` |
+| POST | `/api/v1/auth/device/token` |
+| POST | `/api/v1/auth/device/approve` |
+| GET | `/oauth/device` |
+| POST | `/api/v1/auth/token/refresh` |
+| POST | `/oauth/revoke` |
+| POST | `/api/v1/auth/logout` |
+| GET | `/oauth/userinfo` |
+| GET | `/v1/sessions` |
+| POST | `/v1/sessions/{id}/revoke` |
+| POST | `/api/v1/auth/development/login`（OpenAPI 隐藏） |
+| POST | `/api/v1/auth/workload/token` |
+| GET | `/api/v1/me/permissions` |
+| POST | `/api/v1/me/sessions/heartbeat` |
+| GET | `/.well-known/openid-configuration` |
+| GET | `/oauth/jwks` |
+
+Anex 只记录工具自身上报的审批事件，包括 `source_approval_id`、来源策略、审批人、结果、原因、时间和签名/哈希。Anex 不提供审批提交、审批决定或审批通知接口，也不设置独立审批处理页面。工作负载调用使用工作负载身份和服务日志，不套用员工事件信封。
+
+## 7. 模型兼容与辅助网关
+
+### 7.1 原生模型协议
+
+| 方法 | 路径 |
+| --- | --- |
+| GET | `/v1/models` |
+| POST | `/v1/chat/completions` |
+| POST | `/v1/responses` |
+| POST | `/v1/messages` |
+| POST | `/v1/embeddings` |
+| POST | `/v1/rerank` |
+
+- OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 保持各自原生请求/响应协议。
+- 不提供 OpenAI 与 Anthropic 协议互转。
+- 支持 JSON 和 SSE；客户端取消时会取消上游请求。
+- 每次模型响应返回 `X-Trace-Id`，错误响应同样返回。
+- 兼容接口使用原生 OpenAI/Anthropic 错误结构；管理 API 使用 Problem Details。
+
+### 7.2 文件
+
+| 方法 | 路径 |
+| --- | --- |
+| POST | `/v1/files`、`/api/v1/me/files` |
+| GET | `/v1/files` |
+| GET | `/v1/files/{id}` |
+| GET | `/v1/files/{id}/content` |
+| DELETE | `/v1/files/{id}` |
+| GET | `/api/v1/me/files` |
+| GET | `/api/v1/me/files/{id}` |
+| GET | `/api/v1/me/files/{id}/content` |
+| DELETE | `/api/v1/me/files/{id}` |
+
+`/v1/files` 使用 OpenAI File 对象；`/api/v1/me/files` 返回管理/员工契约。上传为 `multipart/form-data`，字段包括 `file` 和 `purpose`。
+
+### 7.3 批处理
+
+| 方法 | 路径 |
+| --- | --- |
+| POST | `/v1/batches` |
+| GET | `/v1/batches` |
+| GET | `/v1/batches/{id}` |
+| POST | `/v1/batches/{id}/cancel` |
+| POST | `/v1/batches/{id}/retry` |
+| GET | `/v1/batches/{id}/results` |
+| POST | `/api/v1/me/batches` |
+| GET | `/api/v1/me/batches` |
+| GET | `/api/v1/me/batches/{id}` |
+| GET | `/api/v1/me/batches/{id}/results` |
+| GET | `/api/v1/me/batches/{id}/results/content` |
+| POST | `/api/v1/me/batches/retry` |
+| POST | `/api/v1/me/batches/{id}/cancel` |
+
+### 7.4 Token 计数
+
+| 方法 | 路径 |
+| --- | --- |
+| POST | `/v1/token/count` |
+| POST | `/api/v1/me/token/count` |
+
+`/v1/token/count` 根据请求形状返回 OpenAI 或 Anthropic Token 计数响应；员工端点返回统一契约。
+
+示例（占位模型名和 Token 必须替换）：
+
+```powershell
+curl.exe -X POST https://anex.corp.example/v1/chat/completions `
+  -H "Authorization: Bearer <access-token>" `
+  -H "Content-Type: application/json" `
+  --data '{"model":"company-default","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+不要把真实 Token 写入脚本历史或日志。流式调用应禁用代理缓冲并处理连接中断。
+
+## 8. 实时、健康与运维接口
+
+SignalR Hub：
+
+```text
+/api/v1/realtime/dashboard
+/api/v1/realtime/alerts
+/api/v1/realtime/routing
+/api/v1/realtime/usage
+```
+
+四个路径都映射到 `RealtimeHub`，连接必须认证，并按角色和数据范围加入分组：
+
+- `security`：授权安全人员。
+- `org:{orgNodeId}`：组织节点及下级。
+- `employee:{employeeId}`：员工本人。
+- `workload:{workloadIdentityId}`：工作负载负责人。
+
+前端监听 `dashboardMetricsUpdated`、`alertTriggered`、`alertUpdated`、`routeUpdated`、`usageEventReceived`、`configReleaseCompleted`、`sessionRevoked` 和 `personalRouteStatusChanged`，收到事件后 invalidate TanStack Query key。断线重连配合补偿查询。
+
+同源部署时显式设置 `VITE_SIGNALR_URL=/api/v1/realtime/dashboard`；当前前端只有在 `VITE_API_BASE_URL` 非空或提供 `VITE_SIGNALR_URL` 时才建立实时连接。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health/live` | 进程存活，不执行依赖检查 |
+| GET | `/health/ready` | 数据库就绪检查 |
+| GET | `/health` | 全部已注册健康检查 |
+| GET | `/openapi/v1.json` | OpenAPI 3.2 |
+| GET | `/swagger` | Swagger UI |
+| GET | `/hangfire` | Hangfire Dashboard，平台管理员 |
+
+## 9. Development Mock
+
+`/mock/v1/*` 不进入 OpenAPI，且只有在 `Auth:DevelopmentIdentitiesEnabled=true` 时可用：
+
+```text
+GET    /mock/v1/models
+POST   /mock/v1/chat/completions
+POST   /mock/v1/responses
+POST   /mock/v1/messages
+POST   /mock/v1/embeddings
+POST   /mock/v1/rerank
+POST   /mock/v1/files
+GET    /mock/v1/files
+GET    /mock/v1/files/{id}
+GET    /mock/v1/files/{id}/content
+DELETE /mock/v1/files/{id}
+POST   /mock/v1/batches
+GET    /mock/v1/batches
+GET    /mock/v1/batches/{id}
+POST   /mock/v1/batches/{id}/cancel
+```
+
+Mock 文件和批处理保存在进程内存，不用于生产，也不代表真实上游能力。
+
+## 10. 错误、Trace 与幂等
+
+管理/员工 API 使用 RFC 9457 Problem Details：
+
+```json
+{
+  "type": "https://anex.example/problems/model-not-found",
+  "title": "模型不存在",
+  "status": 404,
+  "detail": "当前身份无权访问模型 code-model",
+  "instance": "/api/v1/me/models/code-model",
+  "traceId": "01J...",
+  "code": "model-not-found"
+}
+```
+
+- 响应头提供 `X-Trace-Id`。
+- 不返回内部异常消息、堆栈、上游 Endpoint 或凭据。
+- 幂等请求按接口契约提供幂等键，避免重试导致重复执行或计费。
+- 客户端收到 401 时可尝试刷新；收到 403 时应检查权限，不应反复重试。
+
+## 11. 验证快照
+
+2026-12-20 的 Windows 运行检查使用 Development 模式和临时 SQLite 数据库：
+
+- `/health/live` 成功，OpenAPI 加载为 OpenAPI 3.2.0。
+- Schemathesis 103/103 GET 操作、2,748 个用例通过。
+- 仅有缺失 fixture 数据和限流相关警告，没有契约失败。
+
+真实企业 IdP、真实上游、macOS 原生运行时和签名安装包/自动更新不属于本次本地验证。
+
+## 12. 相关文档
+
+- [企业网关功能清单](enterprise-ai-gateway-features.md)
+- [员工统一授权与跨工具使用上下文设计](employee-auth-and-telemetry-design.md)
+- [技术选型与项目设计](technology-and-project-design.md)
+- [故障排查](troubleshooting.md)

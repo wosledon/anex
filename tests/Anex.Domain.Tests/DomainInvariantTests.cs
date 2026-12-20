@@ -1,0 +1,230 @@
+// Copyright (c) 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using Anex.Domain;
+using Anex.Domain.Catalog;
+using Anex.Domain.Cost;
+using Anex.Domain.Iam;
+using Anex.Domain.Routing;
+using Anex.Domain.Security;
+using Anex.Domain.Telemetry;
+
+namespace Anex.Domain.Tests;
+
+public sealed class DomainInvariantTests
+{
+    [Fact]
+    public void OrganizationMoveRejectsCycles()
+    {
+        var parents = new Dictionary<Guid, Guid?>
+        {
+            [Guid.NewGuid()] = null,
+            [Guid.NewGuid()] = null,
+            [Guid.NewGuid()] = null
+        };
+        var root = parents.Keys.First();
+        var child = parents.Keys.Skip(1).First();
+        var grandchild = parents.Keys.Last();
+        parents[child] = root;
+        parents[grandchild] = child;
+
+        Assert.True(Organization.WouldCreateCycle(root, grandchild, parents));
+        Assert.False(Organization.WouldCreateCycle(grandchild, root, parents));
+    }
+
+    [Fact]
+    public void RefreshTokenIsSingleUseAndReplayRevokesSession()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var session = new Session(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "cli", "model:invoke", now, now.AddHours(8));
+        var token = new RefreshToken(Guid.NewGuid(), session.Id, "hash", now.AddHours(8));
+        session.RefreshTokens.Add(token);
+
+        token.Consume(Guid.NewGuid(), now);
+        Assert.Throws<InvalidOperationException>(() => token.Consume(Guid.NewGuid(), now));
+        session.RecordReplay(now);
+
+        Assert.False(session.IsActive(now));
+        Assert.Equal(1, session.ReplayCount);
+        Assert.Equal(EntityStatus.Disabled, token.Status);
+    }
+
+    [Fact]
+    public void PersonalRouteCostFallsBackToPriorityWhenPricesMissing()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var route = new PersonalRoute(Guid.NewGuid(), Guid.NewGuid(), "model", RouteStrategy.LowestCost,
+            Guid.NewGuid(), Guid.NewGuid(), null, null);
+        var primary = new PersonalModelOffer { Id = route.PrimaryModelOfferId, SupplierId = route.PrimarySupplierId, InputPricePerMillion = null };
+        var priced = new PersonalModelOffer { Id = Guid.NewGuid(), SupplierId = route.PrimarySupplierId, InputPricePerMillion = 1, OutputPricePerMillion = 2 };
+
+        Assert.Same(priced, route.SelectOffer([primary, priced], 100, 10));
+        Assert.Same(primary, route.SelectOffer([primary], 100, 10));
+    }
+
+    [Fact]
+    public void RouteGraphRejectsCyclesAndUnhealthySuppliers()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var route = new RouteDefinition(Guid.NewGuid(), "route", 1, now);
+        var entry = route.AddNode(RouteNodeKind.ExposedModel, "model");
+        var strategy = route.AddNode(RouteNodeKind.Strategy, "strategy", "{\"strategy\":\"Priority\"}");
+        var supplierId = Guid.NewGuid();
+        var supplier = route.AddNode(RouteNodeKind.Supplier, "supplier",
+            "{\"supplierId\":\"" + supplierId + "\",\"modelId\":\"" + Guid.NewGuid() + "\"}");
+        route.AddEdge(entry.Id, strategy.Id);
+        route.AddEdge(strategy.Id, supplier.Id);
+        route.AddEdge(supplier.Id, entry.Id);
+
+        var issues = RouteGraphValidator.Validate(route, new HashSet<Guid> { Guid.NewGuid() },
+            new HashSet<Guid> { supplierId }, new HashSet<Guid> { supplierId });
+        Assert.Contains(issues, issue => issue.Contains("cycle", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ZeroRetentionOverridesContentRecordingAndLegalHoldOverridesDeletion()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var policy = new SecurityPolicy(Guid.NewGuid(), "policy", null, 30, 365, now);
+        policy.Configure(false, true, 30, 365, DataClassification.Sensitive, null, now);
+        Assert.True(policy.MayRetainContent);
+
+        policy.Configure(true, true, 30, 365, DataClassification.Sensitive, null, now);
+        Assert.False(policy.MayRetainContent);
+        Assert.Equal(now, policy.ContextExpiry(now));
+
+        var log = new AuditLog(Guid.NewGuid(), "action", "resource", "id", "actor", "Success", "trace", now, null);
+        Assert.True(log.VerifyIntegrity());
+        log.RetainUntil = now.AddDays(-1);
+        Assert.True(log.CanDelete(now));
+        log.LegalHold = true;
+        Assert.False(log.CanDelete(now));
+    }
+
+    [Fact]
+    public void SuccessfulCallsRemainSuccessfulUnlessARealFailureExists()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var success = new CallRecord(Guid.NewGuid(), "trace-success", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+        success.SetFailure(null, "none", 0, 0, false, false);
+        Assert.True(success.Success);
+        Assert.Null(success.ErrorCode);
+        Assert.Null(success.ErrorCategory);
+
+        var upstreamError = new CallRecord(Guid.NewGuid(), "trace-error", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+        upstreamError.SetFailure("upstream_error", "Upstream", 0, 0, false, false);
+        Assert.False(upstreamError.Success);
+
+        var timeout = new CallRecord(Guid.NewGuid(), "trace-timeout", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+        timeout.SetFailure("none", null, 0, 0, true, false);
+        Assert.False(timeout.Success);
+        Assert.True(timeout.TimedOut);
+
+        var httpFailure = new CallRecord(Guid.NewGuid(), "trace-http", ModelProtocol.OpenAiCompletions, "model", 500, now, now);
+        httpFailure.SetFailure(null, null, 0, 0, false, false);
+        Assert.False(httpFailure.Success);
+    }
+
+    [Fact]
+    public void FileMetadataRejectsCredentialsAndInvalidHashes()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("content"u8.ToArray())).ToLowerInvariant();
+        var file = new Anex.Domain.Gateway.FileRecord(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null,
+            Guid.NewGuid(), Guid.NewGuid(), "supplier-file", "input.jsonl", "application/jsonl", 7, hash, "batch", "{}", now);
+        file.MarkProcessing();
+        file.MarkProcessed(now.AddDays(1));
+        Assert.Equal("Processed", file.Status);
+        Assert.Throws<ArgumentException>(() => new Anex.Domain.Gateway.FileRecord(Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), "supplier-file", "input.jsonl", "application/jsonl", 7,
+            "invalid", "batch", "{}", now));
+        Assert.Throws<ArgumentException>(() => new Anex.Domain.Gateway.FileRecord(Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), "supplier-file", "input.jsonl", "application/jsonl", 7,
+            hash, "batch", "{\"accessToken\":\"secret\"}", now));
+    }
+
+    [Fact]
+    public void QuotaRejectsByDefaultAndNotifyAllowRequiresExplicitConfiguration()
+    {
+        var quota = new Quota(Guid.NewGuid(), "requests", QuotaDimension.Requests, QuotaPeriod.Day, 10, null, null, null, null);
+        Assert.False(quota.CanProceed(10, 1));
+
+        quota.ConfigureRates(0, 0, 0, 0, OverQuotaPolicy.NotifyAndAllow, false);
+        Assert.False(quota.CanProceed(10, 1));
+        quota.ConfigureRates(0, 0, 0, 0, OverQuotaPolicy.NotifyAndAllow, true);
+        Assert.True(quota.CanProceed(10, 1));
+    }
+
+    [Fact]
+    public void AuditChecksumIncludesFinalOrganizationAssignment()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var log = new AuditLog(Guid.NewGuid(), "action", "resource", "id", "actor", "Success", "trace", now, null);
+        var before = log.Checksum;
+        var organizationId = Guid.NewGuid().ToString();
+        log.SetOrganization(organizationId);
+        Assert.True(log.VerifyIntegrity());
+        Assert.NotEqual(before, log.Checksum);
+    }
+
+    [Fact]
+    public void SecurityContextWithoutRetentionIsNotImmediatelyDeletable()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var securityEvent = new SecurityEvent(Guid.NewGuid(), "test", SecurityRisk.Low, null, null,
+            Guid.NewGuid(), "trace", now);
+        Assert.False(securityEvent.CanDelete(now.AddYears(1)));
+        securityEvent.SetContext(null, null, now.AddDays(30));
+        Assert.False(securityEvent.CanDelete(now));
+        Assert.True(securityEvent.CanDelete(now.AddDays(31)));
+    }
+
+    [Fact]
+    public void AuthorizationRequestCannotBeConsumedTwice()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var request = new Anex.Domain.Iam.AuthorizationRequest(Guid.NewGuid(), "client", "device", "http://localhost/callback",
+            "challenge", "S256", "openid", now.AddMinutes(5), "protected", "nonce", true);
+        request.AttachDeviceCode("hash");
+        request.Complete(now);
+        Assert.Throws<InvalidOperationException>(() => request.Complete(now));
+    }
+
+    [Fact]
+    public void RolePresetsKeepEmployeeWorkloadAndReadOnlyRolesFreeOfManagementPermissions()
+    {
+        foreach (var preset in new[] { Permissions.Employee, Permissions.WorkloadOwner, Permissions.Finance, Permissions.ReadOnlyAuditor })
+        {
+            Assert.DoesNotContain(preset, permission => permission.EndsWith(":manage", StringComparison.Ordinal) ||
+                permission == Permissions.SessionRevoke || permission == Permissions.PermissionManage);
+        }
+
+        Assert.Contains(Permissions.NodeAdmin, permission => permission == Permissions.UserManage);
+        Assert.Contains(Permissions.NodeAdmin, permission => permission == Permissions.QuotaManage);
+        Assert.DoesNotContain(Permissions.SecurityAuditor, permission => permission == Permissions.SecurityManage);
+        Assert.Contains(Permissions.Finance, permission => permission == Permissions.CostRead);
+    }
+
+    [Fact]
+    public void AlertLifecycleRequiresResolutionBeforeClose()
+    {
+        var alert = new AlertEvent(Guid.NewGuid(), Guid.NewGuid(), "title", AlertCategory.Model, AlertSeverity.Warning,
+            null, null, DateTimeOffset.UtcNow);
+        Assert.Throws<InvalidOperationException>(() => alert.Close(DateTimeOffset.UtcNow));
+        alert.Acknowledge("admin", DateTimeOffset.UtcNow);
+        Assert.Equal(AlertStatus.Acknowledged, alert.Status);
+        alert.Resolve("fixed", DateTimeOffset.UtcNow);
+        alert.Close(DateTimeOffset.UtcNow);
+        Assert.Equal(AlertStatus.Closed, alert.Status);
+    }
+}

@@ -1,0 +1,151 @@
+// Copyright (c) 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using Anex.Domain.Iam;
+
+namespace Anex.Domain.Catalog;
+
+public sealed class PersonalSupplier : AggregateRoot
+{
+    public PersonalSupplier(Guid id, Guid employeeId, string name, ModelProtocol protocol, Uri endpoint,
+        string authenticationMode, string encryptedSecret, bool isEnterpriseDefault = false) : base(id)
+    {
+        EmployeeId = employeeId;
+        Name = Require(name, nameof(name));
+        Protocol = protocol;
+        Endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
+        AuthenticationMode = authenticationMode;
+        EncryptedSecret = encryptedSecret;
+        IsEnterpriseDefault = isEnterpriseDefault;
+        Status = EntityStatus.Enabled;
+        Healthy = true;
+        UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    private PersonalSupplier() : base(Guid.NewGuid()) { }
+
+    public Guid EmployeeId { get; private set; }
+    public string Name { get; private set; } = string.Empty;
+    public ModelProtocol Protocol { get; private set; }
+    public Uri Endpoint { get; private set; } = null!;
+    public string? Region { get; private set; }
+    public string AuthenticationMode { get; private set; } = string.Empty;
+    public string EncryptedSecret { get; private set; } = string.Empty;
+    public bool IsEnterpriseDefault { get; private set; }
+    public bool PolicyConfirmed { get; private set; }
+    public bool ZeroDataRetention { get; private set; }
+    public EntityStatus Status { get; private set; }
+    public bool Healthy { get; private set; }
+    public double AverageLatencyMs { get; private set; }
+    public DateTimeOffset UpdatedAt { get; private set; }
+    public DateTimeOffset? LastCheckedAt { get; private set; }
+    public User? Employee { get; private set; }
+    public ICollection<PersonalModelOffer> Models { get; private set; } = [];
+
+    public bool CanDelete(DateTimeOffset now, int activeRouteCount)
+    {
+        if (IsEnterpriseDefault || activeRouteCount > 0)
+        {
+            return false;
+        }
+
+        return Status == EntityStatus.Disabled || Status == EntityStatus.Enabled;
+    }
+
+    public void UpdateConnection(string name, Uri endpoint, string authenticationMode, string? region,
+        EntityStatus status, bool policyConfirmed, DateTimeOffset now)
+    {
+        Name = Require(name, nameof(name));
+        Endpoint = endpoint;
+        Region = region;
+        AuthenticationMode = authenticationMode;
+        PolicyConfirmed = policyConfirmed;
+        Status = status;
+        UpdatedAt = now;
+    }
+
+    public void ReplaceModels()
+    {
+        Models.Clear();
+    }
+
+    public void ReplaceCredential(string encryptedSecret, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(encryptedSecret))
+        {
+            throw new ArgumentException("A credential is required.", nameof(encryptedSecret));
+        }
+
+        EncryptedSecret = encryptedSecret;
+        UpdatedAt = now;
+    }
+
+    public void ConfirmPolicy(bool zeroDataRetention, DateTimeOffset now)
+    {
+        PolicyConfirmed = true;
+        ZeroDataRetention = zeroDataRetention;
+        UpdatedAt = now;
+    }
+
+    public void AddModel(string modelName, string upstreamModelId, decimal? inputPrice, decimal? outputPrice,
+        string currency, int contextLength)
+    {
+        if (string.IsNullOrWhiteSpace(modelName))
+        {
+            throw new ArgumentException("A personal model name is required.", nameof(modelName));
+        }
+
+        Models.Add(new PersonalModelOffer
+        {
+            Id = Guid.NewGuid(),
+            SupplierId = Id,
+            ModelName = modelName,
+            UpstreamModelId = upstreamModelId,
+            InputPricePerMillion = inputPrice,
+            OutputPricePerMillion = outputPrice,
+            Currency = currency,
+            ContextLength = contextLength
+        });
+    }
+
+    public void Disable(DateTimeOffset now)
+    {
+        Status = EntityStatus.Disabled;
+        UpdatedAt = now;
+    }
+
+    public void SetHealth(bool healthy, double latency, DateTimeOffset now)
+    {
+        Healthy = healthy;
+        AverageLatencyMs = Math.Max(0, latency);
+        LastCheckedAt = now;
+    }
+
+    private static string Require(string value, string parameter) =>
+        string.IsNullOrWhiteSpace(value)
+            ? throw new ArgumentException("Personal supplier identity is required.", parameter)
+            : value.Trim();
+}
+
+public sealed class PersonalModelOffer
+{
+    public Guid Id { get; set; }
+    public Guid SupplierId { get; set; }
+    public string ModelName { get; set; } = string.Empty;
+    public string UpstreamModelId { get; set; } = string.Empty;
+    public decimal? InputPricePerMillion { get; set; }
+    public decimal? OutputPricePerMillion { get; set; }
+    public string Currency { get; set; } = "CNY";
+    public int ContextLength { get; set; }
+    public EntityStatus Status { get; set; } = EntityStatus.Enabled;
+}

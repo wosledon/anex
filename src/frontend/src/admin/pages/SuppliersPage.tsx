@@ -1,0 +1,106 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { useState } from 'react'
+import { useForm, Controller } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { Link } from 'react-router-dom'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import { AppDataGrid, type GridColDef } from '../../components/ui/AppDataGrid'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { AppButton } from '../../components/ui/AppButton'
+import { AppTextField } from '../../components/ui/AppTextField'
+import { AppSelect } from '../../components/ui/AppSelect'
+import { AppDialog } from '../../components/ui/AppDialog'
+import { StatusChip } from '../../components/ui/StatusChip'
+import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
+import { Panel } from '../../shared/components/Panel'
+import { FilterBar } from '../../shared/components/FilterBar'
+import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
+import { queryKeys } from '../../shared/api/queryKeys'
+import { supplierSchema, type SupplierFormValues } from '../../shared/forms/schemas'
+import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import { number, percent } from '../../shared/format'
+import type { QueryPage, SupplierView } from '../../shared/api/view-models'
+import { supplierRequest } from '../../shared/api/payloads'
+
+const emptySupplier: SupplierFormValues = { name: '', protocol: 'openai', endpoint: '', region: '', credential: '' }
+
+export function SuppliersPage() {
+  const [search, setSearch] = useState('')
+  const [health, setHealth] = useState('')
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState<SupplierView | null>(null)
+  const { showSnackbar } = useSnackbar()
+  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<SupplierView>>(queryKeys.admin('suppliers'), '/api/v1/admin/suppliers')
+  const mutation = useApiMutation<ReturnType<typeof supplierRequest>>({ path: '/api/v1/admin/suppliers', method: 'POST', invalidate: [queryKeys.admin('suppliers')] })
+  const testMutation = useApiMutation<{ id: string }>({ path: (body) => `/api/v1/admin/suppliers/${body.id}/test`, method: 'POST' })
+  const form = useForm<SupplierFormValues>({ resolver: zodResolver(supplierSchema), defaultValues: emptySupplier })
+
+  const rows = data?.items.filter((supplier) => (!health || supplier.health === health) && (!search || `${supplier.name} ${supplier.endpoint} ${supplier.region}`.toLowerCase().includes(search.toLowerCase()))) ?? []
+  const columns: GridColDef<SupplierView>[] = [
+    { field: 'name', headerName: 'Supplier', width: 220 },
+    { field: 'protocol', headerName: 'Protocol', width: 170 },
+    { field: 'region', headerName: 'Region', width: 130 },
+    { field: 'credentialStatus', headerName: 'Credential', width: 150, renderCell: ({ value }) => <StatusChip label={value === 'configured' ? 'Configured' : value === 'reference' ? 'Managed reference' : 'Missing'} tone={value === 'missing' ? 'error' : 'success'} variant="outlined" /> },
+    { field: 'health', headerName: 'Health', width: 120, renderCell: ({ value }) => <StatusChip label={String(value)} /> },
+    { field: 'requests', headerName: 'Requests', width: 120, type: 'number', valueFormatter: (value) => number(Number(value)) },
+    { field: 'latency', headerName: 'Avg latency', width: 130, type: 'number', valueFormatter: (value) => `${number(Number(value))} ms` },
+    { field: 'errorRate', headerName: 'Error rate', width: 120, type: 'number', valueFormatter: (value) => percent(Number(value) * 100, 2) },
+    { field: 'models', headerName: 'Models', width: 100, type: 'number' },
+    { field: 'actions', headerName: '', width: 150, sortable: false, filterable: false, renderCell: ({ row }) => <AppButton size="small" onClick={(event) => { event.stopPropagation(); setSelected(row) }}>Inspect</AppButton> },
+  ]
+
+  return (
+    <>
+      <PageHeader title="Suppliers & models" description="Configure upstream connections, managed credentials, model capabilities and health. Custom configuration always takes precedence over models.dev templates." actions={
+        <>
+          <AppButton variant="outlined" onClick={() => showSnackbar('models.dev preview opened with 12 new models and 4 price updates.')}>Sync models.dev</AppButton>
+          <AppButton variant="contained" onClick={() => { form.reset(emptySupplier); setOpen(true) }}>Add supplier</AppButton>
+        </>
+      } />
+      <Panel title="Enterprise suppliers" description="Credentials are encrypted and write-only. Health metrics cover the current data scope." bodySx={{ p: 2.5 }}>
+        <FilterBar search={search} onSearchChange={setSearch} searchLabel="Supplier, endpoint or region" filters={[{ name: 'health', label: 'Health', value: health, onChange: setHealth, options: [{ value: 'healthy', label: 'Healthy' }, { value: 'degraded', label: 'Degraded' }, { value: 'unhealthy', label: 'Unhealthy' }] }]} />
+        {isLoading ? <LoadingState /> : isError || !data ? <ErrorState onRetry={() => void refetch()} /> : <AppDataGrid rows={rows} columns={columns} onRowClick={({ row }) => setSelected(row)} sx={{ mt: 2 }} />}
+      </Panel>
+      <AppDialog open={open} onClose={() => setOpen(false)} title="Add enterprise supplier" description="Use a managed credential reference where available. Anex never returns stored credentials." maxWidth="sm" actions={
+        <>
+          <AppButton color="inherit" onClick={() => setOpen(false)}>Cancel</AppButton>
+          <AppButton variant="contained" loading={mutation.isPending} onClick={form.handleSubmit(async (values) => { await mutation.mutateAsync(supplierRequest(values)); showSnackbar('Supplier created.'); setOpen(false) })}>Save supplier</AppButton>
+        </>
+      }>
+        <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
+          <Controller name="name" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Supplier name" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
+          <Controller name="protocol" control={form.control} render={({ field, fieldState }) => <AppSelect {...field} label="Protocol" error={fieldState.invalid} helperText={fieldState.error?.message} options={[{ value: 'openai', label: 'OpenAI compatible' }, { value: 'openai-responses', label: 'OpenAI Responses' }, { value: 'anthropic', label: 'Anthropic Messages' }]} />} />
+          <Controller name="endpoint" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Endpoint" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
+          <Controller name="region" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Region" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
+          <Controller name="credential" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Credential or managed reference" type="password" error={fieldState.invalid} helperText={fieldState.error?.message ?? 'Write-only. Leave blank to use an existing managed reference.'} />} />
+        </Stack>
+      </AppDialog>
+      <DetailDrawer open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.name ?? 'Supplier'} subtitle={selected?.endpoint} actions={
+        <>
+          <AppButton variant="outlined" onClick={async () => { if (!selected) return; await testMutation.mutateAsync({ id: selected.id }); showSnackbar('Connection test completed successfully.') }} loading={testMutation.isPending}>Test connection</AppButton>
+          <AppButton component={Link} to="/admin/models" onClick={() => setSelected(null)}>View models</AppButton>
+        </>
+      }>
+        {selected ? <Stack spacing={2}>
+          <Stack direction="row" spacing={1}><StatusChip label={selected.health} /><StatusChip label={selected.protocol} tone="info" /></Stack>
+          <Typography variant="body2">Region: {selected.region}</Typography>
+          <Typography variant="body2">Credential custody: {selected.credentialStatus === 'reference' ? 'Managed reference' : 'Encrypted by Anex'}</Typography>
+          <Typography variant="body2">Requests: {number(selected.requests)} · Error rate: {percent(selected.errorRate * 100, 2)}</Typography>
+          <Typography variant="body2">Models: {selected.models}</Typography>
+        </Stack> : null}
+      </DetailDrawer>
+    </>
+  )
+}

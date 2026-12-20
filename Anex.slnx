@@ -1,2 +1,32 @@
+<!-- Modified for the Anex implementation (2026-12-20). -->
 <Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/backend/">
+    <Project Path="src/backend/Anex.Application/Anex.Application.csproj" />
+    <Project Path="src/backend/Anex.Domain/Anex.Domain.csproj" />
+    <Project Path="src/backend/Anex.Gateway/Anex.Gateway.csproj" />
+    <Project Path="src/backend/Anex.Infrastructure/Anex.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/src/client/">
+    <Project Path="src/client/Anex.Cli/Anex.Cli.csproj" />
+    <Project Path="src/client/Anex.Client.Core/Anex.Client.Core.csproj" />
+    <Project Path="src/client/Anex.Desktop/Anex.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/src/shared/">
+    <Project Path="src/shared/Anex.Contracts/Anex.Contracts.csproj" />
+    <Project Path="src/shared/Anex.Core/Anex.Core.csproj" />
+    <Project Path="src/shared/Anex.Protocol/Anex.Protocol.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Anex.Application.Tests/Anex.Application.Tests.csproj" />
+    <Project Path="tests/Anex.Cli.Tests/Anex.Cli.Tests.csproj" />
+    <Project Path="tests/Anex.Client.Core.Tests/Anex.Client.Core.Tests.csproj" />
+    <Project Path="tests/Anex.Contracts.Tests/Anex.Contracts.Tests.csproj" />
+    <Project Path="tests/Anex.Core.Tests/Anex.Core.Tests.csproj" />
+    <Project Path="tests/Anex.Desktop.Tests/Anex.Desktop.Tests.csproj" />
+    <Project Path="tests/Anex.Domain.Tests/Anex.Domain.Tests.csproj" />
+    <Project Path="tests/Anex.Gateway.Tests/Anex.Gateway.Tests.csproj" />
+    <Project Path="tests/Anex.Infrastructure.Tests/Anex.Infrastructure.Tests.csproj" />
+    <Project Path="tests/Anex.Protocol.Tests/Anex.Protocol.Tests.csproj" />
+  </Folder>
 </Solution>

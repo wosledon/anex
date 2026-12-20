@@ -1,0 +1,79 @@
+# Copyright 2026 Anex contributors
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+# http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: ${ANEX_COMPOSE_PROJECT_NAME:-anex}
+
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${ANEX_PUBLIC_API_BASE_URL:-}
+        VITE_API_MODE: ${ANEX_FRONTEND_API_MODE:-live}
+        VITE_OIDC_CLIENT_ID: ${ANEX_FRONTEND_OIDC_CLIENT_ID:-anex-web}
+        VITE_OIDC_REDIRECT_URI: ${ANEX_AUTH_REDIRECT_URI:-}
+        VITE_SIGNALR_URL: ${ANEX_SIGNALR_URL:-/api/v1/realtime/dashboard}
+        VITE_ENABLE_DEVELOPMENT_LOGIN: ${ANEX_ENABLE_DEVELOPMENT_LOGIN:-false}
+    image: ${ANEX_IMAGE:-anex-gateway:local}
+    restart: unless-stopped
+    init: true
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ANEX_ENVIRONMENT:-Production}
+      ASPNETCORE_URLS: http://+:8080
+      HostOptions__ShutdownTimeout: 00:00:30
+      Database__Provider: ${ANEX_DATABASE_PROVIDER:-Sqlite}
+      Database__ConnectionString: ${ANEX_DATABASE_CONNECTION_STRING:-Data Source=/data/anex.db}
+      Database__AutoMigrate: ${ANEX_DATABASE_AUTO_MIGRATE:-true}
+      Database__SeedDevelopmentData: ${ANEX_SEED_DEVELOPMENT_DATA:-false}
+      Security__DataProtectionKeysDirectory: /data/keys
+      Auth__Issuer: ${ANEX_AUTH_ISSUER:-http://127.0.0.1:8080}
+      Auth__Authority: ${ANEX_AUTH_AUTHORITY:-}
+      Auth__ClientId: ${ANEX_AUTH_CLIENT_ID:-anex-web}
+      Auth__ClientSecret: ${ANEX_AUTH_CLIENT_SECRET:-}
+      Auth__DevelopmentIdentitiesEnabled: ${ANEX_DEVELOPMENT_IDENTITIES_ENABLED:-false}
+      Auth__AllowedRedirectUris__0: ${ANEX_AUTH_REDIRECT_URI:-http://127.0.0.1:8080/auth/callback}
+      Cors__AllowedOrigins__0: ${ANEX_CORS_ORIGIN:-http://127.0.0.1:8080}
+      Observability__Enabled: ${ANEX_OBSERVABILITY_ENABLED:-false}
+      Observability__OtlpEndpoint: ${ANEX_OBSERVABILITY_OTLP_ENDPOINT:-}
+      Logging__LogLevel__Default: ${ANEX_LOG_LEVEL:-Information}
+    ports:
+      - "${ANEX_BIND_ADDRESS:-127.0.0.1}:${ANEX_HTTP_PORT:-8080}:8080"
+    volumes:
+      - anex-data:/data
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "4", "http://127.0.0.1:8080${ANEX_HEALTHCHECK_PATH:-/health/live}"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  postgres:
+    image: postgres:17-alpine
+    profiles: [postgres]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-anex}
+      POSTGRES_USER: ${POSTGRES_USER:-anex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - anex-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  anex-data:
+  anex-postgres-data:

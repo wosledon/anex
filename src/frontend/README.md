@@ -1,0 +1,58 @@
+# Anex React frontend
+
+Updated for the Anex enterprise AI operations console. This package contains the single React application, shared design system, admin and employee route trees, unit tests, and Playwright flows.
+
+## Run locally
+
+```powershell
+npm install
+npm run dev
+```
+
+The default configuration uses local mock data so the complete UI can be explored without a backend. Choose either demo entry point on `/login`.
+
+## Connect a deployment
+
+1. Copy `.env.example` to `.env.local`.
+2. Set `VITE_API_MODE=live` and `VITE_API_BASE_URL` to the gateway origin.
+3. Configure `VITE_OIDC_CLIENT_ID` and `VITE_OIDC_REDIRECT_URI`. The Anex-mediated flow resolves the authority from `VITE_API_BASE_URL`.
+4. Optionally set `VITE_SIGNALR_URL`; live mode otherwise derives `{VITE_API_BASE_URL}/api/v1/realtime/dashboard`.
+5. Enable `VITE_ENABLE_DEVELOPMENT_LOGIN=true` only for local Development environments.
+6. Regenerate the TypeScript contract after backend OpenAPI changes:
+
+```powershell
+npm run generate:api
+```
+
+`src/shared/api-schema.ts` is generated from the backend OpenAPI document. API access is isolated in `src/shared/api/client.ts`; `live-adapter.ts` maps backend wire responses into frontend view models, and `payloads.ts` builds generated request DTOs. Because current controllers return anonymous `ActionResult` responses, response-only wire shapes remain structural in the adapter until the backend adds `ProducesResponseType` metadata.
+
+Web sign-in starts at `/api/v1/auth/authorize`, completes at `/api/v1/auth/callback`, and loads `/oauth/userinfo` plus `/api/v1/me/permissions`. Local Development can use `/api/v1/auth/development/login`. Refresh uses the HttpOnly `anex_refresh` cookie at `/api/v1/auth/token/refresh`; sign-out uses `/api/v1/auth/logout`. SignalR listeners use the backend's camelCase event names.
+
+## Validate
+
+```powershell
+npm run lint
+npm run typecheck
+npm run test
+npm run build
+npm run e2e
+```
+
+Playwright starts Vite on `127.0.0.1:4173` in internal mock mode. It does not require an external IdP, database, model upstream, or running backend.
+
+## Structure
+
+- `src/components/ui`: the only base UI control source.
+- `src/theme`: palette, typography, shape, and base control appearance.
+- `src/shared/api`: API client, query keys, mock fixtures, and view models.
+- `src/shared/dag`: reusable SVG DAG layout and renderer.
+- `src/shared/forms`: Zod form schemas.
+- `src/admin/pages`: all authoritative admin pages and subpages.
+- `src/employee/pages`: all employee pages with self-scoped data boundaries.
+- `tests/e2e`: login, admin overview/calls/routing, and employee model/route/supplier/usage flows inside this package.
+
+## Localization
+
+The shared layout includes a persistent English / 简体中文 switch. Navigation, page and panel titles, common actions, form labels, table headers, feedback text, and common validation messages are localized. API paths, protocol names, model codes, Trace IDs, status enums, code samples, and other deliberately technical strings remain in English.
+
+Anex is licensed under Apache License 2.0.

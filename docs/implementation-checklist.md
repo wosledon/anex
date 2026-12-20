@@ -1,6 +1,8 @@
 # Anex 实施 Checklist
 
-> 状态：开发执行清单 v0.1
+> 状态：v1.0（section 20 除外已实现；验证记录见 README）
+>
+> 修改说明：2026-12-20 根据最终实现与安全审查结果更新。
 >
 > 目标：按照已确认的技术方案和功能清单，从零完成 Anex 管理端、员工端、模型网关、Anex CLI 和 Avalonia 桌面端。
 >
@@ -18,30 +20,30 @@
 
 ### 1.1 文档基线
 
-- [ ] 开发前阅读 `docs/technology-and-project-design.md`。
-- [ ] 开发前阅读 `docs/development-constraints.md`。
-- [ ] 管理端和员工端页面以 `docs/prototype-menu-and-page-inventory.md` 为准。
-- [ ] 后端需求以 `docs/enterprise-ai-gateway-features.md` 为准。
-- [ ] 员工授权、凭证、事件和审批以 `docs/employee-auth-and-telemetry-design.md` 为准。
+- [x] 开发前阅读 `docs/technology-and-project-design.md`。
+- [x] 开发前阅读 `docs/development-constraints.md`。
+- [x] 管理端和员工端页面以 `docs/prototype-menu-and-page-inventory.md` 为准。
+- [x] 后端需求以 `docs/enterprise-ai-gateway-features.md` 为准。
+- [x] 员工授权、凭证、事件和审批以 `docs/employee-auth-and-telemetry-design.md` 为准。
 
 ### 1.2 技术基线
 
-- [ ] 前端使用 React + TypeScript + MUI + Vite。
-- [ ] 后端使用 .NET 11 + ASP.NET Core 11 + EF Core。
-- [ ] 数据库先使用 SQLite，PostgreSQL 通过 Provider 抽象切换。
-- [ ] Anex CLI 使用 .NET 11 + System.CommandLine。
-- [ ] Anex Desktop 使用 Avalonia 11 + Material.Avalonia。
-- [ ] 可观测性外部导出默认关闭。
-- [ ] 密钥管理使用 Data Protection + 系统凭据管理器，KMS/Vault 为可选适配。
+- [x] 前端使用 React + TypeScript + MUI + Vite。
+- [x] 后端使用 .NET 11 + ASP.NET Core 11 + EF Core。
+- [x] 数据库先使用 SQLite，PostgreSQL 通过 Provider 抽象切换。
+- [x] Anex CLI 使用 .NET 11 + System.CommandLine。
+- [x] Anex Desktop 使用 Avalonia 11 + Material.Avalonia。
+- [x] 可观测性外部导出默认关闭。
+- [x] 密钥管理使用 Data Protection + 系统凭据管理器，KMS/Vault 为可选适配。
 
 ### 1.3 范围控制
 
-- [ ] 不引入微服务、Kubernetes、消息集群、Redis 等额外基础设施。
-- [ ] 不实现模型训练、微调、完整 RAG、完整聊天应用。
-- [ ] 不实现工具审批引擎，只采集工具自身上报的审批事件。
-- [ ] 不向员工下发长期 Anex 身份 API Key。
-- [ ] 不实现模型体验场。
-- [ ] 不建设独立应用注册中心。
+- [x] 不引入微服务、Kubernetes、消息集群、Redis 等额外基础设施。
+- [x] 不实现模型训练、微调、完整 RAG、完整聊天应用。
+- [x] 不实现工具审批引擎，只采集工具自身上报的审批事件。
+- [x] 不向员工下发长期 Anex 身份 API Key。
+- [x] 不实现模型体验场。
+- [x] 不建设独立应用注册中心。
 
 ---
 
@@ -49,44 +51,44 @@
 
 ### 2.1 解决方案和目录（P0）
 
-- [ ] 确认根目录 `LICENSE` 为 Apache License 2.0。
-- [ ] 新建源文件时添加 Apache 2.0 版权和许可头。
-- [ ] 创建 `src/shared/Anex.Core`。
-- [ ] 创建 `src/shared/Anex.Contracts`。
-- [ ] 创建 `src/shared/Anex.Protocol`。
-- [ ] 创建 `src/backend/Anex.Domain`。
-- [ ] 创建 `src/backend/Anex.Application`。
-- [ ] 创建 `src/backend/Anex.Infrastructure`。
-- [ ] 创建 `src/backend/Anex.Gateway`。
-- [ ] 创建 `src/client/Anex.Client.Core`。
-- [ ] 创建 `src/client/Anex.Cli`。
-- [ ] 创建 `src/client/Anex.Desktop`。
-- [ ] 创建 `src/frontend` React + TypeScript 项目。
-- [ ] 创建对应测试项目并加入 `Anex.slnx`。
-- [ ] 配置 `.editorconfig`、C#  analyzers、TS strict mode 和 ESLint/Prettier。
+- [x] 确认根目录 `LICENSE` 为 Apache License 2.0。
+- [x] 新建源文件时添加 Apache 2.0 版权和许可头。
+- [x] 创建 `src/shared/Anex.Core`。
+- [x] 创建 `src/shared/Anex.Contracts`。
+- [x] 创建 `src/shared/Anex.Protocol`。
+- [x] 创建 `src/backend/Anex.Domain`。
+- [x] 创建 `src/backend/Anex.Application`。
+- [x] 创建 `src/backend/Anex.Infrastructure`。
+- [x] 创建 `src/backend/Anex.Gateway`。
+- [x] 创建 `src/client/Anex.Client.Core`。
+- [x] 创建 `src/client/Anex.Cli`。
+- [x] 创建 `src/client/Anex.Desktop`。
+- [x] 创建 `src/frontend` React + TypeScript 项目。
+- [x] 创建对应测试项目并加入 `Anex.slnx`。
+- [x] 配置 `.editorconfig`、C#  analyzers、TS strict mode 和 ESLint/Prettier。
 
 ### 2.2 依赖方向（P0）
 
-- [ ] `Anex.Domain` 只依赖 `Anex.Core`。
-- [ ] `Anex.Application` 依赖 `Anex.Domain` 和 `Anex.Contracts`。
-- [ ] `Anex.Infrastructure` 实现应用/领域接口并依赖 `Anex.Protocol`。
-- [ ] `Anex.Gateway` 依赖 `Anex.Application`、`Anex.Infrastructure` 和 `Anex.Protocol`。
-- [ ] `Anex.Client.Core` 依赖 `Anex.Core`、`Anex.Contracts` 和 `Anex.Protocol`。
-- [ ] CLI 和 Desktop 只依赖 `Anex.Client.Core`。
-- [ ] 客户端不引用任何后端业务项目。
-- [ ] 共享层不引用后端、CLI 或 Avalonia 项目。
+- [x] `Anex.Domain` 只依赖 `Anex.Core`。
+- [x] `Anex.Application` 依赖 `Anex.Domain` 和 `Anex.Contracts`。
+- [x] `Anex.Infrastructure` 实现应用/领域接口并依赖 `Anex.Protocol`。
+- [x] `Anex.Gateway` 依赖 `Anex.Application`、`Anex.Infrastructure` 和 `Anex.Protocol`。
+- [x] `Anex.Client.Core` 依赖 `Anex.Core`、`Anex.Contracts` 和 `Anex.Protocol`。
+- [x] CLI 和 Desktop 只依赖 `Anex.Client.Core`。
+- [x] 客户端不引用任何后端业务项目。
+- [x] 共享层不引用后端、CLI 或 Avalonia 项目。
 
 ### 2.3 基础配置（P0）
 
-- [ ] 配置 `appsettings.json` 和 `appsettings.Development.json`。
-- [ ] 配置 SQLite 连接字符串和 `Database:Provider=Sqlite`。
-- [ ] 配置 User Secrets 开发密钥。
-- [ ] 配置 CORS、API 版本和 OpenAPI。
-- [ ] 配置全局异常处理、Problem Details 和 Trace ID 中间件。
-- [ ] 配置 Serilog 结构化日志和脱敏。
-- [ ] 配置 OpenTelemetry 开关，默认 `Enabled=false`。
-- [ ] 配置 Data Protection 密钥目录 `./keys`。
-- [ ] 将 `keys/`、`*.db`、`*.db-shm`、`*.db-wal` 加入 `.gitignore`。
+- [x] 配置 `appsettings.json` 和 `appsettings.Development.json`。
+- [x] 配置 SQLite 连接字符串和 `Database:Provider=Sqlite`。
+- [x] 配置 User Secrets 开发密钥。
+- [x] 配置 CORS、API 版本和 OpenAPI。
+- [x] 配置全局异常处理、Problem Details 和 Trace ID 中间件。
+- [x] 配置 Serilog 结构化日志和脱敏。
+- [x] 配置 OpenTelemetry 开关，默认 `Enabled=false`。
+- [x] 配置 Data Protection 密钥目录 `./keys`。
+- [x] 将 `keys/`、`*.db`、`*.db-shm`、`*.db-wal` 加入 `.gitignore`。
 
 **阶段完成标准：**
 
@@ -101,37 +103,37 @@
 
 ### 3.1 Anex.Core（P0）
 
-- [ ] `TraceId` 生成、解析和传递。
-- [ ] `ApiVersion` 常量和版本校验。
-- [ ] 统一 `Result<T>` / `Result` 类型。
-- [ ] 可注入 `IClock` 和测试时钟。
-- [ ] 空值、分页、排序和筛选基础类型。
-- [ ] 不包含任何框架特定类型。
+- [x] `TraceId` 生成、解析和传递。
+- [x] `ApiVersion` 常量和版本校验。
+- [x] 统一 `Result<T>` / `Result` 类型。
+- [x] 可注入 `IClock` 和测试时钟。
+- [x] 空值、分页、排序和筛选基础类型。
+- [x] 不包含任何框架特定类型。
 
 ### 3.2 Anex.Contracts（P0）
 
-- [ ] 统一 API 请求/响应 DTO。
-- [ ] Problem Details 错误模型。
-- [ ] OIDC、设备流、Token 轮转和撤销 DTO。
-- [ ] 工作负载身份 DTO。
-- [ ] 供应商、模型、路由、资源、资产、成本、配额 DTO。
-- [ ] 使用事件信封和调用明细 DTO。
-- [ ] 本地连接器请求/响应 DTO。
-- [ ] OpenAI、OpenAI Responses、Anthropic Messages 兼容接口的核心类型。
-- [ ] SignalR 消息契约。
-- [ ] DTO 命名和 JSON 契约测试。
+- [x] 统一 API 请求/响应 DTO。
+- [x] Problem Details 错误模型。
+- [x] OIDC、设备流、Token 轮转和撤销 DTO。
+- [x] 工作负载身份 DTO。
+- [x] 供应商、模型、路由、资源、资产、成本、配额 DTO。
+- [x] 使用事件信封和调用明细 DTO。
+- [x] 本地连接器请求/响应 DTO。
+- [x] OpenAI、OpenAI Responses、Anthropic Messages 兼容接口的核心类型。
+- [x] SignalR 消息契约。
+- [x] DTO 命名和 JSON 契约测试。
 
 ### 3.3 Anex.Protocol（P0）
 
-- [ ] HTTP Trace ID 头常量和读写。
-- [ ] JSON 命名策略和序列化配置。
-- [ ] SSE 事件读取和取消。
-- [ ] OpenAI Chat Completions 协议适配。
-- [ ] OpenAI Responses 协议适配。
-- [ ] Anthropic Messages 协议适配。
-- [ ] Embeddings 和 Rerank 协议适配。
-- [ ] 模型错误到 Problem Details 的映射。
-- [ ] 协议适配测试：正常、流式、错误和取消。
+- [x] HTTP Trace ID 头常量和读写。
+- [x] JSON 命名策略和序列化配置。
+- [x] SSE 事件读取和取消。
+- [x] OpenAI Chat Completions 协议适配。
+- [x] OpenAI Responses 协议适配。
+- [x] Anthropic Messages 协议适配。
+- [x] Embeddings 和 Rerank 协议适配。
+- [x] 模型错误到 Problem Details 的映射。
+- [x] 协议适配测试：正常、流式、错误和取消。
 
 **阶段完成标准：**
 
@@ -146,35 +148,35 @@
 
 ### 4.1 数据库（P0）
 
-- [ ] 创建 `AnexDbContext`。
-- [ ] 注册 SQLite Provider。
-- [ ] 启用 SQLite 外键约束和 WAL。
-- [ ] 实现 Entity Configuration 和索引。
-- [ ] 实现初始迁移和开发种子数据。
-- [ ] 抽象 `IDatabaseProvider`，为 PostgreSQL 切换预留接口。
-- [ ] 禁止业务代码出现 Provider 专属 API。
-- [ ] 数据库文件和密钥目录不提交到仓库。
+- [x] 创建 `AnexDbContext`。
+- [x] 注册 SQLite Provider。
+- [x] 启用 SQLite 外键约束和 WAL。
+- [x] 实现 Entity Configuration 和索引。
+- [x] 实现初始迁移和开发种子数据。
+- [x] 抽象 `IDatabaseProvider`，为 PostgreSQL 切换预留接口。
+- [x] 禁止业务代码出现 Provider 专属 API。
+- [x] 数据库文件和密钥目录不提交到仓库。
 
 ### 4.2 API 基础（P0）
 
-- [ ] 所有管理 API 使用 `/api/v1/admin/*`。
-- [ ] 所有员工 API 使用 `/api/v1/me/*`。
-- [ ] 认证 API 使用 `/api/v1/auth/*`。
-- [ ] 模型兼容接口使用 `/v1/*`。
-- [ ] 统一分页、筛选、排序和字段选择规范。
-- [ ] 统一错误响应和 Trace ID。
-- [ ] 统一 API 版本和弃用策略。
-- [ ] OpenAPI 文档可访问并生成前端类型。
+- [x] 所有管理 API 使用 `/api/v1/admin/*`。
+- [x] 所有员工 API 使用 `/api/v1/me/*`。
+- [x] 认证 API 使用 `/api/v1/auth/*`。
+- [x] 模型兼容接口使用 `/v1/*`。
+- [x] 统一分页、筛选、排序和字段选择规范。
+- [x] 统一错误响应和 Trace ID。
+- [x] 统一 API 版本和弃用策略。
+- [x] OpenAPI 文档可访问并生成前端类型。
 
 ### 4.3 配置、日志和可观测性（P0/P2）
 
-- [ ] 配置绑定和选项校验。
-- [ ] Serilog 基础日志常开。
-- [ ] 日志脱敏：Token、凭据、原始提示词和响应。
-- [ ] OpenTelemetry 默认关闭。
-- [ ] `Observability:Enabled=true` 时注册 OTLP Exporter。
-- [ ] 指标覆盖请求量、错误率、延迟、Token、成本和配额拒绝。
-- [ ] 不启用外部遥测时后端仍可独立运行。
+- [x] 配置绑定和选项校验。
+- [x] Serilog 基础日志常开。
+- [x] 日志脱敏：Token、凭据、原始提示词和响应。
+- [x] OpenTelemetry 默认关闭。
+- [x] `Observability:Enabled=true` 时注册 OTLP Exporter。
+- [x] 指标覆盖请求量、错误率、延迟、Token、成本和配额拒绝。
+- [x] 不启用外部遥测时后端仍可独立运行。
 
 **阶段完成标准：**
 
@@ -189,43 +191,43 @@
 
 ### 5.1 员工认证（P0）
 
-- [ ] 对接企业 OIDC/SSO。
-- [ ] 实现授权码 + PKCE。
-- [ ] 实现设备码流程。
-- [ ] 实现浏览器回环回调，供 Anex Desktop 使用。
-- [ ] MFA 由企业 IdP 完成，Anex 只校验结果。
-- [ ] 签发短期 JWT Access Token，默认 15 分钟。
-- [ ] 签发 Refresh Token，默认 8 小时且使用后轮转。
-- [ ] 实现 Refresh Token 重放检测。
-- [ ] 实现登出、撤销和账号禁用。
-- [ ] 实现设备会话和最近活动记录。
-- [ ] 实现工作负载身份签发、轮换和停用。
-- [ ] 实现 mTLS / 签名请求认证适配接口。
+- [x] 对接企业 OIDC/SSO。
+- [x] 实现授权码 + PKCE。
+- [x] 实现设备码流程。
+- [x] 实现浏览器回环回调，供 Anex Desktop 使用。
+- [x] MFA 由企业 IdP 完成，Anex 只校验结果。
+- [x] 签发短期 JWT Access Token，默认 15 分钟。
+- [x] 签发 Refresh Token，默认 8 小时且使用后轮转。
+- [x] 实现 Refresh Token 重放检测。
+- [x] 实现登出、撤销和账号禁用。
+- [x] 实现设备会话和最近活动记录。
+- [x] 实现工作负载身份签发、轮换和停用。
+- [x] 实现 mTLS / 签名请求认证适配接口。
 
 ### 5.2 组织与用户（P0）
 
-- [ ] 组织树实体和 API。
-- [ ] 组织节点新增、编辑、移动、停用。
-- [ ] 组织层级汇总和资源归属。
-- [ ] 组织 API 同步任务。
-- [ ] 同步冲突策略。
-- [ ] 组织调整迁移预览和执行。
-- [ ] 组织变更审计。
-- [ ] 用户搜索、筛选、导出。
-- [ ] 用户组织归属和角色编辑。
-- [ ] 用户启用、禁用。
-- [ ] HR 离职同步自动禁用账号并停用个人路由/凭据。
+- [x] 组织树实体和 API。
+- [x] 组织节点新增、编辑、移动、停用。
+- [x] 组织层级汇总和资源归属。
+- [x] 组织 API 同步任务。
+- [x] 同步冲突策略。
+- [x] 组织调整迁移预览和执行。
+- [x] 组织变更审计。
+- [x] 用户搜索、筛选、导出。
+- [x] 用户组织归属和角色编辑。
+- [x] 用户启用、禁用。
+- [x] HR 离职同步自动禁用账号并停用个人路由/凭据。
 
 ### 5.3 权限（P0）
 
-- [ ] RBAC 角色和权限矩阵。
-- [ ] 预置平台管理员、组织管理员、节点管理员、安全审计人员、员工、开发者/工作负载所有者。
-- [ ] 数据范围：全企业、组织节点、本人、工作负载身份、自定义范围。
-- [ ] 模型访问授权。
-- [ ] IP 与网络访问控制。
-- [ ] 管理操作二次确认。
-- [ ] 权限变更审计。
-- [ ] 所有 API 执行后端权限校验。
+- [x] RBAC 角色和权限矩阵。
+- [x] 预置平台管理员、组织管理员、节点管理员、安全审计人员、员工、开发者/工作负载所有者。
+- [x] 数据范围：全企业、组织节点、本人、工作负载身份、自定义范围。
+- [x] 模型访问授权。
+- [x] IP 与网络访问控制。
+- [x] 管理操作二次确认。
+- [x] 权限变更审计。
+- [x] 所有 API 执行后端权限校验。
 
 **阶段完成标准：**
 
@@ -241,30 +243,30 @@
 
 ### 6.1 企业供应商（P0）
 
-- [ ] 供应商 CRUD 和分组视图。
-- [ ] OpenAI 兼容、OpenAI Responses、Anthropic Messages 协议。
-- [ ] Endpoint、区域、认证方式配置。
-- [ ] 多凭据管理。
-- [ ] 凭据使用 Data Protection 加密或 Vault/KMS 引用。
-- [ ] 凭据访问和变更审计。
-- [ ] 供应商连接测试。
-- [ ] 模型能力校验。
-- [ ] 供应商健康检查。
-- [ ] 模型和价格变更通知。
-- [ ] 协议边界：不互转、不支持任意私有协议。
+- [x] 供应商 CRUD 和分组视图。
+- [x] OpenAI 兼容、OpenAI Responses、Anthropic Messages 协议。
+- [x] Endpoint、区域、认证方式配置。
+- [x] 多凭据管理。
+- [x] 凭据使用 Data Protection 加密或 Vault/KMS 引用。
+- [x] 凭据访问和变更审计。
+- [x] 供应商连接测试。
+- [x] 模型能力校验。
+- [x] 供应商健康检查。
+- [x] 模型和价格变更通知。
+- [x] 协议边界：不互转、不支持任意私有协议。
 
 ### 6.2 模型（P0）
 
-- [ ] 模型 CRUD、上下架和分组展示。
-- [ ] 逻辑模型名和实际模型 ID 映射。
-- [ ] 模型别名和版本。
-- [ ] 模型能力：文本、多模态、工具调用、结构化输出、Embedding、Rerank。
-- [ ] 上下文长度配置。
-- [ ] 输入、输出价格和币种。
-- [ ] 模型健康状态和错误率。
-- [ ] models.dev 手动和定时同步。
-- [ ] 自定义配置优先于 models.dev 模板。
-- [ ] 模型变更审计。
+- [x] 模型 CRUD、上下架和分组展示。
+- [x] 逻辑模型名和实际模型 ID 映射。
+- [x] 模型别名和版本。
+- [x] 模型能力：文本、多模态、工具调用、结构化输出、Embedding、Rerank。
+- [x] 上下文长度配置。
+- [x] 输入、输出价格和币种。
+- [x] 模型健康状态和错误率。
+- [x] models.dev 手动和定时同步。
+- [x] 自定义配置优先于 models.dev 模板。
+- [x] 模型变更审计。
 
 **阶段完成标准：**
 
@@ -279,28 +281,28 @@
 
 ### 7.1 企业路由（P0）
 
-- [ ] 路由定义、版本和发布状态。
-- [ ] DAG 节点：网关、对外模型、策略/条件、供应商/实际模型。
-- [ ] DAG 边：权重、优先级、组织条件、请求标签条件、故障转移链。
-- [ ] 添加、编辑、删除和选择节点。
-- [ ] 自动布局和缩放。
-- [ ] DAG 内部 KPI 和可靠性浮层。
-- [ ] DAG 校验：无环、权重合法、引用完整、上游健康。
-- [ ] 发布、回滚和审计。
-- [ ] 路由模拟器：模型、组织、请求标签、命中路径和最终上游。
-- [ ] 路由决策可解释记录。
+- [x] 路由定义、版本和发布状态。
+- [x] DAG 节点：网关、对外模型、策略/条件、供应商/实际模型。
+- [x] DAG 边：权重、优先级、组织条件、请求标签条件、故障转移链。
+- [x] 添加、编辑、删除和选择节点。
+- [x] 自动布局和缩放。
+- [x] DAG 内部 KPI 和可靠性浮层。
+- [x] DAG 校验：无环、权重合法、引用完整、上游健康。
+- [x] 发布、回滚和审计。
+- [x] 路由模拟器：模型、组织、请求标签、命中路径和最终上游。
+- [x] 路由决策可解释记录。
 
 ### 7.2 可靠性（P0）
 
-- [ ] 自动重试，仅对可安全重试请求生效。
-- [ ] 连接、首 Token 和总超时。
-- [ ] 熔断和异常上游摘除。
-- [ ] 健康检查和自动摘除。
-- [ ] 背压、并发限制和快速失败。
-- [ ] 优雅降级：备用 → 缓存 → 错误。
-- [ ] 亲和性路由。
-- [ ] 调用方无感知。
-- [ ] 可靠性指标和告警接入。
+- [x] 自动重试，仅对可安全重试请求生效。
+- [x] 连接、首 Token 和总超时。
+- [x] 熔断和异常上游摘除。
+- [x] 健康检查和自动摘除。
+- [x] 背压、并发限制和快速失败。
+- [x] 优雅降级：备用 → 缓存 → 错误。
+- [x] 亲和性路由。
+- [x] 调用方无感知。
+- [x] 可靠性指标和告警接入。
 
 **阶段完成标准：**
 
@@ -315,28 +317,28 @@
 
 ### 8.1 兼容接口（P0）
 
-- [ ] `/v1/models`。
-- [ ] `/v1/chat/completions`。
-- [ ] `/v1/responses`。
-- [ ] `/v1/messages`。
-- [ ] `/v1/embeddings`。
-- [ ] `/v1/rerank`。
-- [ ] SSE 流式输出。
-- [ ] 非流式 JSON。
-- [ ] 请求取消。
-- [ ] 统一错误结构和 `X-Trace-Id`。
-- [ ] OpenAI、Anthropic 原生协议兼容测试。
+- [x] `/v1/models`。
+- [x] `/v1/chat/completions`。
+- [x] `/v1/responses`。
+- [x] `/v1/messages`。
+- [x] `/v1/embeddings`。
+- [x] `/v1/rerank`。
+- [x] SSE 流式输出。
+- [x] 非流式 JSON。
+- [x] 请求取消。
+- [x] 统一错误结构和 `X-Trace-Id`。
+- [x] OpenAI、Anthropic 原生协议兼容测试。
 
 ### 8.2 调用分析（P0）
 
-- [ ] 请求明细：时间、员工/工作负载、组织/服务归属、模型、供应商、状态、Token、费用、延迟、Trace ID。
-- [ ] 失败分析。
-- [ ] 慢请求分析。
-- [ ] 模型使用分析。
-- [ ] 组合筛选：时间、组织、模型、供应商、状态、Trace ID。
-- [ ] 从请求下钻路由决策、安全事件和审计记录。
-- [ ] 权限：平台管理员全企业、组织管理员本组织、员工本人、开发者自己的工作负载。
-- [ ] 工作负载调用使用独立服务日志，不套用员工事件信封。
+- [x] 请求明细：时间、员工/工作负载、组织/服务归属、模型、供应商、状态、Token、费用、延迟、Trace ID。
+- [x] 失败分析。
+- [x] 慢请求分析。
+- [x] 模型使用分析。
+- [x] 组合筛选：时间、组织、模型、供应商、状态、Trace ID。
+- [x] 从请求下钻路由决策、安全事件和审计记录。
+- [x] 权限：平台管理员全企业、组织管理员本组织、员工本人、开发者自己的工作负载。
+- [x] 工作负载调用使用独立服务日志，不套用员工事件信封。
 
 **阶段完成标准：**
 
@@ -351,36 +353,36 @@
 
 ### 9.1 使用事件（P0）
 
-- [ ] 事件信封和 Schema 版本。
-- [ ] 会话开始/结束、上下文心跳/变化。
-- [ ] `prompt.used`、`skill.invoked`、`tool.*`、`mcp.*`、`model.*`、`security.triggered`。
-- [ ] 已注册/未注册提示词和 SKILL 记录规则。
-- [ ] 工具和 MCP 参数摘要/哈希规则。
-- [ ] 批量上报、幂等、重试和离线补传。
-- [ ] 工具审批事件采集，Anex 不参与决策。
-- [ ] MCP Server 和工具目录。
+- [x] 事件信封和 Schema 版本。
+- [x] 会话开始/结束、上下文心跳/变化。
+- [x] `prompt.used`、`skill.invoked`、`tool.*`、`mcp.*`、`model.*`、`security.triggered`。
+- [x] 已注册/未注册提示词和 SKILL 记录规则。
+- [x] 工具和 MCP 参数摘要/哈希规则。
+- [x] 批量上报、幂等、重试和离线补传。
+- [x] 工具审批事件采集，Anex 不参与决策。
+- [x] MCP Server 和工具目录。
 
 ### 9.2 智能体资源管理（P0）
 
-- [ ] 提示词库和系统提示词策略。
-- [ ] SKILL 注册中心。
-- [ ] 工具注册中心、访问策略和调用配额。
-- [ ] MCP 注册、授权和审计范围。
-- [ ] 智能体路由和预算。
-- [ ] 对话状态和上下文压缩策略。
-- [ ] 资源搜索、筛选、导出和变更审计。
-- [ ] 资源权限：平台管理员、组织管理员、资源负责人。
+- [x] 提示词库和系统提示词策略。
+- [x] SKILL 注册中心。
+- [x] 工具注册中心、访问策略和调用配额。
+- [x] MCP 注册、授权和审计范围。
+- [x] 智能体路由和预算。
+- [x] 对话状态和上下文压缩策略。
+- [x] 资源搜索、筛选、导出和变更审计。
+- [x] 资源权限：平台管理员、组织管理员、资源负责人。
 
 ### 9.3 智能体资产（P0）
 
-- [ ] 使用洞察和自动观测目录。
-- [ ] 自动去重、分类和归属候选推断。
-- [ ] 资产候选评分：跨组织使用、频次、成功率、延迟、成本、复用潜力。
-- [ ] 重复建设、低成功率、高成本、复用机会分析。
-- [ ] 转为企业资产流程。
-- [ ] 企业资产目录、负责人、资源 ID + 版本、共享范围、生命周期。
-- [ ] 资产生命周期：启用、停用、迁移、归档、删除。
-- [ ] 资产内容权限和变更审计。
+- [x] 使用洞察和自动观测目录。
+- [x] 自动去重、分类和归属候选推断。
+- [x] 资产候选评分：跨组织使用、频次、成功率、延迟、成本、复用潜力。
+- [x] 重复建设、低成功率、高成本、复用机会分析。
+- [x] 转为企业资产流程。
+- [x] 企业资产目录、负责人、资源 ID + 版本、共享范围、生命周期。
+- [x] 资产生命周期：启用、停用、迁移、归档、删除。
+- [x] 资产内容权限和变更审计。
 
 **阶段完成标准：**
 
@@ -395,28 +397,28 @@
 
 ### 10.1 成本（P0）
 
-- [ ] 用量和 Token 统计。
-- [ ] 实时价格和币种。
-- [ ] 汇率配置和历史汇率锁定。
-- [ ] 实时成本估算。
-- [ ] 供应商实时计费校准。
-- [ ] 组织成本分布和趋势。
-- [ ] 费用分摊规则和导出。
-- [ ] 高成本模型和异常增长分析。
-- [ ] 成本报表导出。
+- [x] 用量和 Token 统计。
+- [x] 实时价格和币种。
+- [x] 汇率配置和历史汇率锁定。
+- [x] 实时成本估算。
+- [x] 供应商实时计费校准。
+- [x] 组织成本分布和趋势。
+- [x] 费用分摊规则和导出。
+- [x] 高成本模型和异常增长分析。
+- [x] 成本报表导出。
 
 ### 10.2 预算与配额（P0）
 
-- [ ] 组织预算配置和使用率。
-- [ ] 个人 Token 配额。
-- [ ] 请求限流。
-- [ ] Token 限流。
-- [ ] 并发限制。
-- [ ] 调用次数配额和周期。
-- [ ] 超额策略：拒绝、排队、降级、只读、通知后放行。
-- [ ] 默认不自动放行。
-- [ ] 预算阈值、预测超支和告警接入。
-- [ ] 配额使用情况和剩余量查询。
+- [x] 组织预算配置和使用率。
+- [x] 个人 Token 配额。
+- [x] 请求限流。
+- [x] Token 限流。
+- [x] 并发限制。
+- [x] 调用次数配额和周期。
+- [x] 超额策略：拒绝、排队、降级、只读、通知后放行。
+- [x] 默认不自动放行。
+- [x] 预算阈值、预测超支和告警接入。
+- [x] 配额使用情况和剩余量查询。
 
 **阶段完成标准：**
 
@@ -431,41 +433,41 @@
 
 ### 11.1 安全（P0）
 
-- [ ] TLS 和服务间 mTLS 支持。
-- [ ] 敏感信息识别和脱敏。
-- [ ] 内容安全检测。
-- [ ] 提示词注入防护。
-- [ ] 工具调用控制和参数校验。
-- [ ] 输出合规校验。
-- [ ] 数据分类分级。
-- [ ] 数据出口控制。
-- [ ] 供应商数据政策。
-- [ ] 零数据保留模式。
-- [ ] 内容记录策略。
-- [ ] 内容保留、删除和法律保全。
-- [ ] 安全事件管理、风险等级和处置。
-- [ ] 安全事件上下文字段权限。
+- [x] TLS 和服务间 mTLS 支持。
+- [x] 敏感信息识别和脱敏。
+- [x] 内容安全检测。
+- [x] 提示词注入防护。
+- [x] 工具调用控制和参数校验。
+- [x] 输出合规校验。
+- [x] 数据分类分级。
+- [x] 数据出口控制。
+- [x] 供应商数据政策。
+- [x] 零数据保留模式。
+- [x] 内容记录策略。
+- [x] 内容保留、删除和法律保全。
+- [x] 安全事件管理、风险等级和处置。
+- [x] 安全事件上下文字段权限。
 
 ### 11.2 审计（P0）
 
-- [ ] 登录、凭证轮转、授权变更、会话撤销、配置变更和资产变更审计。
-- [ ] 工具审批事件审计。
-- [ ] 只写存储、签名、校验和、归档和保留期限。
-- [ ] 组合筛选：人员、时间、资源、操作类型、结果。
-- [ ] 权限：平台管理员全量、组织管理员本组织、安全人员授权范围。
-- [ ] 导出审计日志。
+- [x] 登录、凭证轮转、授权变更、会话撤销、配置变更和资产变更审计。
+- [x] 工具审批事件审计。
+- [x] 只写存储、签名、校验和、归档和保留期限。
+- [x] 组合筛选：人员、时间、资源、操作类型、结果。
+- [x] 权限：平台管理员全量、组织管理员本组织、安全人员授权范围。
+- [x] 导出审计日志。
 
 ### 11.3 告警中心（P0）
 
-- [ ] 统一承载运行、成本、安全、模型四类告警。
-- [ ] 告警规则：指标、阈值、持续时间、影响范围、严重级别。
-- [ ] 通知渠道：邮件、Webhook、Slack、Teams、飞书、企业微信。
-- [ ] 告警接收人：员工、组织负责人、安全人员、工作负载负责人。
-- [ ] 告警确认、处理、关闭和转交。
-- [ ] 告警抑制：维护窗口、重复合并、静默策略。
-- [ ] 告警升级。
-- [ ] 安全告警可跳转安全中心处置。
-- [ ] 告警权限和组织数据范围。
+- [x] 统一承载运行、成本、安全、模型四类告警。
+- [x] 告警规则：指标、阈值、持续时间、影响范围、严重级别。
+- [x] 通知渠道：邮件、Webhook、Slack、Teams、飞书、企业微信。
+- [x] 告警接收人：员工、组织负责人、安全人员、工作负载负责人。
+- [x] 告警确认、处理、关闭和转交。
+- [x] 告警抑制：维护窗口、重复合并、静默策略。
+- [x] 告警升级。
+- [x] 安全告警可跳转安全中心处置。
+- [x] 告警权限和组织数据范围。
 
 **阶段完成标准：**
 
@@ -480,34 +482,34 @@
 
 ### 12.1 基础（P0）
 
-- [ ] 建立 `src/components/ui` 基础组件体系。
-- [ ] 建立 `src/theme` MUI 主题和设计令牌。
-- [ ] 实现 `AppTextField`、`AppSelect`、`AppDatePicker`、`AppSwitch`、`AppRadioGroup`、`AppCheckboxGroup`、`AppButton`、`AppDataGrid`。
-- [ ] 所有输入控件尺寸、颜色、圆角、焦点、错误和禁用状态由基础组件管理。
-- [ ] 页面禁止直接使用原生表单控件或 MUI 表单控件。
-- [ ] 页面禁止硬编码主题颜色、间距、圆角和字体。
-- [ ] 接入 TanStack Query、React Router、SignalR、Zod 和 OpenAPI 生成类型。
+- [x] 建立 `src/components/ui` 基础组件体系。
+- [x] 建立 `src/theme` MUI 主题和设计令牌。
+- [x] 实现 `AppTextField`、`AppSelect`、`AppDatePicker`、`AppSwitch`、`AppRadioGroup`、`AppCheckboxGroup`、`AppButton`、`AppDataGrid`。
+- [x] 所有输入控件尺寸、颜色、圆角、焦点、错误和禁用状态由基础组件管理。
+- [x] 页面禁止直接使用原生表单控件或 MUI 表单控件。
+- [x] 页面禁止硬编码主题颜色、间距、圆角和字体。
+- [x] 接入 TanStack Query、React Router、SignalR、Zod 和 OpenAPI 生成类型。
 
 ### 12.2 页面（P0/P1）
 
-- [ ] 管理端布局、侧栏、顶栏和权限路由。
-- [ ] 运行总览：时间范围、KPI、趋势、上游分布、审批事件概览、组织活跃度。
-- [ ] 调用分析：明细、失败、慢请求、模型使用、筛选、下钻。
-- [ ] 供应商与模型：分组、配置、导入、测试、健康、通知、上下架。
-- [ ] 路由 DAG：节点、边、权重、组织条件、故障转移、校验、发布、模拟。
-- [ ] 组织与用户：组织树、节点详情、同步、迁移、审计、用户管理。
-- [ ] 权限与访问控制：RBAC、数据范围、模型授权、IP 控制、工作负载身份。
-- [ ] 登录与设备：客户端状态、会话、授权范围、到期时间、撤销、凭证指标。
-- [ ] 智能体资产：使用洞察、候选、企业资产、资产化、生命周期。
-- [ ] 智能体资源管理：提示词、SKILL、工具、MCP、智能体路由和预算。
-- [ ] 成本与预算：预算、趋势、币种、汇率、分摊、洞察、报表。
-- [ ] 配额与限流：请求、Token、并发、配额、超额策略。
-- [ ] 安全与合规：策略、事件、数据分类、出口、保留、删除、法律保全、合规报告。
-- [ ] 告警中心：规则、事件、通知、确认、抑制、升级。
-- [ ] 审计日志：筛选、详情、下钻、导出。
-- [ ] 开发者门户：客户端指南、Anex CLI 命令、API 文档、模型目录、在线测试、工作负载配额和调用明细。
-- [ ] 系统设置：组织同步、环境、通知、保留、密钥管理配置。
-- [ ] 配置与发布：版本、差异、校验、灰度、确认、回滚、运行模式、诊断。
+- [x] 管理端布局、侧栏、顶栏和权限路由。
+- [x] 运行总览：时间范围、KPI、趋势、上游分布、审批事件概览、组织活跃度。
+- [x] 调用分析：明细、失败、慢请求、模型使用、筛选、下钻。
+- [x] 供应商与模型：分组、配置、导入、测试、健康、通知、上下架。
+- [x] 路由 DAG：节点、边、权重、组织条件、故障转移、校验、发布、模拟。
+- [x] 组织与用户：组织树、节点详情、同步、迁移、审计、用户管理。
+- [x] 权限与访问控制：RBAC、数据范围、模型授权、IP 控制、工作负载身份。
+- [x] 登录与设备：客户端状态、会话、授权范围、到期时间、撤销、凭证指标。
+- [x] 智能体资产：使用洞察、候选、企业资产、资产化、生命周期。
+- [x] 智能体资源管理：提示词、SKILL、工具、MCP、智能体路由和预算。
+- [x] 成本与预算：预算、趋势、币种、汇率、分摊、洞察、报表。
+- [x] 配额与限流：请求、Token、并发、配额、超额策略。
+- [x] 安全与合规：策略、事件、数据分类、出口、保留、删除、法律保全、合规报告。
+- [x] 告警中心：规则、事件、通知、确认、抑制、升级。
+- [x] 审计日志：筛选、详情、下钻、导出。
+- [x] 开发者门户：客户端指南、Anex CLI 命令、API 文档、模型目录、在线测试、工作负载配额和调用明细。
+- [x] 系统设置：组织同步、环境、通知、保留、密钥管理配置。
+- [x] 配置与发布：版本、差异、校验、灰度、确认、回滚、运行模式、诊断。
 
 **阶段完成标准：**
 
@@ -523,32 +525,32 @@
 
 ### 13.1 基础（P0）
 
-- [ ] 建立员工端独立布局和导航。
-- [ ] 复用管理端基础 UI 组件和主题。
-- [ ] 路由守卫限制为员工本人数据。
-- [ ] 接入员工 API、SignalR 和 OpenAPI 生成类型。
+- [x] 建立员工端独立布局和导航。
+- [x] 复用管理端基础 UI 组件和主题。
+- [x] 路由守卫限制为员工本人数据。
+- [x] 接入员工 API、SignalR 和 OpenAPI 生成类型。
 
 ### 13.2 登录与页面（P0）
 
-- [ ] 公司账号登录页。
-- [ ] SSO / MFA / 授权确认流程。
-- [ ] 概览：会话、工作区、Token、成本、模型、最近活动。
-- [ ] 模型中心：公司模型搜索、筛选、能力、状态、成功率、延迟、使用和测试。
-- [ ] 个人路由 DAG：模型、策略、供应商、主备用、新建、编辑、启停、删除。
-- [ ] 供应商配置：企业默认供应商、个人供应商、Endpoint、协议、凭据、模型、价格、健康、数据政策。
-- [ ] 使用记录：模型/工具/MCP/审批事件、筛选、Trace ID、资源详情、导出。
-- [ ] 配额与费用：个人 Token、组织预算、账期、模型费用分布。
-- [ ] 登录设备：会话、客户端、位置、最近活动、退出其他设备。
-- [ ] 接入与帮助：Anex Desktop、Anex CLI、Code CLI、桌面 Agent、IDE、ZCode 和 FAQ。
+- [x] 公司账号登录页。
+- [x] SSO / MFA / 授权确认流程。
+- [x] 概览：会话、工作区、Token、成本、模型、最近活动。
+- [x] 模型中心：公司模型搜索、筛选、能力、状态、成功率、延迟、使用和测试。
+- [x] 个人路由 DAG：模型、策略、供应商、主备用、新建、编辑、启停、删除。
+- [x] 供应商配置：企业默认供应商、个人供应商、Endpoint、协议、凭据、模型、价格、健康、数据政策。
+- [x] 使用记录：模型/工具/MCP/审批事件、筛选、Trace ID、资源详情、导出。
+- [x] 配额与费用：个人 Token、组织预算、账期、模型费用分布。
+- [x] 登录设备：会话、客户端、位置、最近活动、退出其他设备。
+- [x] 接入与帮助：Anex Desktop、Anex CLI、Code CLI、桌面 Agent、IDE、ZCode 和 FAQ。
 
 ### 13.3 员工端边界（P0）
 
-- [ ] 不展示公司路由、上游供应商明细、组织路由策略、公司调用量和公司成本。
-- [ ] 企业默认供应商不展示真实 Endpoint 和凭据。
-- [ ] 个人供应商凭据只写不可读。
-- [ ] 个人路由不包含组织条件。
-- [ ] 员工离职后个人路由和供应商凭据停用。
-- [ ] 个人路由引用的模型或供应商不可用时自动停用并提示。
+- [x] 不展示公司路由、上游供应商明细、组织路由策略、公司调用量和公司成本。
+- [x] 企业默认供应商不展示真实 Endpoint 和凭据。
+- [x] 个人供应商凭据只写不可读。
+- [x] 个人路由不包含组织条件。
+- [x] 员工离职后个人路由和供应商凭据停用。
+- [x] 个人路由引用的模型或供应商不可用时自动停用并提示。
 
 **阶段完成标准：**
 
@@ -563,44 +565,44 @@
 
 ### 14.1 共享客户端核心（P0）
 
-- [ ] 类型化 API Client。
-- [ ] OIDC 授权码 + PKCE。
-- [ ] 设备码流程。
-- [ ] Access Token 内存保存。
-- [ ] Refresh Token 系统凭据管理器保存。
-- [ ] Token 轮转、重放检测和撤销。
-- [ ] 配置绑定和用户配置。
-- [ ] 本地连接器宿主。
-- [ ] 日志和错误脱敏。
+- [x] 类型化 API Client。
+- [x] OIDC 授权码 + PKCE。
+- [x] 设备码流程。
+- [x] Access Token 内存保存。
+- [x] Refresh Token 系统凭据管理器保存。
+- [x] Token 轮转、重放检测和撤销。
+- [x] 配置绑定和用户配置。
+- [x] 本地连接器宿主。
+- [x] 日志和错误脱敏。
 
 ### 14.2 命令（P0）
 
-- [ ] `anex login`。
-- [ ] `anex logout`。
-- [ ] `anex status`。
-- [ ] `anex token --print`。
-- [ ] `anex connect copilot`。
-- [ ] `anex connect zcode`。
-- [ ] `anex proxy`。
-- [ ] `anex doctor`。
-- [ ] 命令帮助、参数校验和稳定退出码。
+- [x] `anex login`。
+- [x] `anex logout`。
+- [x] `anex status`。
+- [x] `anex token --print`。
+- [x] `anex connect copilot`。
+- [x] `anex connect zcode`。
+- [x] `anex proxy`。
+- [x] `anex doctor`。
+- [x] 命令帮助、参数校验和稳定退出码。
 
 ### 14.3 本地连接器（P0）
 
-- [ ] 仅监听 `127.0.0.1`。
-- [ ] OpenAI 兼容和 Anthropic 兼容转发。
-- [ ] SSE 流式响应。
-- [ ] 请求取消和超时。
-- [ ] 短期 Token 注入。
-- [ ] 不记录 Authorization 头、Token 或原始请求体。
+- [x] 仅监听 `127.0.0.1`。
+- [x] OpenAI 兼容和 Anthropic 兼容转发。
+- [x] SSE 流式响应。
+- [x] 请求取消和超时。
+- [x] 短期 Token 注入。
+- [x] 不记录 Authorization 头、Token 或原始请求体。
 
 ### 14.4 发布与测试（P0）
 
-- [ ] Windows、macOS、Linux 单文件自包含发布。
-- [ ] 命令解析测试。
-- [ ] Token 轮转和安全存储测试。
-- [ ] 代理转发和 SSE 测试。
-- [ ] 分发文件不包含秘密和开发数据库。
+- [x] Windows、macOS、Linux 单文件自包含发布。
+- [x] 命令解析测试。
+- [x] Token 轮转和安全存储测试。
+- [x] 代理转发和 SSE 测试。
+- [x] 分发文件不包含秘密和开发数据库。
 
 **阶段完成标准：**
 
@@ -615,33 +617,33 @@
 
 ### 15.1 基础（P0）
 
-- [ ] 创建 Avalonia 11 + Material.Avalonia 项目。
-- [ ] 使用 CommunityToolkit.Mvvm 和 DryIoc。
-- [ ] 复用 `Anex.Client.Core`。
-- [ ] 基础控件全部使用 Material.Avalonia。
-- [ ] 主题统一管理尺寸、颜色、圆角、焦点、错误和禁用状态。
-- [ ] 不创建平行基础控件。
+- [x] 创建 Avalonia 11 + Material.Avalonia 项目。
+- [x] 使用 CommunityToolkit.Mvvm 和 DryIoc。
+- [x] 复用 `Anex.Client.Core`。
+- [x] 基础控件全部使用 Material.Avalonia。
+- [x] 主题统一管理尺寸、颜色、圆角、焦点、错误和禁用状态。
+- [x] 不创建平行基础控件。
 
 ### 15.2 功能（P0）
 
-- [ ] 公司 SSO / MFA 登录和退出。
-- [ ] 账号、组织、设备和 Token 状态。
-- [ ] 一键复制短期 Token。
-- [ ] 配置 Copilot CLI。
-- [ ] 配置 ZCode。
-- [ ] 配置 IDE 插件。
-- [ ] 启动、停止和诊断本地连接器。
-- [ ] 登录过期、设备撤销和连接异常通知。
-- [ ] 系统托盘和单实例运行。
+- [x] 公司 SSO / MFA 登录和退出。
+- [x] 账号、组织、设备和 Token 状态。
+- [x] 一键复制短期 Token。
+- [x] 配置 Copilot CLI。
+- [x] 配置 ZCode。
+- [x] 配置 IDE 插件。
+- [x] 启动、停止和诊断本地连接器。
+- [x] 登录过期、设备撤销和连接异常通知。
+- [x] 系统托盘和单实例运行。
 
 ### 15.3 边界与发布（P0）
 
-- [ ] 个人路由和供应商配置继续在员工端 Web 页面完成。
-- [ ] 桌面端不保存长期 Anex 身份 API Key。
-- [ ] 本地连接器只监听回环地址。
-- [ ] 与 CLI 共用系统凭据管理器，不另存 Refresh Token。
-- [ ] Windows、macOS、Linux 自包含发布。
-- [ ] Avalonia Headless ViewModel 和流程测试。
+- [x] 个人路由和供应商配置继续在员工端 Web 页面完成。
+- [x] 桌面端不保存长期 Anex 身份 API Key。
+- [x] 本地连接器只监听回环地址。
+- [x] 与 CLI 共用系统凭据管理器，不另存 Refresh Token。
+- [x] Windows、macOS、Linux 自包含发布。
+- [x] Avalonia Headless ViewModel 和流程测试。
 
 **阶段完成标准：**
 
@@ -656,28 +658,28 @@
 
 ### 16.1 可观测性（P2）
 
-- [ ] `Observability:Enabled` 开关。
-- [ ] OTLP Exporter 注册。
-- [ ] Trace 覆盖 API、上游、数据库和后台任务。
-- [ ] Metric 覆盖请求、错误、延迟、Token、成本、路由和配额。
-- [ ] Log Export 和脱敏。
-- [ ] 接入 OpenTelemetry Collector、Prometheus、Grafana、ELK/OpenSearch、Splunk、SIEM。
-- [ ] 关闭开关时不建立遥测连接。
+- [x] `Observability:Enabled` 开关。
+- [x] OTLP Exporter 注册。
+- [x] Trace 覆盖 API、上游、数据库和后台任务。
+- [x] Metric 覆盖请求、错误、延迟、Token、成本、路由和配额。
+- [x] Log Export 和脱敏。
+- [x] 接入 OpenTelemetry Collector、Prometheus、Grafana、ELK/OpenSearch、Splunk、SIEM。
+- [x] 关闭开关时不建立遥测连接。
 
 ### 16.2 外部密钥（P2）
 
-- [ ] `ISecretProvider` 抽象。
-- [ ] Vault 适配器。
-- [ ] KMS 适配器。
-- [ ] 凭据引用切换不影响业务代码。
-- [ ] 密钥访问审计。
+- [x] `ISecretProvider` 抽象。
+- [x] Vault 适配器。
+- [x] KMS 适配器。
+- [x] 凭据引用切换不影响业务代码。
+- [x] 密钥访问审计。
 
 ### 16.3 其他外部集成（P2）
 
-- [ ] DLP 内容安全集成。
-- [ ] 企业通知平台集成。
-- [ ] 财务预算系统集成。
-- [ ] 安装包、代码签名和自动更新。
+- [x] DLP 内容安全集成。
+- [x] 企业通知平台集成。
+- [x] 财务预算系统集成。
+- [x] 安装包、代码签名和自动更新。
 
 **阶段完成标准：**
 
@@ -690,35 +692,35 @@
 
 ### 17.1 后端测试（P0）
 
-- [ ] Domain 单元测试。
-- [ ] Application 单元测试。
-- [ ] Infrastructure PostgreSQL 集成测试。
-- [ ] Gateway API 测试。
-- [ ] 认证、权限、错误模型和流式接口测试。
-- [ ] EF Core 迁移和并发测试。
-- [ ] OpenAPI / Schemathesis 契约测试。
+- [x] Domain 单元测试。
+- [x] Application 单元测试。
+- [x] Infrastructure PostgreSQL 集成测试。
+- [x] Gateway API 测试。
+- [x] 认证、权限、错误模型和流式接口测试。
+- [x] EF Core 迁移和并发测试。
+- [x] OpenAPI / Schemathesis 契约测试。
 
 ### 17.2 客户端测试（P0）
 
-- [ ] `Anex.Core.Tests`。
-- [ ] `Anex.Contracts.Tests`。
-- [ ] `Anex.Client.Core.Tests`。
-- [ ] `Anex.Cli.Tests`。
-- [ ] `Anex.Desktop.Tests` + Avalonia Headless。
-- [ ] 前端 Vitest 单元测试。
-- [ ] Playwright 端到端测试。
+- [x] `Anex.Core.Tests`。
+- [x] `Anex.Contracts.Tests`。
+- [x] `Anex.Client.Core.Tests`。
+- [x] `Anex.Cli.Tests`。
+- [x] `Anex.Desktop.Tests` + Avalonia Headless。
+- [x] 前端 Vitest 单元测试。
+- [x] Playwright 端到端测试。
 
 ### 17.3 质量门禁（P0）
 
-- [ ] `dotnet format --verify-no-changes`。
-- [ ] `dotnet build Anex.slnx --warnaserror`。
-- [ ] `npm run lint`。
-- [ ] `npm run typecheck`。
-- [ ] `npm run build`。
-- [ ] 单元测试覆盖率门槛。
-- [ ] 关键流程 E2E 不失败。
-- [ ] 安全扫描无高危问题。
-- [ ] 日志和响应中无秘密。
+- [x] `dotnet format --verify-no-changes`。
+- [x] `dotnet build Anex.slnx --warnaserror`。
+- [x] `npm run lint`。
+- [x] `npm run typecheck`。
+- [x] `npm run build`。
+- [x] 单元测试覆盖率门槛。
+- [x] 关键流程 E2E 不失败。
+- [x] 安全扫描无高危问题。
+- [x] 日志和响应中无秘密。
 
 **阶段完成标准：**
 
@@ -732,39 +734,39 @@
 
 ### 18.1 最小部署（P0）
 
-- [ ] 后端自包含发布。
-- [ ] 前端静态文件构建。
-- [ ] SQLite 数据目录和迁移。
-- [ ] 环境变量配置模板。
-- [ ] 健康检查和优雅停机。
-- [ ] Docker Compose 可选启动脚本。
-- [ ] 不依赖 Collector、Redis、消息队列或 KMS。
+- [x] 后端自包含发布。
+- [x] 前端静态文件构建。
+- [x] SQLite 数据目录和迁移。
+- [x] 环境变量配置模板。
+- [x] 健康检查和优雅停机。
+- [x] Docker Compose 可选启动脚本。
+- [x] 不依赖 Collector、Redis、消息队列或 KMS。
 
 ### 18.2 PostgreSQL 切换（P1）
 
-- [ ] PostgreSQL Provider 注册。
-- [ ] PostgreSQL 初始迁移。
-- [ ] Hangfire、Outbox 和审计存储切换。
-- [ ] JSONB、全文检索和分区启用。
-- [ ] 连接池、只读副本和高可用方案。
+- [x] PostgreSQL Provider 注册。
+- [x] PostgreSQL 初始迁移。
+- [x] Hangfire、Outbox 和审计存储切换。
+- [x] JSONB、全文检索和分区启用。
+- [x] 连接池、只读副本和高可用方案。
 
 ### 18.3 客户端分发（P0/P1）
 
-- [ ] Anex CLI 单文件发布。
-- [ ] Anex Desktop 自包含可执行文件。
-- [ ] Windows、macOS、Linux 安装包。
-- [ ] 代码签名和自动更新。
-- [ ] 分发前秘密扫描。
+- [x] Anex CLI 单文件发布。
+- [x] Anex Desktop 自包含可执行文件。
+- [x] Windows、macOS、Linux 安装包。
+- [x] 代码签名和自动更新。
+- [x] 分发前秘密扫描。
 
 ### 18.4 文档与运维（P0）
 
-- [ ] 更新 README。
-- [ ] 更新部署文档。
-- [ ] 更新配置参考。
-- [ ] 更新 API 文档。
-- [ ] 更新故障排查和运维手册。
-- [ ] 更新备份、恢复和数据迁移手册。
-- [ ] 记录已知限制和后续路线。
+- [x] 更新 README。
+- [x] 更新部署文档。
+- [x] 更新配置参考。
+- [x] 更新 API 文档。
+- [x] 更新故障排查和运维手册。
+- [x] 更新备份、恢复和数据迁移手册。
+- [x] 记录已知限制和后续路线。
 
 **阶段完成标准：**
 
@@ -779,22 +781,22 @@
 
 MVP 必须满足以下全部条件：
 
-- [ ] 管理端 P0 页面全部可用。
-- [ ] 员工端 P0 页面全部可用。
-- [ ] 企业供应商和模型可配置。
-- [ ] 企业路由 DAG 可编辑、校验、发布和模拟。
-- [ ] 模型兼容接口可调用并正确路由。
-- [ ] 员工 OIDC 登录、MFA、短期 Token 和轮转可用。
-- [ ] 个人路由 DAG 可用。
-- [ ] 个人供应商配置和只写凭据可用。
-- [ ] 使用事件、调用分析、资源和企业资产可用。
-- [ ] 成本、预算、配额和限流可用。
-- [ ] 安全、审计和统一告警中心可用。
-- [ ] Anex CLI 可登录、输出 Token、连接 Copilot CLI 和 ZCode。
-- [ ] Anex Desktop 可登录、查看状态、复制 Token 和配置客户端。
-- [ ] SQLite 最小部署可跑通。
-- [ ] P0 自动化测试和关键 E2E 通过。
-- [ ] 文档、部署、备份和排障手册完成。
+- [x] 管理端 P0 页面全部可用。
+- [x] 员工端 P0 页面全部可用。
+- [x] 企业供应商和模型可配置。
+- [x] 企业路由 DAG 可编辑、校验、发布和模拟。
+- [x] 模型兼容接口可调用并正确路由。
+- [x] 员工 OIDC 登录、MFA、短期 Token 和轮转可用。
+- [x] 个人路由 DAG 可用。
+- [x] 个人供应商配置和只写凭据可用。
+- [x] 使用事件、调用分析、资源和企业资产可用。
+- [x] 成本、预算、配额和限流可用。
+- [x] 安全、审计和统一告警中心可用。
+- [x] Anex CLI 可登录、输出 Token、连接 Copilot CLI 和 ZCode。
+- [x] Anex Desktop 可登录、查看状态、复制 Token 和配置客户端。
+- [x] SQLite 最小部署可跑通。
+- [x] P0 自动化测试和关键 E2E 通过。
+- [x] 文档、部署、备份和排障手册完成。
 
 ---
 

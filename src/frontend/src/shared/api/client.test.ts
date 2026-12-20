@@ -1,0 +1,81 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const jsonResponse = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
+
+describe('API client', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.stubEnv('VITE_API_BASE_URL', 'http://api.test')
+    vi.stubGlobal('fetch', vi.fn())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it('uses seeded mock responses in preview mode', async () => {
+    vi.stubEnv('VITE_API_MODE', 'mock')
+    const { apiRequest } = await import('./client')
+    const result = await apiRequest<{ items: { id: string }[] }>('/api/v1/me/models')
+    expect(result.items.length).toBeGreaterThan(0)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('sends credentials and the in-memory bearer token in live mode', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ sub: 'employee-1' }))
+    const { apiRequest, setAccessToken } = await import('./client')
+    setAccessToken('access-token')
+    const result = await apiRequest<{ sub: string }>('/oauth/userinfo')
+    expect(result.sub).toBe('employee-1')
+    expect(fetch).toHaveBeenCalledWith('http://api.test/oauth/userinfo', expect.objectContaining({ credentials: 'include' }))
+    const headers = vi.mocked(fetch).mock.calls[0]?.[1]?.headers as Headers
+    expect(headers.get('Authorization')).toBe('Bearer access-token')
+  })
+
+  it('surfaces Problem Details and Trace ID without leaking response text', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({ title: 'Forbidden', detail: 'Scope denied', traceId: 'trace-1' }, 403, { 'X-Trace-Id': 'header-trace' }))
+    const { apiRequest } = await import('./client')
+    await expect(apiRequest('/oauth/userinfo')).rejects.toMatchObject({ name: 'ApiError', status: 403, traceId: 'header-trace', message: 'Scope denied' })
+  })
+
+  it('refreshes once through the HttpOnly cookie and retries the original request', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ title: 'Unauthorized' }, 401))
+      .mockResolvedValueOnce(jsonResponse({ access_token: 'renewed-token' }))
+      .mockResolvedValueOnce(jsonResponse({ sub: 'employee-1' }))
+    const { apiRequest, setAccessToken } = await import('./client')
+    setAccessToken('expired-token')
+    const result = await apiRequest<{ sub: string }>('/oauth/userinfo')
+    expect(result.sub).toBe('employee-1')
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe('http://api.test/api/v1/auth/token/refresh')
+    const retryHeaders = vi.mocked(fetch).mock.calls[2]?.[1]?.headers as Headers
+    expect(retryHeaders.get('Authorization')).toBe('Bearer renewed-token')
+  })
+
+  it('returns the original unauthorized response when refresh fails', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ title: 'Unauthorized' }, 401))
+      .mockResolvedValueOnce(jsonResponse({ title: 'Invalid refresh' }, 401))
+    const { apiRequest, setAccessToken } = await import('./client')
+    setAccessToken('expired-token')
+    await expect(apiRequest('/oauth/userinfo')).rejects.toMatchObject({ status: 401 })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})

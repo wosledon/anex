@@ -1,0 +1,46 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { test, expect } from '@playwright/test'
+import { loginAs } from './fixtures'
+
+test('admin overview shows live operations metrics and scoped governance signals', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible()
+  await expect(page.getByText('Requests', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Upstream distribution')).toBeVisible()
+  await expect(page.getByText('Tool-reported approvals')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Manage suppliers' })).toBeVisible()
+})
+
+test('call analysis filters by Trace ID and opens request details', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.getByRole('link', { name: 'Call analysis' }).click()
+  await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
+  await page.getByLabel('Actor, trace, model or supplier').fill('01K8X0000000001')
+  await expect(page.getByText('workload:revenue-ops-0')).toBeVisible()
+  await page.getByRole('row').filter({ hasText: 'workload:revenue-ops-0' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Request metadata' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Audit records' })).toBeVisible()
+})
+
+test('routing DAG validates and simulates a request without an upstream call', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.getByRole('link', { name: 'Routing & reliability' }).click()
+  await expect(page.getByRole('group', { name: 'Enterprise route DAG editor' })).toBeVisible()
+  await expect(page.getByText('Healthy upstreams')).toBeVisible()
+  await page.getByRole('button', { name: 'Simulate request' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.getByRole('button', { name: 'Run simulation' }).click()
+  await expect(page.getByRole('heading', { name: 'Matched path' })).toBeVisible()
+  await expect(page.getByText(/Final upstream:/)).toBeVisible()
+})
+

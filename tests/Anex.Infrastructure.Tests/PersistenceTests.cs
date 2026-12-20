@@ -1,0 +1,304 @@
+// Copyright (c) 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+using Anex.Application.Common;
+using Anex.Domain;
+using Anex.Domain.Catalog;
+using Anex.Domain.Configuration;
+using Anex.Domain.Cost;
+using Anex.Domain.Iam;
+using Anex.Domain.Security;
+using Anex.Domain.Telemetry;
+using Anex.Infrastructure.Persistence;
+using Anex.Infrastructure.Secrets;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Testcontainers.PostgreSql;
+using Xunit;
+
+namespace Anex.Infrastructure.Tests;
+
+public sealed class PersistenceTests
+{
+    [Fact]
+    public async Task SqliteCreatesSchemaEnforcesForeignKeysAndUsesWal()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.Database.EnsureCreatedAsync();
+            await new SqliteDatabaseProvider().ApplyOperationalSetupAsync(context);
+            await context.Database.OpenConnectionAsync();
+            using var command = context.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "PRAGMA foreign_keys;";
+            Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+            command.CommandText = "PRAGMA journal_mode;";
+            Assert.Equal("wal", (await command.ExecuteScalarAsync())?.ToString());
+
+            var organization = new Organization(Guid.NewGuid(), "Org", "ORG", null, 0);
+            var user = new User(Guid.NewGuid(), "subject", "User", "user@example.invalid", organization.Id);
+            context.Organizations.Add(organization);
+            context.Users.Add(user);
+            await context.SaveChangesAsync();
+            Assert.Single(await context.Users.ToArrayAsync());
+
+            var invalid = new User(Guid.NewGuid(), "invalid", "Invalid", "invalid@example.invalid", Guid.NewGuid());
+            context.Users.Add(invalid);
+            await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteMigrationBaselineIncludesAllModules()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.Database.MigrateAsync();
+            Assert.Contains(context.Database.GetMigrations(), migration => migration.EndsWith("InitialSqlite", StringComparison.Ordinal));
+            Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+            Assert.True(await context.Organizations.AnyAsync() == false);
+            await context.Database.OpenConnectionAsync();
+            using var command = context.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('Files','Batches','AuthorizationRequests');";
+            Assert.Equal(3L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+            command.CommandText = "PRAGMA table_info('AuthorizationRequests');";
+            using var reader = await command.ExecuteReaderAsync();
+            var columns = new List<string>();
+            while (await reader.ReadAsync()) columns.Add(reader.GetString(1));
+            Assert.Contains("RowVersion", columns);
+            reader.Close();
+            command.CommandText = "PRAGMA table_info('NetworkAccessPolicies');";
+            using var networkReader = await command.ExecuteReaderAsync();
+            var networkColumns = new List<string>();
+            while (await networkReader.ReadAsync()) networkColumns.Add(networkReader.GetString(1));
+            Assert.Contains("OrgNodeIdsJson", networkColumns);
+            Assert.Contains("RoleIdsJson", networkColumns);
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
+    public async Task TimestampsDecimalsAndDomainOutboxRoundTrip()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.Database.EnsureCreatedAsync();
+            var now = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+            var organization = new Organization(Guid.NewGuid(), "Before", "ORG", null, 0);
+            context.Organizations.Add(organization);
+            await context.SaveChangesAsync();
+            organization.Move(null, 2);
+            await context.SaveChangesAsync();
+            Assert.Single(await context.OutboxEvents.ToArrayAsync());
+
+            var supplier = new Supplier(Guid.NewGuid(), "Supplier", ModelProtocol.OpenAiCompletions,
+                new Uri("https://supplier.invalid/v1"), "BearerToken");
+            context.Suppliers.Add(supplier);
+            await context.SaveChangesAsync();
+            var model = new ModelDefinition(Guid.NewGuid(), "model", "Model", supplier.Id, ModelProtocol.OpenAiCompletions,
+                "upstream", ModelCapabilities.Text, 8192, 1024);
+            model.AddPrice(1.234567890123456789m, 2m, "CNY", now);
+            context.Models.Add(model);
+            await context.SaveChangesAsync();
+            var price = await context.ModelPrices.SingleAsync();
+            Assert.Equal(1.234567890123456789m, price.InputPerMillion);
+            Assert.Equal(now, price.EffectiveFrom);
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
+    public async Task SecurityEventsReceiveEffectivePolicyRetention()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.Database.EnsureCreatedAsync();
+            var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var organization = new Organization(Guid.NewGuid(), "Org", "ORG", null, 0);
+            context.Organizations.Add(organization);
+            var policy = new SecurityPolicy(Guid.NewGuid(), "Policy", organization.Id, 7, 30, now);
+            context.SecurityPolicies.Add(policy);
+            await context.SaveChangesAsync();
+            var unitOfWork = new UnitOfWork(context);
+            var writer = new SecurityEventWriter(unitOfWork, new TestClock(now));
+            var id = await writer.RecordAsync("test", SecurityRisk.Low, null, null, organization.Id, "trace");
+            var securityEvent = await context.SecurityEvents.SingleAsync(item => item.Id == id);
+            Assert.Equal(now.AddDays(7), securityEvent.RetainUntil);
+            Assert.False(securityEvent.CanDelete(now));
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
+    public async Task DataProtectionEncryptsCredentialsWithoutPlaintextPersistence()
+    {
+        var directory = Path.Combine(Directory.GetCurrentDirectory(), ".artifacts", "keys-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var provider = DataProtectionProvider.Create(directory);
+            var protector = new DataProtectionSecretProtector(provider);
+            var encrypted = await protector.ProtectAsync("supplier-secret");
+            Assert.DoesNotContain("supplier-secret", encrypted);
+            Assert.Equal("supplier-secret", await protector.UnprotectAsync(encrypted));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void PostgresMigrationScriptEnablesMonthlyPartitionsAndAuxiliaryTables()
+    {
+        var options = new DbContextOptionsBuilder<PostgresAnexDbContext>()
+            .UseNpgsql("Host=localhost;Database=anex;Username=anex;Password=test-only").Options;
+        using var context = new PostgresAnexDbContext(options);
+        var migrator = context.GetService<IMigrator>();
+        var script = migrator.GenerateScript(null, null, MigrationsSqlGenerationOptions.Default);
+        Assert.Contains("PARTITION BY RANGE (\"OccurredAt\")", script);
+        Assert.Contains("UsageEvents_", script);
+        Assert.Contains("AuditLogs_", script);
+        Assert.Contains("CREATE TABLE \"Files\"", script);
+        Assert.Contains("CREATE TABLE \"Batches\"", script);
+        Assert.Contains("StateValue", script);
+    }
+
+    [PostgresFact]
+    public async Task PostgresMigrationSupportsJsonbAndConcurrentUpdates()
+    {
+        await using var container = new PostgreSqlBuilder("postgres:17-alpine")
+            .WithDatabase("anex_test")
+            .WithUsername("anex")
+            .WithPassword("test-only")
+            .Build();
+        await container.StartAsync();
+        var options = new DbContextOptionsBuilder<PostgresAnexDbContext>().UseNpgsql(container.GetConnectionString()).Options;
+        await using var context = new PostgresAnexDbContext(options);
+        await context.Database.MigrateAsync();
+        await new PostgresDatabaseProvider().ApplyOperationalSetupAsync(context);
+        Assert.Contains(context.Database.GetMigrations(), migration => migration.EndsWith("InitialPostgres", StringComparison.Ordinal));
+
+        await context.Database.OpenConnectionAsync();
+        using var command = context.Database.GetDbConnection().CreateCommand();
+        command.CommandText = "SELECT to_regclass('\"AuditArchivePartitions\"')";
+        Assert.NotNull(await command.ExecuteScalarAsync());
+        command.CommandText = "SELECT COUNT(*) FROM pg_class WHERE relkind='p' AND relname IN ('UsageEvents','AuditLogs');";
+        Assert.Equal(2L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        command.CommandText = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE contype='p' AND conrelid IN ('\"UsageEvents\"'::regclass,'\"AuditLogs\"'::regclass);";
+        var primaryKeys = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            primaryKeys.Add(reader.GetString(0));
+        }
+
+        await reader.DisposeAsync();
+        Assert.Equal(2, primaryKeys.Count);
+        Assert.All(primaryKeys, definition => Assert.Contains("PRIMARY KEY (\"Id\", \"OccurredAt\")", definition, StringComparison.OrdinalIgnoreCase));
+        command.CommandText = "SELECT COUNT(*) FROM pg_indexes WHERE indexname IN ('ix_usageevents_payload_fulltext','ix_auditlogs_metadata_fulltext');";
+        Assert.Equal(2L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        command.CommandText = "SELECT COUNT(*) FROM pg_trigger WHERE tgname IN ('TR_RefreshTokens_RowVersion','TR_AuthorizationRequests_RowVersion','TR_QuotaUsages_RowVersion');";
+        Assert.Equal(3L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        command.CommandText = "SELECT COUNT(*) FROM pg_inherits WHERE inhparent IN ('\"UsageEvents\"'::regclass,'\"AuditLogs\"'::regclass);";
+        Assert.True(Convert.ToInt64(await command.ExecuteScalarAsync()) >= 48);
+        var organization = new Organization(Guid.NewGuid(), "Postgres Org", "PG", null, 0);
+        context.Organizations.Add(organization);
+        await context.SaveChangesAsync();
+        Assert.Single(await context.Organizations.ToArrayAsync());
+
+        await using var second = new PostgresAnexDbContext(options);
+        var quota = new Anex.Domain.Cost.Quota(Guid.NewGuid(), "quota", Anex.Domain.QuotaDimension.Requests,
+            Anex.Domain.QuotaPeriod.Day, 100, null, null, null, null);
+        context.Quotas.Add(quota);
+        await context.SaveChangesAsync();
+        var firstUsage = new QuotaUsage { QuotaId = quota.Id, PeriodStart = DateTimeOffset.UtcNow, PeriodEnd = DateTimeOffset.UtcNow.AddDays(1) };
+        context.QuotaUsages.Add(firstUsage);
+        await context.SaveChangesAsync();
+        var concurrent = await second.QuotaUsages.SingleAsync();
+        firstUsage.Used = 1;
+        concurrent.Used = 2;
+        await context.SaveChangesAsync();
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => second.SaveChangesAsync());
+    }
+
+    private static string NewDatabasePath()
+    {
+        var directory = Path.Combine(Directory.GetCurrentDirectory(), ".artifacts", "sqlite-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        return Path.Combine(directory, "anex.db");
+    }
+
+    private static void DeleteDatabase(string path)
+    {
+        SqliteConnection.ClearAllPools();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            var file = path + suffix;
+            if (File.Exists(file)) File.Delete(file);
+        }
+
+        var directory = Path.GetDirectoryName(path);
+        if (directory is not null && Directory.Exists(directory)) Directory.Delete(directory, true);
+    }
+}
+
+public sealed class TestClock(DateTimeOffset now) : IApplicationClock
+{
+    public DateTimeOffset UtcNow => now;
+}
+
+public sealed class PostgresFactAttribute : FactAttribute
+{
+    private static readonly Lazy<bool> DockerAvailable = new(() =>
+        OperatingSystem.IsWindows()
+            ? File.Exists(@"\\.\pipe\docker_engine")
+            : File.Exists("/var/run/docker.sock"));
+
+    public PostgresFactAttribute()
+    {
+        if (!DockerAvailable.Value)
+        {
+            Skip = "Docker is unavailable; PostgreSQL integration test is skipped.";
+        }
+    }
+}

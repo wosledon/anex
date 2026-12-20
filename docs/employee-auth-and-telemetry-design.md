@@ -2,6 +2,7 @@
 
 > 状态：设计草案  
 > 更新日期：2026-12-20  
+> 修改说明：2026-12-20 根据最终实现与安全审查结果更新。
 > 关联文档：[企业内网 AI 管理网关功能清单](./enterprise-ai-gateway-features.md)
 
 ## 1. 背景与目标
@@ -569,39 +570,41 @@ ZCode 官方支持自定义 OpenAI 和 Anthropic 兼容供应商，但当前自�
 2. 在项目目录执行 `anex workspace init`。
 3. 执行 `anex connect zcode`，启动本地审计代理。
 4. 在 ZCode 的模型设置中添加自定义供应商。
-5. 使用本地代理地址和一个无服务端权限的占位值。
+5. 使用本地代理地址和 Anex CLI 生成的随机会话连接器凭据。
 
 OpenAI 协议配置：
 
-| 配置项   | 值                            |
-| -------- | ----------------------------- |
-| API 格式 | Chat Completions 或 Responses |
-| Base URL | `http://127.0.0.1:8787/v1`    |
-| API Key  | `anex-local`                  |
-| 模型 ID  | Anex 中配置的逻辑模型名       |
+| 配置项   | 值                                      |
+| -------- | --------------------------------------- |
+| API 格式 | Chat Completions 或 Responses           |
+| Base URL | `http://127.0.0.1:8787/v1`              |
+| API Key  | Anex CLI 生成的随机会话连接器凭据       |
+| 请求头   | `X-Anex-Connector-Key: <连接器凭据>`    |
+| 模型 ID  | Anex 中配置的逻辑模型名                 |
 
 Anthropic 协议配置：
 
-| 配置项   | 值                      |
-| -------- | ----------------------- |
-| API 格式 | Anthropic Messages      |
-| Base URL | `http://127.0.0.1:8787` |
-| API Key  | `anex-local`            |
-| 模型 ID  | Anex 中配置的逻辑模型名 |
+| 配置项   | 值                                      |
+| -------- | --------------------------------------- |
+| API 格式 | Anthropic Messages                      |
+| Base URL | `http://127.0.0.1:8787`                 |
+| API Key  | Anex CLI 生成的随机会话连接器凭据       |
+| 请求头   | `X-Anex-Connector-Key: <连接器凭据>`    |
+| 模型 ID  | Anex 中配置的逻辑模型名                 |
 
 ZCode 桌面版通过“设置 → 模型设置 → 添加自定义供应商”配置。ZCode CLI 的供应商配置通常位于 `~/.zcode/v2/provider_config.json`，部分版本使用 `~/.zcode/v2/config.json`，具体以安装版本为准。
 
 执行流程：
 
 1. ZCode 将请求发送到本地连接器代理。
-2. 代理丢弃 `anex-local` 占位值。
+2. 代理校验随机会话连接器凭据，并拒绝非回环 Host/Origin 请求。
 3. 代理使用操作系统凭据库中的 Refresh Token 自动续期。
 4. 代理注入短期 `Authorization: Bearer` Token，将请求转发到 Anex 网关。
 5. Anex 网关完成模型调用并记录审计数据。
 6. 代理将模型响应原样返回给 ZCode。
 7. ZCode 的 hooks、SKILL、MCP 和使用统计能力可通过 Anex SDK 或审计适配器补充上报。
 
-`anex-local` 只是满足 ZCode 必填字段的本地占位值，不具备访问 Anex 或模型供应商的权限，也不是 Anex 下发的 API Key。
+连接器凭据由 Anex CLI 在每次代理启动时随机生成，仅用于验证本地调用方并防止 DNS 重绑定；它不是 Anex 身份 API Key，也不具备访问模型供应商的权限。代理不会将该凭据转发到上游。
 
 ### 17.4 其他工具接入方式
 

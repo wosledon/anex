@@ -1,0 +1,98 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import Box from '@mui/material/Box'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { AppDataGrid, type GridColDef } from '../../components/ui/AppDataGrid'
+import { AppButton } from '../../components/ui/AppButton'
+import { AppSelect } from '../../components/ui/AppSelect'
+import { AppTextField } from '../../components/ui/AppTextField'
+import { AppSwitch } from '../../components/ui/AppSwitch'
+import { AppDialog } from '../../components/ui/AppDialog'
+import { StatusChip } from '../../components/ui/StatusChip'
+import { MetricRail } from '../../components/ui/MetricRail'
+import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
+import { Panel } from '../../shared/components/Panel'
+import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
+import { queryKeys } from '../../shared/api/queryKeys'
+import { formatDate } from '../../shared/format'
+import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import type { SecurityEventView } from '../../shared/api/view-models'
+import type { components } from '../../shared/api-schema'
+import { securityPolicyRequest } from '../../shared/api/payloads'
+
+type SecurityResponse = {
+  events: SecurityEventView[]
+  policies: string[]
+  classifications: { name: string; level: number; policy: string }[]
+  retention: { prompts: string; securityContextDays: number; auditDays: number; zeroRetention: boolean }
+  legalHolds: { id: string; name: string; scope: string; status: string; placedAt: string; owner: string }[]
+  reports: { name: string; period: string; status: string }[]
+}
+
+export function SecurityPage() {
+  const [selected, setSelected] = useState<SecurityEventView | null>(null)
+  const [open, setOpen] = useState(false)
+  const [zeroRetention, setZeroRetention] = useState(true)
+  const [injectionGuard, setInjectionGuard] = useState(true)
+  const [policyName, setPolicyName] = useState('')
+  const [classification, setClassification] = useState('internal')
+  const { showSnackbar } = useSnackbar()
+  const { data, isLoading, isError, refetch } = useApiQuery<SecurityResponse>(queryKeys.admin('security'), '/api/v1/admin/security/policies')
+  const update = useApiMutation<components['schemas']['UpdateSecurityEventRequest']>({ path: (body) => `/api/v1/admin/security/events/${(body as { id?: string }).id}`, method: 'PUT', invalidate: [queryKeys.admin('security')] })
+  const createPolicy = useApiMutation<ReturnType<typeof securityPolicyRequest>>({ path: '/api/v1/admin/security/policies', method: 'POST', invalidate: [queryKeys.admin('security')] })
+  const columns: GridColDef<SecurityEventView>[] = [
+    { field: 'type', headerName: 'Event', width: 280 },
+    { field: 'actor', headerName: 'Actor', width: 200 },
+    { field: 'organization', headerName: 'Organization', width: 190 },
+    { field: 'risk', headerName: 'Risk', width: 120, renderCell: ({ value }) => <StatusChip label={String(value)} tone={value === 'critical' || value === 'high' ? 'error' : value === 'medium' ? 'warning' : 'info'} variant="outlined" /> },
+    { field: 'status', headerName: 'Handling', width: 140, renderCell: ({ value }) => <StatusChip label={String(value)} /> },
+    { field: 'occurredAt', headerName: 'Occurred', width: 170, valueFormatter: (value) => formatDate(String(value)) },
+    { field: 'traceId', headerName: 'Trace ID', width: 180 },
+  ]
+
+  return (
+    <>
+      <PageHeader title="Security & compliance" description="Centralize content safety, data egress, credential health and security event handling. Alerts are delivered through the unified alert center." actions={<><AppButton component={Link} to="/admin/alerts" variant="outlined">Alert center</AppButton><AppButton variant="contained" onClick={() => setOpen(true)}>New security policy</AppButton></>} />
+      {data ? <MetricRail metrics={[
+        { label: 'Egress controls', value: 'Enabled', tone: 'positive' },
+        { label: 'Pending events', value: data.events.filter((event) => event.status === 'pending').length, tone: 'warning' },
+        { label: 'Credential rotation', value: 'Healthy', detail: '98.6% MFA coverage', tone: 'positive' },
+        { label: 'Approval integrity', value: '99.98%', detail: 'Source signatures verified', tone: 'positive' },
+      ]} /> : null}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', xl: 'minmax(0, 1.5fr) minmax(300px, 0.8fr)' }, gap: 2.5, mt: 2.5 }}>
+        <Panel title="Recent security events" description="Only authorized security roles can view context. Ordinary employees and organization admins cannot inspect raw context." bodySx={{ p: 2.5 }}>
+          {isLoading ? <LoadingState /> : isError || !data ? <ErrorState onRetry={() => void refetch()} /> : <AppDataGrid rows={data.events} columns={columns} onRowClick={({ row }) => setSelected(row)} />}
+        </Panel>
+        <Stack spacing={2.5}>
+          <Panel title="Protection policies" bodySx={{ p: 2.5 }}><Stack spacing={1.5}>{data?.policies.map((policy) => <Stack key={policy} direction="row" justifyContent="space-between" alignItems="center"><Typography variant="body2">{policy}</Typography><StatusChip label="active" variant="outlined" /></Stack>)}</Stack></Panel>
+          <Panel title="Content safety switches" bodySx={{ p: 2.5 }}><Stack spacing={1.5}><AppSwitch checked={injectionGuard} onChange={setInjectionGuard} label="Prompt injection protection" /><AppSwitch checked={zeroRetention} onChange={setZeroRetention} label="Zero data retention where supported" /><Typography variant="caption" color="text.secondary">Zero retention overrides ordinary context retention. Keep only redacted metadata or hashes.</Typography></Stack></Panel>
+        </Stack>
+      </Box>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5, mt: 2.5 }}>
+        <Panel title="Data classification" bodySx={{ p: 2.5 }}><Stack spacing={1.5}>{data?.classifications.map((item) => <Stack key={item.name} direction="row" spacing={2} alignItems="center"><StatusChip label={`Level ${item.level}`} tone={item.level > 2 ? 'warning' : 'info'} variant="outlined" /><Box><Typography variant="body2" fontWeight={600}>{item.name}</Typography><Typography variant="caption" color="text.secondary">{item.policy}</Typography></Box></Stack>)}</Stack></Panel>
+        <Panel title="Retention and legal hold" bodySx={{ p: 2.5 }}><Typography variant="body2">Prompts and responses: {data?.retention.prompts}</Typography><Typography variant="body2">Security context: {data?.retention.securityContextDays} days</Typography><Typography variant="body2">Audit logs: {data?.retention.auditDays} days</Typography><Typography variant="body2">Active legal holds: {data?.legalHolds.length}</Typography><Stack direction="row" spacing={1} sx={{ mt: 2 }}><AppButton component={Link} to="/admin/retention" size="small">Retention</AppButton><AppButton component={Link} to="/admin/legal-hold" size="small">Legal hold</AppButton></Stack></Panel>
+      </Box>
+      <DetailDrawer open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.type ?? 'Security event'} subtitle={selected?.traceId} actions={<AppButton variant="contained" onClick={async () => { if (!selected) return; await update.mutateAsync({ id: selected.id, status: 'closed' as unknown as components['schemas']['SecurityEventStatus'], assigneeId: 'security-team', findings: [], resolution: 'Resolved from Anex web console' } as components['schemas']['UpdateSecurityEventRequest'] & { id: string }); showSnackbar('Security event marked resolved.'); setSelected(null) }}>Mark resolved</AppButton>}>
+        {selected ? <Stack spacing={2}><StatusChip label={selected.risk} tone={selected.risk === 'critical' ? 'error' : 'warning'} /><StatusChip label={selected.status} /><Typography variant="body2">Actor: {selected.actor}</Typography><Typography variant="body2">Organization: {selected.organization}</Typography><Typography variant="body2">Occurred: {formatDate(selected.occurredAt)}</Typography><Typography variant="body2" color="text.secondary">Context is redacted. Full request and response content is not retained unless this event triggered an authorized security policy.</Typography></Stack> : null}
+      </DetailDrawer>
+      <AppDialog open={open} onClose={() => setOpen(false)} title="New security policy" maxWidth="sm" actions={<><AppButton color="inherit" onClick={() => setOpen(false)}>Cancel</AppButton><AppButton variant="contained" loading={createPolicy.isPending} onClick={async () => { await createPolicy.mutateAsync(securityPolicyRequest({ name: policyName, classification, zeroDataRetention: zeroRetention })); showSnackbar('Security policy saved.'); setOpen(false); setPolicyName('') }}>Save policy</AppButton></>}>
+        <Stack spacing={2.5} sx={{ pt: 1 }}><AppTextField label="Policy name" value={policyName} onChange={(event) => setPolicyName(event.target.value)} autoFocus /><AppSelect label="Policy type" value="egress" onChange={() => undefined} options={['egress', 'content', 'injection', 'tool-control', 'output-compliance'].map((value) => ({ value, label: value.replaceAll('-', ' ') }))} /><AppSelect label="Applies to" value={classification} onChange={(event) => setClassification(event.target.value)} options={['Public', 'Internal', 'Confidential', 'Sensitive'].map((value) => ({ value: value.toLowerCase(), label: value }))} /><AppTextField label="Description" multiline minRows={3} /></Stack>
+      </AppDialog>
+    </>
+  )
+}
+

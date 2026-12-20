@@ -1,0 +1,353 @@
+# Copyright 2026 Anex contributors
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+# http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_COVERAGE_THRESHOLD: "0.50"
+
+jobs:
+  dotnet-quality:
+    name: .NET restore, format, build, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Restore
+        run: dotnet restore Anex.slnx
+      - name: Verify formatting
+        run: dotnet format Anex.slnx --verify-no-changes --no-restore
+      - name: Build with warnings as errors
+        run: dotnet build Anex.slnx --configuration Release --warnaserror --no-restore
+      - name: Test with coverage
+        run: >-
+          dotnet test Anex.slnx --configuration Release --no-build
+          --settings coverlet.runsettings
+          --collect:"XPlat Code Coverage"
+          --results-directory artifacts/coverage/dotnet
+      - name: Enforce .NET line coverage
+        run: python3 scripts/check-coverage.py artifacts/coverage/dotnet --threshold "$DOTNET_COVERAGE_THRESHOLD"
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dotnet-coverage
+          path: artifacts/coverage/dotnet
+          if-no-files-found: warn
+
+  api-contract:
+    name: OpenAPI contract tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Gateway
+        run: |
+          dotnet restore src/backend/Anex.Gateway/Anex.Gateway.csproj
+          dotnet build src/backend/Anex.Gateway/Anex.Gateway.csproj --configuration Release --no-restore
+      - name: Install contract test requirements
+        run: python -m pip install -r tests/contract/requirements.txt
+      - name: Start Gateway and run Schemathesis
+        shell: bash
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ASPNETCORE_CONTENTROOT: ${{ github.workspace }}/src/backend/Anex.Gateway
+          ASPNETCORE_URLS: http://127.0.0.1:5022
+          Database__Provider: Sqlite
+          Database__ConnectionString: Data Source=${{ runner.temp }}/anex-contract.db
+          Database__AutoMigrate: "true"
+          Database__SeedDevelopmentData: "true"
+          Auth__DevelopmentIdentitiesEnabled: "true"
+          Auth__Issuer: http://127.0.0.1:5022
+          Security__DataProtectionKeysDirectory: ${{ runner.temp }}/anex-contract-keys
+          Logging__LogLevel__Default: Warning
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/anex-contract.log"
+          dotnet src/backend/Anex.Gateway/bin/Release/net11.0/Anex.Gateway.dll >"$log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:5022/health/live >/dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$log"
+              echo "Gateway exited before becoming healthy." >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            cat "$log"
+            echo "Timed out waiting for Gateway health." >&2
+            exit 1
+          fi
+          if ! pwsh -NoLogo -NoProfile -File tests/contract/run-contract-tests.ps1 -BaseUrl http://127.0.0.1:5022; then
+            cat "$log"
+            exit 1
+          fi
+
+  frontend-quality:
+    name: Frontend lint, typecheck, build, unit and E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        env:
+          VITE_API_MODE: live
+        run: npm run build
+      - name: Check frontend artifact
+        working-directory: .
+        run: python3 scripts/check-artifacts.py src/frontend/dist --report artifacts/frontend-artifact-check.json
+      - name: Detect Vitest specs
+        id: unit
+        shell: bash
+        run: |
+          if find src -type f \( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.spec.ts' -o -name '*.spec.tsx' \) -print -quit 2>/dev/null | grep -q .; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No Vitest specs are present; frontend unit tests are skipped until they are added."
+          fi
+      - name: Unit tests
+        if: steps.unit.outputs.available == 'true'
+        run: npm run test -- --coverage --reporter=verbose
+      - name: Upload frontend coverage
+        if: always() && steps.unit.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: src/frontend/coverage
+          if-no-files-found: warn
+      - name: Detect Playwright specs
+        id: e2e
+        shell: bash
+        run: |
+          if find tests/e2e -type f -name '*.spec.*' -print -quit 2>/dev/null | grep -q .; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No Playwright specs are present; E2E is skipped until they are added."
+          fi
+      - name: Install Playwright Chromium
+        if: steps.e2e.outputs.available == 'true'
+        run: npx playwright install --with-deps chromium
+      - name: E2E tests
+        if: steps.e2e.outputs.available == 'true'
+        run: npm run e2e
+      - name: Check Playwright artifacts
+        id: playwright-artifacts
+        if: always() && steps.e2e.outputs.available == 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          paths=()
+          for path in src/frontend/playwright-report src/frontend/test-results; do
+            if [ -d "$path" ] && find "$path" -type f -print -quit | grep -q .; then
+              paths+=("$path")
+            fi
+          done
+          if [ "${#paths[@]}" -gt 0 ]; then
+            python3 scripts/check-artifacts.py "${paths[@]}" --report artifacts/playwright-artifact-check.json
+          fi
+      - name: Upload Playwright reports
+        if: always() && steps.e2e.outputs.available == 'true' && steps.playwright-artifacts.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            src/frontend/playwright-report
+            src/frontend/test-results
+          if-no-files-found: warn
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: src/frontend/dist
+          if-no-files-found: error
+
+  backend-publish:
+    name: Self-contained backend artifact
+    needs: [dotnet-quality, frontend-quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - name: Build frontend assets
+        working-directory: src/frontend
+        env:
+          VITE_API_MODE: live
+        run: |
+          npm ci
+          npm run build
+      - name: Publish backend
+        run: pwsh -NoLogo -NoProfile -File scripts/publish-backend.ps1 -Rid linux-x64 -SkipFrontendBuild
+      - name: Check publish artifact
+        run: python3 scripts/check-artifacts.py artifacts/publish/backend/linux-x64 --report artifacts/backend-artifact-check.json
+      - name: Upload backend artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anex-backend-linux-x64
+          path: artifacts/publish/backend/linux-x64
+          if-no-files-found: error
+
+  client-publish:
+    name: Client artifact (${{ matrix.rid }})
+    needs: [dotnet-quality]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            python: python
+          - rid: win-arm64
+            os: windows-latest
+            python: python
+          - rid: osx-x64
+            os: macos-latest
+            python: python3
+          - rid: osx-arm64
+            os: macos-latest
+            python: python3
+          - rid: linux-x64
+            os: ubuntu-24.04
+            python: python3
+          - rid: linux-arm64
+            os: ubuntu-24.04
+            python: python3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Publish CLI
+        run: pwsh -NoLogo -NoProfile -File scripts/publish-cli.ps1 -Rid ${{ matrix.rid }}
+      - name: Publish Desktop
+        run: pwsh -NoLogo -NoProfile -File scripts/publish-desktop.ps1 -Rid ${{ matrix.rid }}
+      - name: Check client artifacts
+        run: >-
+          ${{ matrix.python }} scripts/check-artifacts.py
+          artifacts/publish/cli/${{ matrix.rid }}
+          artifacts/publish/desktop/${{ matrix.rid }}
+          --report artifacts/client-artifact-check-${{ matrix.rid }}.json
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anex-cli-${{ matrix.rid }}
+          path: artifacts/publish/cli/${{ matrix.rid }}
+          if-no-files-found: error
+      - name: Upload Desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anex-desktop-${{ matrix.rid }}
+          path: artifacts/publish/desktop/${{ matrix.rid }}
+          if-no-files-found: error
+
+  container:
+    name: Container build and health smoke test
+    needs: [dotnet-quality, frontend-quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build container
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          push: false
+          tags: anex-gateway:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Validate Compose configuration
+        run: docker compose --env-file scripts/anex.env.example config --quiet
+      - name: Verify health endpoint and graceful startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_id=$(docker run --detach --name anex-ci-smoke --publish 127.0.0.1:8080:8080 anex-gateway:ci)
+          cleanup() {
+            docker logs anex-ci-smoke || true
+            docker rm --force anex-ci-smoke || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$container_id")
+            state=$(docker inspect --format '{{.State.Status}}' "$container_id")
+            if [ "$status" = "healthy" ]; then
+              echo "Container is healthy."
+              exit 0
+            fi
+            if [ "$state" = "exited" ] || [ "$status" = "unhealthy" ]; then
+              echo "Container failed its health check." >&2
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for container health." >&2
+          exit 1

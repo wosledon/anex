@@ -1,0 +1,483 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import type {
+  AlertView,
+  ApprovalEventView,
+  AssetView,
+  AuditView,
+  BudgetView,
+  CallView,
+  ConfigReleaseView,
+  CostRowView,
+  DeviceView,
+  DiagnosticView,
+  DistributionRow,
+  EmployeeModelView,
+  EmployeeOverviewView,
+  OrganizationView,
+  OverviewView,
+  PersonalRouteView,
+  PersonalSupplierView,
+  QuotaView,
+  ResourceView,
+  RouteGraphView,
+  SecurityEventView,
+  SettingsView,
+  SupplierView,
+  TrendPoint,
+  UsageView,
+  UserView,
+} from './view-models'
+
+const iso = (day: number, hour: number, minute = 0) => `2026-12-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00Z`
+
+const suppliers: SupplierView[] = [
+  { id: 'sup-1', name: 'Northstar Inference', protocol: 'openai-responses', endpoint: 'https://models.northstar.internal/v1', region: 'cn-east-1', credentialStatus: 'reference', health: 'healthy', requests: 18420, latency: 820, errorRate: 0.004, models: 5 },
+  { id: 'sup-2', name: 'Atlas Compute', protocol: 'openai', endpoint: 'https://atlas.internal/v1', region: 'cn-north-1', credentialStatus: 'configured', health: 'healthy', requests: 12980, latency: 1040, errorRate: 0.008, models: 4 },
+  { id: 'sup-3', name: 'Meridian Research', protocol: 'anthropic', endpoint: 'https://meridian.internal/anthropic', region: 'eu-central-1', credentialStatus: 'reference', health: 'degraded', requests: 6210, latency: 1460, errorRate: 0.026, models: 3 },
+  { id: 'sup-4', name: 'Private GPU Pool', protocol: 'openai', endpoint: 'http://gpu-pool.internal:8000/v1', region: 'on-prem', credentialStatus: 'configured', health: 'healthy', requests: 4450, latency: 690, errorRate: 0.002, models: 2 },
+]
+
+const models = [
+  { id: 'model-1', name: 'Aurora 4.1', code: 'aurora-4.1', supplierId: 'sup-1', supplierName: 'Northstar Inference', protocol: 'openai-responses' as const, capabilities: ['text', 'vision', 'tools', 'structured-output'], contextLength: 200000, inputPrice: 0.000018, outputPrice: 0.000072, currency: 'CNY', health: 'healthy' as const, successRate: 99.4, latency: 840, status: 'active' as const },
+  { id: 'model-2', name: 'Aurora 4.1 Mini', code: 'aurora-4.1-mini', supplierId: 'sup-1', supplierName: 'Northstar Inference', protocol: 'openai-responses' as const, capabilities: ['text', 'tools', 'structured-output'], contextLength: 128000, inputPrice: 0.000006, outputPrice: 0.000024, currency: 'CNY', health: 'healthy' as const, successRate: 99.7, latency: 520, status: 'active' as const },
+  { id: 'model-3', name: 'Atlas Code 70B', code: 'atlas-code-70b', supplierId: 'sup-2', supplierName: 'Atlas Compute', protocol: 'openai' as const, capabilities: ['text', 'tools'], contextLength: 64000, inputPrice: 0.000012, outputPrice: 0.000048, currency: 'CNY', health: 'healthy' as const, successRate: 99.1, latency: 980, status: 'active' as const },
+  { id: 'model-4', name: 'Meridian Reason', code: 'meridian-reason', supplierId: 'sup-3', supplierName: 'Meridian Research', protocol: 'anthropic' as const, capabilities: ['text', 'vision', 'tools'], contextLength: 200000, inputPrice: 0.000028, outputPrice: 0.000084, currency: 'CNY', health: 'degraded' as const, successRate: 97.4, latency: 1480, status: 'active' as const },
+  { id: 'model-5', name: 'Private Embed v3', code: 'private-embed-v3', supplierId: 'sup-4', supplierName: 'Private GPU Pool', protocol: 'openai' as const, capabilities: ['embedding'], contextLength: 32000, inputPrice: 0.000002, outputPrice: 0, currency: 'CNY', health: 'healthy' as const, successRate: 99.9, latency: 180, status: 'active' as const },
+  { id: 'model-6', name: 'Private Rerank v2', code: 'private-rerank-v2', supplierId: 'sup-4', supplierName: 'Private GPU Pool', protocol: 'openai' as const, capabilities: ['rerank'], contextLength: 16000, inputPrice: 0.000001, outputPrice: 0, currency: 'CNY', health: 'healthy' as const, successRate: 99.8, latency: 140, status: 'active' as const },
+]
+
+const employeeModels: EmployeeModelView[] = [
+  { id: 'em-1', name: 'Aurora 4.1', code: 'aurora-4.1', capabilities: ['text', 'vision', 'tools', 'structured-output'], contextLength: 200000, health: 'healthy', successRate: 99.4, latency: 840, status: 'active', description: 'General-purpose model for analysis, writing and tool-assisted work.' },
+  { id: 'em-2', name: 'Aurora 4.1 Mini', code: 'aurora-4.1-mini', capabilities: ['text', 'tools', 'structured-output'], contextLength: 128000, health: 'healthy', successRate: 99.7, latency: 520, status: 'active', description: 'Fast, low-cost option for everyday coding and operational tasks.' },
+  { id: 'em-3', name: 'Atlas Code 70B', code: 'atlas-code-70b', capabilities: ['text', 'tools'], contextLength: 64000, health: 'healthy', successRate: 99.1, latency: 980, status: 'active', description: 'Code-focused model for repository maintenance and review.' },
+  { id: 'em-4', name: 'Meridian Reason', code: 'meridian-reason', capabilities: ['text', 'vision', 'tools'], contextLength: 200000, health: 'degraded', successRate: 97.4, latency: 1480, status: 'active', description: 'Careful reasoning for complex planning and structured analysis.' },
+  { id: 'em-5', name: 'Private Embed v3', code: 'private-embed-v3', capabilities: ['embedding'], contextLength: 32000, health: 'healthy', successRate: 99.9, latency: 180, status: 'active', description: 'Private embedding model for internal retrieval workflows.' },
+]
+
+const trend: TrendPoint[] = Array.from({ length: 14 }, (_, index) => ({
+  label: `${index + 7} Dec`,
+  requests: 680 + ((index * 173) % 520),
+  p95: 1100 + ((index * 97) % 700),
+  firstToken: 260 + ((index * 43) % 210),
+  cost: 410 + ((index * 29) % 180),
+}))
+
+const calls: CallView[] = Array.from({ length: 24 }, (_, index) => ({
+  id: `call-${index + 1}`,
+  occurredAt: iso(20, 13 - (index % 8), 54 - (index % 40)),
+  actor: index % 5 === 0 ? `workload:revenue-ops-${index % 3}` : ['Lin Wei', 'Chen Yu', 'Sofia Martins', '王岚'][index % 4],
+  organization: ['Platform Engineering', 'Data Intelligence', 'Customer Operations', 'Security'][index % 4],
+  model: employeeModels[index % employeeModels.length].code,
+  supplier: suppliers[index % suppliers.length].name,
+  status: index % 11 === 0 ? 'failed' : index % 7 === 0 ? 'slow' : 'success',
+  tokens: 1400 + ((index * 811) % 14000),
+  cost: 0.18 + ((index * 37) % 260) / 100,
+  latency: 420 + ((index * 173) % 2600),
+  traceId: `01K8X${String(index + 1).padStart(10, '0')}`,
+  errorCode: index % 11 === 0 ? 'upstream_rate_limited' : undefined,
+  retries: index % 11 === 0 ? 2 : index % 7 === 0 ? 1 : 0,
+}))
+
+const routeGraph: RouteGraphView = {
+  routeId: 'route-aurora',
+  version: 'v42',
+  published: true,
+  nodes: [
+    { id: 'gateway', kind: 'gateway', label: 'Anex Gateway', subtitle: 'Production edge', status: 'healthy', metric: '4.2k req/min' },
+    { id: 'aurora', kind: 'model', label: 'aurora-4.1', subtitle: 'Public model', status: 'healthy', metric: '61% traffic', modelId: 'model-1' },
+    { id: 'atlas', kind: 'model', label: 'atlas-code-70b', subtitle: 'Public model', status: 'healthy', metric: '27% traffic', modelId: 'model-3' },
+    { id: 'reason', kind: 'model', label: 'meridian-reason', subtitle: 'Public model', status: 'degraded', metric: '12% traffic', modelId: 'model-4' },
+    { id: 'priority', kind: 'strategy', label: 'Priority + failover', subtitle: 'org.region = cn-east', status: 'active', metric: 'p95 1.18s', strategy: 'priority' },
+    { id: 'cost', kind: 'strategy', label: 'Lowest cost', subtitle: 'price configured', status: 'active', metric: '¥0.42 saved', strategy: 'lowest-cost' },
+    { id: 'latency', kind: 'strategy', label: 'Lowest latency', subtitle: 'live health window', status: 'active', metric: 'p95 820ms', strategy: 'lowest-latency' },
+    { id: 'northstar', kind: 'supplier', label: 'Northstar', subtitle: 'aurora-4.1', status: 'healthy', metric: '99.6% success', supplierId: 'sup-1' },
+    { id: 'atlas-upstream', kind: 'supplier', label: 'Atlas Compute', subtitle: 'atlas-code-70b', status: 'healthy', metric: '99.1% success', supplierId: 'sup-2' },
+    { id: 'meridian', kind: 'supplier', label: 'Meridian', subtitle: 'meridian-reason', status: 'degraded', metric: '97.4% success', supplierId: 'sup-3' },
+  ],
+  edges: [
+    { id: 'e1', source: 'gateway', target: 'aurora', weight: 61 },
+    { id: 'e2', source: 'gateway', target: 'atlas', weight: 27 },
+    { id: 'e3', source: 'gateway', target: 'reason', weight: 12 },
+    { id: 'e4', source: 'aurora', target: 'priority', condition: 'core workload' },
+    { id: 'e5', source: 'aurora', target: 'cost', weight: 58 },
+    { id: 'e6', source: 'atlas', target: 'latency', weight: 44 },
+    { id: 'e7', source: 'reason', target: 'priority', weight: 56 },
+    { id: 'e8', source: 'priority', target: 'northstar', priority: 1, failover: true },
+    { id: 'e9', source: 'priority', target: 'atlas-upstream', priority: 2, failover: true },
+    { id: 'e10', source: 'cost', target: 'northstar', weight: 72 },
+    { id: 'e11', source: 'latency', target: 'atlas-upstream', weight: 81 },
+    { id: 'e12', source: 'priority', target: 'meridian', priority: 3, failover: true },
+  ],
+  metrics: { models: 3, strategies: 3, healthyUpstreams: 2, successRate: 99.2, failovers: 18 },
+  reliability: { retries: 2, connectionTimeout: 8, firstTokenTimeout: 20, circuitBreaker: 5, degradation: 'backup → cache → explicit error' },
+}
+
+const personalRoutes: PersonalRouteView[] = [
+  { id: 'pr-1', name: 'Daily coding', model: 'Atlas Code 70B', modelCode: 'atlas-code-70b', strategy: 'priority', primarySupplier: 'Enterprise default', primaryModel: 'atlas-code-70b', backupSupplier: 'My private pool', backupModel: 'qwen-coder-32b', status: 'active' },
+  { id: 'pr-2', name: 'Deep research', model: 'Meridian Reason', modelCode: 'meridian-reason', strategy: 'lowest-cost', primarySupplier: 'My private pool', primaryModel: 'deepseek-r1', backupSupplier: 'Enterprise default', backupModel: 'meridian-reason', status: 'active' },
+  { id: 'pr-3', name: 'Fast summaries', model: 'Aurora 4.1 Mini', modelCode: 'aurora-4.1-mini', strategy: 'lowest-latency', primarySupplier: 'Enterprise default', primaryModel: 'aurora-4.1-mini', backupSupplier: '', backupModel: '', status: 'stopped', reason: 'Referenced supplier is temporarily unavailable.' },
+]
+
+const personalSuppliers: PersonalSupplierView[] = [
+  { id: 'ps-default', name: 'Enterprise default', kind: 'enterprise-default', protocol: 'openai-responses', credentialStatus: 'configured', health: 'healthy', models: ['aurora-4.1', 'aurora-4.1-mini', 'atlas-code-70b', 'meridian-reason'], status: 'active', dataPolicyAccepted: true },
+  { id: 'ps-1', name: 'My private pool', kind: 'personal', protocol: 'openai', endpoint: 'https://llm.home.internal/v1', credentialStatus: 'configured', health: 'healthy', models: ['qwen-coder-32b', 'deepseek-r1'], status: 'active', dataPolicyAccepted: true },
+  { id: 'ps-2', name: 'Research sandbox', kind: 'personal', protocol: 'anthropic', endpoint: 'https://research.internal/anthropic', credentialStatus: 'not-configured', health: 'degraded', models: ['reasoner-mini'], status: 'stopped', dataPolicyAccepted: false },
+]
+
+const organizations: OrganizationView[] = [
+  { id: 'org-root', name: 'Anex Industries', members: 1284, tokensToday: 8420000, costToday: 6240, budgetUsage: 62, status: 'active' },
+  { id: 'org-platform', name: 'Platform Engineering', parentId: 'org-root', members: 186, tokensToday: 2140000, costToday: 1820, budgetUsage: 71, status: 'active' },
+  { id: 'org-data', name: 'Data Intelligence', parentId: 'org-root', members: 94, tokensToday: 1680000, costToday: 1440, budgetUsage: 48, status: 'active' },
+  { id: 'org-ops', name: 'Customer Operations', parentId: 'org-root', members: 642, tokensToday: 3260000, costToday: 2010, budgetUsage: 83, status: 'active' },
+  { id: 'org-security', name: 'Security', parentId: 'org-root', members: 38, tokensToday: 420000, costToday: 360, budgetUsage: 29, status: 'active' },
+  { id: 'org-research', name: 'Applied Research', parentId: 'org-platform', members: 72, tokensToday: 920000, costToday: 610, budgetUsage: 54, status: 'active' },
+]
+
+const users: UserView[] = [
+  { id: 'u-1', name: 'Lin Wei', email: 'lin.wei@anex.example', organization: 'Platform Engineering', role: 'Developer', status: 'active', lastLogin: iso(20, 13, 42) },
+  { id: 'u-2', name: 'Chen Yu', email: 'chen.yu@anex.example', organization: 'Data Intelligence', role: 'Organization admin', status: 'active', lastLogin: iso(20, 12, 18) },
+  { id: 'u-3', name: 'Sofia Martins', email: 'sofia.martins@anex.example', organization: 'Customer Operations', role: 'Employee', status: 'active', lastLogin: iso(20, 11, 56) },
+  { id: 'u-4', name: '王岚', email: 'lan.wang@anex.example', organization: 'Security', role: 'Security auditor', status: 'active', lastLogin: iso(20, 10, 33) },
+  { id: 'u-5', name: 'Morgan Lee', email: 'morgan.lee@anex.example', organization: 'Applied Research', role: 'Developer', status: 'invited', lastLogin: '—' },
+  { id: 'u-6', name: 'Arjun Patel', email: 'arjun.patel@anex.example', organization: 'Customer Operations', role: 'Employee', status: 'disabled', lastLogin: iso(18, 16, 22) },
+]
+
+const devices: DeviceView[] = [
+  { id: 'dev-1', employee: 'Lin Wei', organization: 'Platform Engineering', client: 'Code CLI', device: 'Windows 11 · WORK-24', location: 'Shanghai, CN', scopes: ['model:invoke', 'workspace:report', 'telemetry:write'], expiresAt: iso(20, 21, 42), lastActivity: iso(20, 13, 42), status: 'active', current: true },
+  { id: 'dev-2', employee: 'Chen Yu', organization: 'Data Intelligence', client: 'Anex Desktop', device: 'macOS 15 · MBP-CY', location: 'Beijing, CN', scopes: ['model:invoke', 'workspace:report', 'telemetry:write', 'tool:report'], expiresAt: iso(20, 20, 18), lastActivity: iso(20, 12, 18), status: 'active' },
+  { id: 'dev-3', employee: 'Sofia Martins', organization: 'Customer Operations', client: 'IDE plugin', device: 'Ubuntu 24.04 · OPS-17', location: 'Singapore', scopes: ['model:invoke', 'telemetry:write'], expiresAt: iso(20, 19, 56), lastActivity: iso(20, 11, 56), status: 'active' },
+  { id: 'dev-4', employee: 'Arjun Patel', organization: 'Customer Operations', client: 'ZCode', device: 'Windows 10 · OPS-09', location: 'Bengaluru, IN', scopes: ['model:invoke'], expiresAt: iso(18, 23, 22), lastActivity: iso(18, 16, 22), status: 'revoked' },
+]
+
+const resources: ResourceView[] = [
+  { id: 'res-1', name: 'Incident review prompt', kind: 'prompt', version: 'v3.2', owner: 'Platform Engineering', organization: 'Platform Engineering', status: 'published', callsToday: 428, successRate: 98.7, description: 'Structured incident review with evidence and action ownership.' },
+  { id: 'res-2', name: 'Code review assistant', kind: 'skill', version: 'v1.8', owner: 'Applied Research', organization: 'Platform Engineering', status: 'published', callsToday: 316, successRate: 99.2, description: 'Repository-aware review checklist with risk classification.' },
+  { id: 'res-3', name: 'Incident timeline', kind: 'tool', version: 'v2.1', owner: 'Customer Operations', organization: 'Customer Operations', status: 'published', callsToday: 204, successRate: 97.8, description: 'Builds a normalized timeline from operational events.' },
+  { id: 'res-4', name: 'Internal knowledge MCP', kind: 'mcp', version: 'v1.4', owner: 'Data Intelligence', organization: 'Data Intelligence', status: 'published', callsToday: 186, successRate: 99.5, description: 'Read-only internal knowledge retrieval tools.' },
+  { id: 'res-5', name: 'Support triage agent', kind: 'agent', version: 'v0.9', owner: 'Customer Operations', organization: 'Customer Operations', status: 'draft', callsToday: 42, successRate: 94.1, description: 'Draft routing profile for customer support triage.' },
+  { id: 'res-6', name: 'Threat summary prompt', kind: 'prompt', version: 'v2.0', owner: 'Security', organization: 'Security', status: 'published', callsToday: 88, successRate: 99.1, description: 'Produces a bounded security event summary from metadata.' },
+]
+
+const assets: AssetView[] = [
+  { id: 'asset-1', name: 'Incident review prompt', kind: 'prompt', owner: 'Platform Engineering', organization: 'Platform Engineering', resourceId: 'res-1', version: 'v3.2', scope: 'All organizations', callsToday: 428, status: 'active' },
+  { id: 'asset-2', name: 'Code review assistant', kind: 'skill', owner: 'Applied Research', organization: 'Platform Engineering', resourceId: 'res-2', version: 'v1.8', scope: 'Engineering', callsToday: 316, status: 'active' },
+  { id: 'asset-3', name: 'Internal knowledge MCP', kind: 'mcp', owner: 'Data Intelligence', organization: 'Data Intelligence', resourceId: 'res-4', version: 'v1.4', scope: 'Authorized teams', callsToday: 186, status: 'active' },
+  { id: 'candidate-1', name: 'Customer summary skill', kind: 'skill', owner: 'Customer Operations', organization: 'Customer Operations', resourceId: 'obs-91', version: 'v0.7', scope: 'Candidate', callsToday: 154, status: 'draft', score: 87, reason: 'Used by 6 teams with 96.8% success and low latency.' },
+  { id: 'candidate-2', name: 'Log triage tool', kind: 'tool', owner: 'Platform Engineering', organization: 'Platform Engineering', resourceId: 'obs-44', version: 'v1.1', scope: 'Candidate', callsToday: 121, status: 'draft', score: 79, reason: 'Repeated implementations detected in 4 organizations.' },
+]
+
+const costRows: CostRowView[] = organizations.slice(1).map((organization, index) => ({
+  id: `cost-${index + 1}`,
+  organization: organization.name,
+  model: employeeModels[index % employeeModels.length].name,
+  supplier: suppliers[index % suppliers.length].name,
+  amount: 620 + index * 245,
+  currency: 'CNY',
+  tokens: 480000 + index * 260000,
+  requests: 3200 + index * 1780,
+  change: [12.4, -3.8, 18.2, 2.1][index],
+}))
+
+const budgets: BudgetView[] = organizations.slice(1).map((organization) => ({
+  id: `budget-${organization.id}`,
+  organization: organization.name,
+  used: Math.round(organization.costToday * 26),
+  total: 52000 + organization.members * 55,
+  currency: 'CNY',
+  usage: organization.budgetUsage,
+  status: organization.budgetUsage > 80 ? 'near-limit' : 'normal',
+}))
+
+const quotas: QuotaView[] = [
+  { id: 'q-1', scope: 'Lin Wei', dimension: 'tokens', used: 1420000, total: 2000000, period: 'December 2026', status: 'normal', overagePolicy: 'reject' },
+  { id: 'q-2', scope: 'Customer Operations', dimension: 'requests', used: 184000, total: 200000, period: 'December 2026', status: 'near-limit', overagePolicy: 'notify-and-allow' },
+  { id: 'q-3', scope: 'revenue-ops workload', dimension: 'concurrency', used: 18, total: 24, period: 'Current window', status: 'normal', overagePolicy: 'queue' },
+  { id: 'q-4', scope: 'Applied Research', dimension: 'calls', used: 5200, total: 5000, period: 'December 2026', status: 'exceeded', overagePolicy: 'degrade' },
+]
+
+const securityEvents: SecurityEventView[] = [
+  { id: 'sec-1', type: 'Sensitive data egress blocked', actor: 'workload:support-export', organization: 'Customer Operations', risk: 'high', status: 'investigating', occurredAt: iso(20, 13, 12), traceId: '01K8XSEC00001' },
+  { id: 'sec-2', type: 'Prompt injection pattern', actor: 'Lin Wei', organization: 'Platform Engineering', risk: 'medium', status: 'resolved', occurredAt: iso(20, 11, 48), traceId: '01K8XSEC00002' },
+  { id: 'sec-3', type: 'Unusual token velocity', actor: 'workload:revenue-ops-2', organization: 'Customer Operations', risk: 'critical', status: 'pending', occurredAt: iso(20, 10, 36), traceId: '01K8XSEC00003' },
+  { id: 'sec-4', type: 'Unregistered tool observed', actor: 'Chen Yu', organization: 'Data Intelligence', risk: 'low', status: 'resolved', occurredAt: iso(19, 17, 24), traceId: '01K8XSEC00004' },
+]
+
+const alerts: AlertView[] = [
+  { id: 'alert-1', category: 'model', rule: 'Upstream error rate', object: 'Meridian Research', severity: 'warning', status: 'firing', owner: 'Model operations', triggeredAt: iso(20, 13, 18) },
+  { id: 'alert-2', category: 'cost', rule: 'Budget forecast', object: 'Customer Operations', severity: 'warning', status: 'acknowledged', owner: 'Finance operations', triggeredAt: iso(20, 12, 4) },
+  { id: 'alert-3', category: 'security', rule: 'Sensitive egress policy', object: 'support-export', severity: 'critical', status: 'firing', owner: 'Security', triggeredAt: iso(20, 13, 12) },
+  { id: 'alert-4', category: 'runtime', rule: 'P95 latency', object: 'Anex Gateway', severity: 'info', status: 'resolved', owner: 'Platform Engineering', triggeredAt: iso(20, 9, 42) },
+]
+
+const audit: AuditView[] = [
+  { id: 'audit-1', occurredAt: iso(20, 13, 36), actor: 'Lin Wei', event: 'Personal supplier credential rotated', object: 'My private pool', result: 'success', traceId: '01K8XAUD00001', integrity: 'verified', type: 'management' },
+  { id: 'audit-2', occurredAt: iso(20, 13, 12), actor: 'security-service', event: 'Data egress request blocked', object: 'support-export', result: 'success', traceId: '01K8XSEC00001', integrity: 'verified', type: 'management' },
+  { id: 'audit-3', occurredAt: iso(20, 12, 58), actor: 'tool:code-cli', event: 'Approval resolved', object: 'repository.write', result: 'success', traceId: '01K8XAPR00001', integrity: 'verified', type: 'approval' },
+  { id: 'audit-4', occurredAt: iso(20, 11, 24), actor: 'Chen Yu', event: 'Organization budget updated', object: 'Data Intelligence', result: 'success', traceId: '01K8XAUD00002', integrity: 'verified', type: 'management' },
+  { id: 'audit-5', occurredAt: iso(20, 10, 8), actor: 'unknown', event: 'Sign-in failed', object: 'employee:s.martins', result: 'failed', traceId: '01K8XAUD00003', integrity: 'verified', type: 'management' },
+]
+
+const employeeOverview: EmployeeOverviewView = {
+  name: 'Lin Wei',
+  organization: 'Platform Engineering',
+  session: { client: 'Code CLI', device: 'WORK-24 · Windows 11', status: 'Active · refreshes automatically' },
+  workspace: { name: 'anex-gateway', projectCode: 'PLAT-142', lastSeen: iso(20, 13, 45), status: 'healthy', reportedPath: false },
+  metrics: { tokensToday: 184200, costToday: 12.84, budgetRemaining: 71, availableModels: employeeModels.length },
+  recent: [
+    { resource: 'Code review assistant', type: 'SKILL', occurredAt: iso(20, 13, 41), traceId: '01K8XEMP00001' },
+    { resource: 'Incident review prompt', type: 'Prompt', occurredAt: iso(20, 13, 22), traceId: '01K8XEMP00002' },
+    { resource: 'atlas-code-70b', type: 'Model', occurredAt: iso(20, 12, 58), traceId: '01K8XEMP00003' },
+  ],
+  favoriteModels: employeeModels.slice(0, 3).map((model) => ({ code: model.code, name: model.name })),
+}
+
+const usage: UsageView[] = Array.from({ length: 18 }, (_, index) => ({
+  id: `usage-${index + 1}`,
+  occurredAt: iso(20, 13 - (index % 6), 58 - (index % 45)),
+  resource: index % 4 === 1 ? 'Code review assistant' : index % 4 === 2 ? 'Internal knowledge MCP' : index % 4 === 3 ? 'repository.write approval' : employeeModels[index % employeeModels.length].code,
+  type: (['model', 'tool', 'mcp', 'approval'] as const)[index % 4],
+  status: index % 9 === 0 ? 'failed' : 'success',
+  tokens: 240 + ((index * 389) % 6200),
+  cost: 0.01 + ((index * 7) % 90) / 100,
+  latency: 180 + ((index * 97) % 1700),
+  traceId: `01K8XUSE${String(index + 1).padStart(5, '0')}`,
+  resourceId: index % 4 === 0 ? undefined : `res-${(index % 6) + 1}`,
+  version: index % 4 === 0 ? undefined : `v${(index % 3) + 1}.${index % 5}`,
+  error: index % 9 === 0 ? 'Upstream rate limit reached.' : undefined,
+}))
+
+const approvals: ApprovalEventView[] = [
+  { id: 'approval-1', sourceApprovalId: 'tool-apr-8421', tool: 'repository.write', result: 'approved', approver: 'Lin Wei', requestedAt: iso(20, 13, 18), resolvedAt: iso(20, 13, 19), traceId: '01K8XAPR00001', integrity: 'verified' },
+  { id: 'approval-2', sourceApprovalId: 'tool-apr-8420', tool: 'mcp.filesystem.write', result: 'rejected', approver: 'Lin Wei', requestedAt: iso(20, 12, 42), resolvedAt: iso(20, 12, 43), traceId: '01K8XAPR00002', integrity: 'verified' },
+  { id: 'approval-3', sourceApprovalId: 'tool-apr-8419', tool: 'shell.execute', result: 'expired', approver: '—', requestedAt: iso(20, 11, 30), resolvedAt: iso(20, 11, 35), traceId: '01K8XAPR00003', integrity: 'verified' },
+]
+
+const overview: OverviewView = {
+  metrics: { requests: 42060, activeEmployees: 842, tokens: 18420000, cacheHitRate: 34.8, cost: 6240, budgetUsage: 62, successRate: 99.2, p95Latency: 1180, approvals: 328 },
+  trend,
+  suppliers: suppliers.map((supplier, index) => ({ name: supplier.name, value: [46, 29, 14, 11][index], latency: supplier.latency, health: supplier.health })),
+  approvals: { approved: 246, rejected: 41, timedOut: 29, revoked: 12, sources: [{ name: 'Code CLI', value: 54, latency: 0, health: 'healthy' }, { name: 'Desktop Agent', value: 28, latency: 0, health: 'healthy' }, { name: 'IDE plugin', value: 18, latency: 0, health: 'healthy' }] },
+  organizations: organizations.slice(1).map((organization, index) => ({ name: organization.name, activeEmployees: [142, 76, 498, 31, 56][index] })),
+  serviceHealth: [{ name: 'Authentication', status: 'healthy', checkedAt: iso(20, 13, 45) }, { name: 'Model gateway', status: 'healthy', checkedAt: iso(20, 13, 45) }, { name: 'Event ingestion', status: 'degraded', checkedAt: iso(20, 13, 45) }, { name: 'Cost calibration', status: 'healthy', checkedAt: iso(20, 13, 45) }],
+}
+
+const settings: SettingsView = {
+  environment: 'Production',
+  logLevel: 'Information',
+  debugMode: false,
+  syncSource: 'HR Directory API',
+  syncFrequency: 'Daily at 02:00',
+  syncAuth: 'Workload identity + mTLS',
+  promptRetention: 'none',
+  securityRetentionDays: 30,
+  auditRetentionDays: 365,
+  accessTokenMinutes: 15,
+  refreshTokenHours: 8,
+  vaultEnabled: false,
+  notificationChannels: ['Email', 'Webhook', 'Feishu'],
+}
+
+const releases: ConfigReleaseView[] = [
+  { id: 'release-1', version: 'v42', status: 'published', author: 'Lin Wei', publishedAt: iso(20, 9, 12), changes: 18, scope: 'All organizations' },
+  { id: 'release-2', version: 'v43', status: 'canary', author: 'Chen Yu', publishedAt: iso(20, 12, 30), changes: 6, scope: 'Platform Engineering · 10% traffic' },
+  { id: 'release-3', version: 'v41', status: 'rolled-back', author: 'Sofia Martins', publishedAt: iso(19, 18, 4), changes: 11, scope: 'Customer Operations' },
+]
+
+const diagnostics: DiagnosticView[] = [
+  { service: 'Gateway API', status: 'healthy', latency: 24, detail: 'All instances ready; configuration v42 loaded.', checkedAt: iso(20, 13, 46) },
+  { service: 'SQLite / persistence', status: 'healthy', latency: 3, detail: 'WAL enabled; foreign keys enforced.', checkedAt: iso(20, 13, 46) },
+  { service: 'SignalR', status: 'healthy', latency: 12, detail: '2,481 connections across scoped groups.', checkedAt: iso(20, 13, 46) },
+  { service: 'Event ingestion', status: 'degraded', latency: 184, detail: 'Queue lag above threshold; workers remain available.', checkedAt: iso(20, 13, 46) },
+  { service: 'Cost calibration', status: 'healthy', latency: 41, detail: 'Last supplier reconciliation completed successfully.', checkedAt: iso(20, 13, 46) },
+]
+
+export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
+  const url = new URL(path, 'https://anex.internal')
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (path.startsWith('/api/v1/admin/routing/simulate')) {
+    return { pathNodeIds: ['gateway', 'aurora', 'latency', 'northstar'], finalModelId: 'model-1', finalSupplierId: 'sup-1', explanation: 'Matched the lowest-latency healthy candidate for the selected organization and tags.' } as T
+  }
+  if (method !== 'GET' && method !== 'HEAD') {
+    return { ok: true, id: `created-${Date.now()}` } as T
+  }
+
+  let payload: unknown
+  switch (url.pathname) {
+    case '/api/v1/admin/overview':
+      payload = overview
+      break
+    case '/api/v1/admin/calls':
+      payload = { items: calls, total: calls.length }
+      break
+    case '/api/v1/admin/suppliers':
+      payload = { items: suppliers, total: suppliers.length }
+      break
+    case '/api/v1/admin/models':
+      payload = { items: models, total: models.length }
+      break
+    case '/api/v1/admin/routing':
+      payload = routeGraph
+      break
+    case '/api/v1/admin/organizations':
+      payload = {
+        items: organizations,
+        syncHistory: [
+          { id: 'sync-1', startedAt: iso(20, 2), trigger: 'Scheduled', status: 'success', added: 3, updated: 18, conflicts: 1 },
+          { id: 'sync-2', startedAt: iso(19, 2), trigger: 'Scheduled', status: 'success', added: 0, updated: 4, conflicts: 0 },
+          { id: 'sync-3', startedAt: iso(18, 14), trigger: 'Manual', status: 'failed', added: 0, updated: 0, conflicts: 0 },
+        ],
+      }
+      break
+    case '/api/v1/admin/users':
+      payload = { items: users, total: users.length }
+      break
+    case '/api/v1/admin/permissions':
+      payload = {
+        roles: ['Platform admin', 'Organization admin', 'Node admin', 'Security auditor', 'Employee', 'Developer / workload owner', 'Read-only auditor'],
+        matrix: [
+          { role: 'Platform admin', scope: 'All organizations', models: 'All', network: 'Manage', workloads: 'Manage' },
+          { role: 'Organization admin', scope: 'Own organization + descendants', models: 'Authorized', network: 'View', workloads: 'View' },
+          { role: 'Node admin', scope: 'Own node + descendants', models: 'Authorized', network: 'View', workloads: 'View' },
+          { role: 'Security auditor', scope: 'Authorized security scope', models: 'View', network: 'View', workloads: 'View' },
+          { role: 'Employee', scope: 'Self', models: 'Use authorized', network: '—', workloads: '—' },
+          { role: 'Developer / workload owner', scope: 'Own workload', models: 'Use authorized', network: '—', workloads: 'Own' },
+          { role: 'Read-only auditor', scope: 'Assigned scope', models: 'View', network: 'View', workloads: 'View' },
+        ],
+        modelAccess: employeeModels.map((model) => ({ id: model.id, model: model.code, scope: 'Platform Engineering', mode: 'invoke' })),
+        networkRules: [{ id: 'net-1', name: 'Trusted internal egress', type: 'allow', cidr: '10.20.0.0/16', status: 'active' }, { id: 'net-2', name: 'Legacy lab access', type: 'deny', cidr: '10.99.0.0/16', status: 'active' }],
+        workloads: [{ id: 'wl-1', name: 'revenue-ops', owner: 'Finance operations', organization: 'Customer Operations', auth: 'mTLS', quota: '200k tokens/day', status: 'active' }, { id: 'wl-2', name: 'support-export', owner: 'Customer Operations', organization: 'Customer Operations', auth: 'Signed request', quota: '50k tokens/day', status: 'active' }],
+      }
+      break
+    case '/api/v1/admin/devices':
+      payload = { items: devices, metrics: { renewals: 1842, replays: 2, revoked: 18, failedLogins: 34, mfaCoverage: 98.6 } }
+      break
+    case '/api/v1/admin/assets/insights':
+      payload = { metrics: { observed: 1284, active: 346, candidates: 24, enterpriseAssets: 86 }, items: resources, candidates: assets.filter((asset) => asset.status === 'draft'), insights: ['4 duplicate prompt families detected across organizations.', 'Customer summary skill has strong reuse potential.', 'Log triage tool success rate fell below 95% this week.'] }
+      break
+    case '/api/v1/admin/assets':
+      payload = { items: assets.filter((asset) => asset.status !== 'draft'), total: assets.filter((asset) => asset.status !== 'draft').length }
+      break
+    case '/api/v1/admin/resources': {
+      const requestedType = url.searchParams.get('type')?.toLowerCase()
+      const normalizedType = requestedType === 'mcpserver' ? 'mcp' : requestedType
+      payload = { items: resources.filter((resource) => !normalizedType || resource.kind === normalizedType), total: resources.length }
+      break
+    }
+    case '/api/v1/admin/costs/summary':
+      payload = { items: costRows, trend, insights: { today: 6240, change: 12.4, cacheSavings: 1820, highCostModelShare: 38, anomalies: ['Customer Operations forecast is 8% above budget.'] }, allocations: costRows.map((row) => ({ organization: row.organization, amount: row.amount })) }
+      break
+    case '/api/v1/admin/costs/budgets':
+      payload = { items: budgets }
+      break
+    case '/api/v1/admin/quotas':
+      payload = { items: quotas, rateLimits: [{ id: 'rl-1', scope: 'Platform Engineering', dimension: 'requests', limit: 600, window: 'minute' }, { id: 'rl-2', scope: 'All employees', dimension: 'tokens', limit: 90000, window: 'minute' }, { id: 'rl-3', scope: 'revenue-ops', dimension: 'concurrency', limit: 24, window: 'concurrent' }] }
+      break
+    case '/api/v1/admin/quotas/rate-limits':
+      payload = { rateLimits: [{ id: 'rl-1', scope: 'Platform Engineering', dimension: 'requests', limit: 600, window: 'minute' }, { id: 'rl-2', scope: 'All employees', dimension: 'tokens', limit: 90000, window: 'minute' }, { id: 'rl-3', scope: 'revenue-ops', dimension: 'concurrency', limit: 24, window: 'concurrent' }] }
+      break
+    case '/api/v1/admin/security/policies':
+      payload = {
+        events: securityEvents,
+        policies: ['Content safety detection', 'Prompt injection protection', 'Tool parameter validation', 'Output compliance', 'Sensitive data egress control'],
+        classifications: [{ name: 'Public', level: 1, policy: 'Standard logging' }, { name: 'Internal', level: 2, policy: 'Authorized suppliers only' }, { name: 'Confidential', level: 3, policy: 'Private models only' }, { name: 'Sensitive', level: 4, policy: 'Redaction + private models' }],
+        retention: { prompts: 'Not retained by default', securityContextDays: 30, auditDays: 365, zeroRetention: true },
+        legalHolds: [{ id: 'hold-1', name: 'Audit preservation 2026-Q4', scope: 'Security audit logs', status: 'active', placedAt: iso(1, 9), owner: 'Legal' }],
+        reports: [{ name: 'ISO 27001 access review', period: 'Q4 2026', status: 'ready' }, { name: 'SOC 2 change evidence', period: '2026', status: 'ready' }, { name: 'MLPS policy snapshot', period: '2026', status: 'draft' }],
+      }
+      break
+    case '/api/v1/admin/alerts':
+      payload = { items: alerts, channels: ['Email', 'Webhook', 'Slack', 'Teams', 'Feishu', 'WeCom'], suppression: [{ id: 'sup-1', name: 'Weekend maintenance', scope: 'Gateway latency', until: '2026-12-21T02:00:00Z', status: 'active' }] }
+      break
+    case '/api/v1/admin/audit-logs':
+      payload = { items: audit, total: audit.length, integrity: { algorithm: 'SHA-256', verified: 99.98, lastArchive: iso(20, 3) } }
+      break
+    case '/api/v1/admin/workloads':
+      payload = { items: [{ id: 'wl-1', name: 'revenue-ops', owner: 'Finance operations', organization: 'Customer Operations', auth: 'mTLS', quota: '200k tokens/day', status: 'active' }, { id: 'wl-2', name: 'support-export', owner: 'Customer Operations', organization: 'Customer Operations', auth: 'Signed request', quota: '50k tokens/day', status: 'active' }] }
+      break
+    case '/api/v1/admin/organizations/sync-jobs':
+      payload = { syncHistory: [{ id: 'sync-1', startedAt: iso(20, 2), trigger: 'Scheduled', status: 'success', added: 3, updated: 18, conflicts: 1 }, { id: 'sync-2', startedAt: iso(19, 2), trigger: 'Scheduled', status: 'success', added: 0, updated: 4, conflicts: 0 }, { id: 'sync-3', startedAt: iso(18, 14), trigger: 'Manual', status: 'failed', added: 0, updated: 0, conflicts: 0 }] }
+      break
+    case '/api/v1/admin/security/retention':
+      payload = { retention: { prompts: 'Not retained by default', securityContextDays: 30, auditDays: 365, zeroRetention: true }, legalHolds: [{ id: 'hold-1' }] }
+      break
+    case '/api/v1/admin/security/compliance/report':
+      payload = { reports: [{ name: 'ISO 27001 access review', period: 'Q4 2026', status: 'ready' }, { name: 'SOC 2 change evidence', period: '2026', status: 'ready' }, { name: 'MLPS policy snapshot', period: '2026', status: 'draft' }] }
+      break
+    case '/api/v1/admin/developer-portal':
+      payload = {
+        commands: ['anex login', 'anex status', 'anex token --print', 'anex connect copilot', 'anex connect zcode', 'anex doctor'],
+        protocols: [{ name: 'OpenAI Chat Completions', path: '/v1/chat/completions' }, { name: 'OpenAI Responses', path: '/v1/responses' }, { name: 'Anthropic Messages', path: '/v1/messages' }],
+        models: employeeModels,
+        workload: { name: 'revenue-ops', owner: 'Finance operations', quota: '200k tokens/day', auth: 'mTLS' },
+        calls: calls.filter((call) => call.actor.startsWith('workload:')),
+      }
+      break
+    case '/api/v1/admin/settings':
+      payload = settings
+      break
+    case '/api/v1/admin/config-releases/diagnostics':
+      payload = { items: diagnostics, mode: 'normal', observability: false }
+      break
+    case '/api/v1/admin/config-releases':
+      payload = { items: releases, runningMode: 'normal', diff: [{ path: 'routing.aurora-4.1.weights', current: '58 / 42', target: '66 / 34' }, { path: 'quotas.platform.tokens', current: '90k/min', target: '120k/min' }] }
+      break
+    case '/api/v1/me':
+      payload = employeeOverview
+      break
+    case '/api/v1/me/workspace':
+      payload = employeeOverview.workspace
+      break
+    case '/api/v1/me/models':
+      payload = { items: employeeModels, total: employeeModels.length }
+      break
+    case '/api/v1/me/routes':
+      payload = { items: personalRoutes, total: personalRoutes.length }
+      break
+    case '/api/v1/me/suppliers':
+      payload = { items: personalSuppliers }
+      break
+    case '/api/v1/me/usage':
+      payload = { items: usage, total: usage.length }
+      break
+    case '/api/v1/me/approval-events':
+      payload = { items: approvals, total: approvals.length }
+      break
+    case '/api/v1/me/quotas':
+      payload = {
+        quotas: [
+          { id: 'eq-1', scope: 'Personal tokens', dimension: 'tokens' as const, used: 1420000, total: 2000000, period: 'December 2026', status: 'normal' as const, overagePolicy: 'reject' as const },
+          { id: 'eq-2', scope: 'Personal requests', dimension: 'requests' as const, used: 1840, total: 2500, period: 'December 2026', status: 'normal' as const, overagePolicy: 'reject' as const },
+        ],
+        budget: { organization: 'Platform Engineering', used: 18260, total: 68000, currency: 'CNY', usage: 26.8, status: 'normal' as const, remaining: 49740 },
+        period: { label: 'December 2026', refreshAt: '2027-01-01T00:00:00Z', billing: 'Real-time estimate calibrated against supplier usage' },
+        costs: costRows.slice(0, 4).map((_row, index) => ({ id: `ec-${index}`, model: employeeModels[index].name, calls: 42 + index * 18, amount: 3.2 + index * 1.7, share: [42, 28, 19, 11][index] })),
+      }
+      break
+    case '/api/v1/me/devices':
+      payload = { items: devices.filter((device) => device.employee === employeeOverview.name) }
+      break
+    case '/api/v1/me/permissions':
+      payload = { permissions: ['employee:access', 'models:read', 'personal-routes:write', 'personal-suppliers:write', 'usage:read-self', 'devices:manage-self'] }
+      break
+    default:
+      payload = { items: [], total: 0 }
+  }
+  return payload as T
+}
+
+export async function mockRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  await new Promise((resolve) => window.setTimeout(resolve, 120))
+  return getMockResponse<T>(path, init)
+}
+
+export const supplierDistribution: DistributionRow[] = overview.suppliers

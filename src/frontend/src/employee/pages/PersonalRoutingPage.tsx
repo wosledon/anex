@@ -1,0 +1,151 @@
+// Copyright 2026 Anex contributors
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useForm, Controller, useWatch } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import Box from '@mui/material/Box'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { AppButton } from '../../components/ui/AppButton'
+import { AppTextField } from '../../components/ui/AppTextField'
+import { AppSelect } from '../../components/ui/AppSelect'
+import { AppSwitch } from '../../components/ui/AppSwitch'
+import { AppDialog } from '../../components/ui/AppDialog'
+import { StatusChip } from '../../components/ui/StatusChip'
+import { LoadingState, ErrorState, EmptyState } from '../../components/ui/StatePanels'
+import { RouteDag } from '../../shared/dag/RouteDag'
+import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
+import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
+import { queryKeys } from '../../shared/api/queryKeys'
+import { personalRouteSchema, type PersonalRouteFormValues } from '../../shared/forms/schemas'
+import { personalRouteRequest } from '../../shared/api/payloads'
+import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import type { DagEdge, DagNode, EmployeeModelView, PersonalRouteView, PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
+
+const strategyLabels: Record<PersonalRouteView['strategy'], string> = {
+  priority: 'Priority failover',
+  'lowest-cost': 'Lowest cost',
+  'lowest-latency': 'Lowest latency',
+}
+
+export function PersonalRoutingPage() {
+  const [searchParams] = useSearchParams()
+  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get('model') ? 'pr-1' : 'pr-1')
+  const [editing, setEditing] = useState<PersonalRouteView | null>(null)
+  const [open, setOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const { showSnackbar } = useSnackbar()
+  const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes')
+  const suppliers = useApiQuery<QueryPage<PersonalSupplierView>>(queryKeys.employee('suppliers'), '/api/v1/me/suppliers')
+  const models = useApiQuery<QueryPage<EmployeeModelView>>(queryKeys.employee('models'), '/api/v1/me/models')
+  const save = useApiMutation<ReturnType<typeof personalRouteRequest> & { id?: string }>({ path: '/api/v1/me/routes', method: 'POST', invalidate: [queryKeys.employee('routes')] })
+  const update = useApiMutation<ReturnType<typeof personalRouteRequest> & { id?: string }>({ path: (body) => `/api/v1/me/routes/${(body as { id?: string }).id}`, method: 'PUT', invalidate: [queryKeys.employee('routes')] })
+  const remove = useApiMutation<{ id: string }>({ path: (body) => `/api/v1/me/routes/${body.id}`, method: 'DELETE', invalidate: [queryKeys.employee('routes')] })
+  const selected = routes.data?.items.find((route) => route.id === selectedId) ?? routes.data?.items[0]
+  const form = useForm<PersonalRouteFormValues>({ resolver: zodResolver(personalRouteSchema), defaultValues: { name: '', modelCode: '', strategy: 'priority', primarySupplierId: 'ps-default', primaryModel: '', backupSupplierId: '', backupModel: '', enabled: true } })
+  const primarySupplierId = useWatch({ control: form.control, name: 'primarySupplierId' })
+  const backupSupplierId = useWatch({ control: form.control, name: 'backupSupplierId' })
+  const primarySupplier = suppliers.data?.items.find((supplier) => supplier.id === primarySupplierId)
+  const backupSupplier = suppliers.data?.items.find((supplier) => supplier.id === backupSupplierId)
+
+  const graph = useMemo<{ nodes: DagNode[]; edges: DagEdge[] }>(() => {
+    if (!selected) return { nodes: [], edges: [] }
+    const nodes: DagNode[] = [
+      { id: `model-${selected.id}`, kind: 'model', label: selected.modelCode, subtitle: selected.name, status: selected.status === 'active' ? 'active' : 'unhealthy' },
+      { id: `strategy-${selected.id}`, kind: 'strategy', label: strategyLabels[selected.strategy], subtitle: 'Personal policy', status: 'active' },
+      { id: `primary-${selected.id}`, kind: 'supplier', label: selected.primarySupplier, subtitle: selected.primaryModel, status: 'healthy' },
+    ]
+    const edges: DagEdge[] = [
+      { id: `e1-${selected.id}`, source: nodes[0].id, target: nodes[1].id },
+      { id: `e2-${selected.id}`, source: nodes[1].id, target: nodes[2].id, priority: 1 },
+    ]
+    if (selected.backupSupplier) {
+      nodes.push({ id: `backup-${selected.id}`, kind: 'supplier', label: selected.backupSupplier, subtitle: selected.backupModel, status: 'healthy' })
+      edges.push({ id: `e3-${selected.id}`, source: nodes[1].id, target: nodes[3].id, priority: 2, failover: true })
+    }
+    return { nodes, edges }
+  }, [selected])
+
+  const openCreate = () => {
+    setEditing(null)
+    form.reset({ name: '', modelCode: '', strategy: 'priority', primarySupplierId: suppliers.data?.items[0]?.id ?? '', primaryModel: '', backupSupplierId: '', backupModel: '', enabled: true })
+    setOpen(true)
+  }
+
+  const openEdit = (route: PersonalRouteView) => {
+    setEditing(route)
+    form.reset({
+      name: route.name,
+      modelCode: route.modelCode,
+      strategy: route.strategy,
+      primarySupplierId: suppliers.data?.items.find((supplier) => supplier.name === route.primarySupplier)?.id ?? '',
+      primaryModel: route.primaryModel,
+      backupSupplierId: suppliers.data?.items.find((supplier) => supplier.name === route.backupSupplier)?.id ?? '',
+      backupModel: route.backupModel,
+      enabled: route.status === 'active',
+    })
+    setOpen(true)
+  }
+
+  if (routes.isLoading || suppliers.isLoading || models.isLoading) return <LoadingState label="Loading personal route topology…" />
+  if (routes.isError || suppliers.isError || models.isError) return <ErrorState onRetry={() => { void routes.refetch(); void suppliers.refetch(); void models.refetch() }} />
+
+  return (
+    <>
+      <PageHeader title="Personal routes" description="Your topology is always model → strategy → supplier. Personal routes follow your account and remain subject to organization quota and security policy." actions={<><AppButton variant="outlined" onClick={() => { const next = routes.data?.items[0]; if (next) setSelectedId(next.id); showSnackbar('Personal layout recalculated.') }}>Re-layout</AppButton><AppButton variant="contained" onClick={openCreate}>New personal route</AppButton></>} />
+      {routes.data?.items.length === 0 ? <EmptyState title="Create your first personal route" detail="Choose a company model, a routing strategy and one or two suppliers." action={<AppButton variant="contained" onClick={openCreate}>Create route</AppButton>} /> : (
+        <RouteDag
+          nodes={graph.nodes}
+          edges={graph.edges}
+          selectedId={selected ? `model-${selected.id}` : undefined}
+          onSelect={(node) => { const route = routes.data?.items.find((item) => node.id.endsWith(item.id)); if (route) setSelectedId(route.id) }}
+          variant="employee"
+          minHeight={570}
+          ariaLabel="Personal route DAG"
+          overlay={<Stack spacing={1.25} sx={{ maxWidth: 650 }}>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(3, 1fr)', md: 'repeat(3, 1fr)' }, bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1.5, overflow: 'hidden' }}>
+              {[['Routes', routes.data?.items.length ?? 0], ['Enabled', routes.data?.items.filter((route) => route.status === 'active').length ?? 0], ['Suppliers', suppliers.data?.items.filter((supplier) => supplier.status === 'active').length ?? 0]].map(([label, value]) => <Box key={String(label)} sx={{ p: 1.25, borderRight: 1, borderColor: 'divider' }}><Typography variant="caption" color="text.secondary">{label}</Typography><Typography variant="h4">{value}</Typography></Box>)}
+            </Box>
+            {selected ? <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 1.5, p: 1.5, maxWidth: 560 }}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center"><Typography variant="h4">{selected.name}</Typography><StatusChip label={selected.status} /></Stack>
+              <Typography variant="body2" color="text.secondary">{selected.model} · {strategyLabels[selected.strategy]}</Typography>
+              <Typography variant="caption" color="text.secondary">Primary: {selected.primarySupplier} / {selected.primaryModel}{selected.backupSupplier ? ` · Backup: ${selected.backupSupplier} / ${selected.backupModel}` : ' · No backup configured'}</Typography>
+              {selected.reason ? <Typography variant="caption" color="warning.main">{selected.reason}</Typography> : null}
+              <Stack direction="row" spacing={1} sx={{ mt: 1.25 }}><AppButton size="small" onClick={() => openEdit(selected)}>Edit</AppButton><AppButton size="small" onClick={() => void update.mutateAsync({ id: selected.id, ...personalRouteRequest({ name: selected.name, modelCode: selected.modelCode, strategy: selected.strategy, primarySupplierId: suppliers.data?.items.find((item) => item.name === selected.primarySupplier)?.id ?? '', primaryModel: selected.primaryModel, backupSupplierId: suppliers.data?.items.find((item) => item.name === selected.backupSupplier)?.id ?? '', backupModel: selected.backupModel, enabled: selected.status !== 'active' }, selected.modelCode, true) }).then(() => showSnackbar(`Route ${selected.status === 'active' ? 'stopped' : 'enabled'}.`))}>{selected.status === 'active' ? 'Stop' : 'Enable'}</AppButton><AppButton size="small" color="error" onClick={() => setDeleteOpen(true)}>Delete</AppButton></Stack>
+            </Box> : null}
+          </Stack>}
+        />
+      )}
+      <AppDialog open={open} onClose={() => setOpen(false)} title={editing ? 'Edit personal route' : 'Create personal route'} description="Complete route structure: model → model routing strategy → primary supplier → optional backup supplier." maxWidth="md" actions={<><AppButton color="inherit" onClick={() => setOpen(false)}>Cancel</AppButton><AppButton variant="contained" loading={save.isPending || update.isPending} onClick={form.handleSubmit(async (values) => { const model = models.data?.items.find((item) => item.code === values.modelCode); if (!model) { showSnackbar('Choose an available model.', 'error'); return } const body = { ...personalRouteRequest(values, model.id, Boolean(editing)), id: editing?.id }; await (editing ? update.mutateAsync(body) : save.mutateAsync(body)); showSnackbar(editing ? 'Personal route updated.' : 'Personal route created.'); setOpen(false) })}>Save route</AppButton></>}>
+        <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            <Controller name="name" control={form.control} render={({ field, fieldState }) => <AppTextField {...field} label="Route name" error={fieldState.invalid} helperText={fieldState.error?.message} />} />
+            <Controller name="modelCode" control={form.control} render={({ field, fieldState }) => <AppSelect {...field} label="Model" error={fieldState.invalid} helperText={fieldState.error?.message} options={models.data?.items.map((model) => ({ value: model.code, label: model.name })) ?? []} />} />
+          </Stack>
+          <Controller name="strategy" control={form.control} render={({ field }) => <AppSelect {...field} label="Model routing strategy" options={[{ value: 'priority', label: 'Priority failover' }, { value: 'lowest-cost', label: 'Lowest cost' }, { value: 'lowest-latency', label: 'Lowest latency' }]} helperText="Lowest cost applies only when prices are configured; otherwise priority routing is used." />} />
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            <Controller name="primarySupplierId" control={form.control} render={({ field, fieldState }) => <AppSelect {...field} label="Primary supplier" error={fieldState.invalid} helperText={fieldState.error?.message} options={suppliers.data?.items.filter((supplier) => supplier.status === 'active').map((supplier) => ({ value: supplier.id, label: supplier.name })) ?? []} />} />
+            <Controller name="primaryModel" control={form.control} render={({ field, fieldState }) => <AppSelect {...field} label="Primary upstream model" error={fieldState.invalid} helperText={fieldState.error?.message} options={primarySupplier?.models.map((model) => ({ value: model, label: model })) ?? []} />} />
+          </Stack>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            <Controller name="backupSupplierId" control={form.control} render={({ field, fieldState }) => <AppSelect {...field} label="Backup supplier (optional)" error={fieldState.invalid} helperText={fieldState.error?.message} options={[{ value: '', label: 'No backup' }, ...(suppliers.data?.items.filter((supplier) => supplier.status === 'active').map((supplier) => ({ value: supplier.id, label: supplier.name })) ?? [])]} />} />
+            <Controller name="backupModel" control={form.control} render={({ field, fieldState }) => <AppSelect {...field} label="Backup upstream model" error={fieldState.invalid} helperText={fieldState.error?.message} options={backupSupplier?.models.map((model) => ({ value: model, label: model })) ?? []} />} />
+          </Stack>
+          <Controller name="enabled" control={form.control} render={({ field }) => <AppSwitch checked={field.value} onChange={field.onChange} label="Enable this route" />} />
+        </Stack>
+      </AppDialog>
+      <ConfirmDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete personal route?" description={`“${selected?.name}” will stop immediately. Company routes and supplier credentials are not changed.`} confirmLabel="Delete route" tone="error" loading={remove.isPending} onConfirm={async () => { if (!selected) return; await remove.mutateAsync({ id: selected.id }); showSnackbar('Personal route deleted.'); setDeleteOpen(false); setSelectedId(routes.data?.items.find((route) => route.id !== selected.id)?.id ?? null) }} />
+    </>
+  )
+}

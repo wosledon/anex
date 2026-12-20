@@ -1,0 +1,98 @@
+<!--
+  Copyright 2026 Anex contributors
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+  http://www.apache.org/licenses/LICENSE-2.0
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+  Modified: replaced the temporary scaffold with account, connector, client setup, and Web boundary actions.
+-->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:viewModels="using:Anex.Desktop.ViewModels"
+        x:Class="Anex.Desktop.MainWindow"
+        x:DataType="viewModels:ShellViewModel"
+        x:CompileBindings="True"
+        Title="Anex Desktop" Width="960" Height="720"
+        Loaded="OnLoaded" Closing="OnClosing" Closed="OnClosed">
+  <ScrollViewer>
+    <StackPanel Margin="{StaticResource PageMargin}" Spacing="{StaticResource SectionSpacing}">
+      <TextBlock Text="Anex Desktop" FontSize="{StaticResource TitleFontSize}" />
+      <TextBlock Text="Company sign-in, short-lived credentials, and local client connectivity." Opacity="0.7" />
+
+      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
+        <StackPanel Spacing="{StaticResource SectionSpacing}">
+          <TextBlock Text="Account and session" FontSize="{StaticResource SectionFontSize}" />
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <CheckBox Content="Use device-code sign-in" IsChecked="{Binding UseDeviceFlow}" />
+            <Button Content="Company sign-in" Command="{Binding LoginCommand}" IsEnabled="{Binding !IsBusy}" />
+            <Button Content="Sign out" Command="{Binding LogoutCommand}" IsEnabled="{Binding IsAuthenticated}" />
+            <Button Content="Copy short-lived token" Command="{Binding CopyTokenCommand}" IsEnabled="{Binding IsAuthenticated}" />
+            <Button Content="Refresh" Command="{Binding RefreshCommand}" />
+          </StackPanel>
+          <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
+          <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <TextBlock Text="Organization" Width="110" />
+            <TextBlock Text="{Binding Organization}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <TextBlock Text="Device" Width="110" />
+            <TextBlock Text="{Binding Device}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <TextBlock Text="Session" Width="110" />
+            <TextBlock Text="{Binding Session}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <TextBlock Text="Token expires" Width="110" />
+            <TextBlock Text="{Binding TokenExpiry}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
+        <StackPanel Spacing="{StaticResource SectionSpacing}">
+          <TextBlock Text="Local connector" FontSize="{StaticResource SectionFontSize}" />
+          <TextBlock Text="{Binding ConnectorAddress}" />
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <Button Content="Start connector" Command="{Binding StartConnectorCommand}" IsEnabled="{Binding !IsConnectorRunning}" />
+            <Button Content="Stop connector" Command="{Binding StopConnectorCommand}" IsEnabled="{Binding IsConnectorRunning}" />
+            <Button Content="Run diagnostics" Command="{Binding DiagnoseCommand}" />
+          </StackPanel>
+          <TextBox Text="{Binding DiagnosticsText}" IsReadOnly="True" AcceptsReturn="True" MinHeight="90" />
+        </StackPanel>
+      </Border>
+
+      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
+        <StackPanel Spacing="{StaticResource SectionSpacing}">
+          <TextBlock Text="Client configuration" FontSize="{StaticResource SectionFontSize}" />
+          <TextBox Text="{Binding SelectedModel}" Watermark="Logical Anex model" />
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <Button Content="Configure Copilot CLI" Command="{Binding ConfigureCopilotCommand}" IsEnabled="{Binding IsAuthenticated}" />
+            <Button Content="Configure ZCode" Command="{Binding ConfigureZCodeCommand}" IsEnabled="{Binding IsAuthenticated}" />
+            <Button Content="Configure IDE" Command="{Binding ConfigureIdeCommand}" IsEnabled="{Binding IsAuthenticated}" />
+          </StackPanel>
+          <TextBox Text="{Binding ConfigurationInstructions}" IsReadOnly="True" AcceptsReturn="True" MinHeight="120" />
+        </StackPanel>
+      </Border>
+
+      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
+        <StackPanel Spacing="{StaticResource SectionSpacing}">
+          <TextBlock Text="Employee Web" FontSize="{StaticResource SectionFontSize}" />
+          <TextBlock Text="Personal routes and supplier credentials remain in the employee Web experience." TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
+            <Button Content="Open personal routes" Command="{Binding OpenPersonalRoutesCommand}" />
+            <Button Content="Open supplier settings" Command="{Binding OpenPersonalSuppliersCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <TextBlock Text="{Binding NotificationText}" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}" />
+    </StackPanel>
+  </ScrollViewer>
+</Window>
