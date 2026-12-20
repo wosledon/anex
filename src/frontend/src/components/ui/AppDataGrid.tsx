@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { DataGrid, type DataGridProps, type GridColDef, type GridValidRowModel } from '@mui/x-data-grid'
 import { enUS, zhCN } from '@mui/x-data-grid/locales'
@@ -36,7 +37,7 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
       columns={columns}
       rows={props.rows}
       density={props.density ?? 'compact'}
-      rowHeight={props.rowHeight ?? 44}
+      rowHeight={props.rowHeight ?? 56}
       columnHeaderHeight={props.columnHeaderHeight ?? 44}
       localeText={{
         ...(locale === 'zh-CN' ? zhCN : enUS),
@@ -49,17 +50,27 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
           borderRadius: 0,
           backgroundColor: 'transparent',
           '& .MuiDataGrid-columnHeaders': {
-            backgroundColor: tokens.color.paper,
+            backgroundColor: tokens.color.surfaceMuted,
             borderColor: tokens.color.line,
             minHeight: '44px !important',
+            '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 620, color: tokens.color.slate },
           },
           '& .MuiDataGrid-cell': {
             borderColor: tokens.color.line,
-            py: 1,
             fontVariantNumeric: 'tabular-nums',
+            display: 'flex',
+            alignItems: 'center',
+          },
+          '& .MuiDataGrid-cell > .MuiStack-root': { minWidth: 0 },
+          '& .MuiDataGrid-cellContent, & .MuiDataGrid-cell .MuiTypography-root': {
+            minWidth: 0,
+          },
+          '& .MuiDataGrid-cellContent': {
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
           },
           '& .MuiDataGrid-row:hover': {
-            backgroundColor: tokens.color.surfaceMuted,
+            backgroundColor: tokens.color.tealSoft,
           },
           '& .MuiDataGrid-footerContainer': {
             borderColor: tokens.color.line,

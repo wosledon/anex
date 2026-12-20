@@ -1,6 +1,6 @@
 # Anex React frontend
 
-Updated for the Anex enterprise AI operations console. This package contains the single React application, shared design system, admin and employee route trees, unit tests, and Playwright flows.
+The redesigned enterprise AI operations console uses one React application and a shared visual system for the admin console and employee workspace. The admin overview combines request and latency trends, supplier distribution, organization activity, service health and alerts. The employee overview prioritizes authorized models, personal workspace context, usage and client connections. Both preserve the existing role and data boundaries.
 
 ## Run locally
 

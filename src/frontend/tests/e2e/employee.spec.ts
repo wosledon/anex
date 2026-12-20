@@ -8,9 +8,30 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
+
+test('employee overview prioritizes models, personal context and scoped usage', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await expect(page.getByRole('heading', { name: 'Start with a model' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Workspace connected' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Personal usage' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Connection & security' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'View model center' })).toBeVisible()
+  await expect(page.getByText('Northstar Inference')).toHaveCount(0)
+})
+
+test('employee overview remains usable on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loginAs(page, 'employee')
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'View model center' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  await expect(page.getByRole('navigation', { name: 'Employee workspace navigation' })).toBeVisible()
+})
 
 test('employee model center filters authorized models without exposing upstream mappings', async ({ page }) => {
   await loginAs(page, 'employee')

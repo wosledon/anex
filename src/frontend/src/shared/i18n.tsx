@@ -44,6 +44,7 @@ const zh: Record<string, string> = {
   'My workspace': '我的工作区',
   'AI operations console': 'AI 运营控制台',
   Overview: '概览',
+  'Personal AI workspace': '个人 AI 工作区',
   'Call analysis': '调用分析',
   'Suppliers & models': '供应商与模型',
   Models: '模型',

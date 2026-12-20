@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -171,7 +172,9 @@ describe('live API adapters', () => {
 
   it('builds overview metrics, trends and scoped supplier distribution', async () => {
     const overviewRequest = async <T>(path: string): Promise<T> => {
-      if (path === '/api/v1/admin/calls')
+      if (path.startsWith('/api/v1/admin/calls?'))
+        expect(path).toContain('from=2026-12-13T00%3A00%3A00.000Z')
+      if (path === '/api/v1/admin/calls' || path.startsWith('/api/v1/admin/calls?'))
         return {
           items: [
             {
@@ -234,6 +237,12 @@ describe('live API adapters', () => {
     expect(result.metrics).toMatchObject({ requests: 10, activeEmployees: 1, budgetUsage: 25 })
     expect(result.trend).toHaveLength(1)
     expect(result.suppliers[0]).toMatchObject({ name: 'Northstar', value: 100 })
+
+    await adaptLiveResponse(
+      '/api/v1/admin/overview?from=2026-12-13T00%3A00%3A00Z&to=2026-12-20T23%3A59%3A59Z',
+      { analytics: {}, suppliers: [], checkedAt: '2026-12-20T00:00:00Z' },
+      overviewRequest,
+    )
   })
 
   it('maps enterprise route definitions and normalizes fractional weights', async () => {

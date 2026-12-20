@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
@@ -45,25 +46,38 @@ import { useI18n } from '../i18n'
 
 const drawerWidth = tokens.layout.drawerWidth
 
-function Brand() {
+function Brand({ variant }: { variant: 'admin' | 'employee' }) {
   const { t } = useI18n()
   return (
-    <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 2.5, py: 2.5 }}>
-      <Box component="svg" viewBox="0 0 32 32" sx={{ width: 30, height: 30, flexShrink: 0 }} aria-hidden="true">
-        <path d="M5 26 16 5l11 21h-6l-5-10-5 10H5Z" fill="currentColor" />
-        <path d="M12 23h8" stroke="currentColor" strokeWidth="2.5" />
+    <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 3, py: 3 }}>
+      <Box
+        sx={{
+          width: 34,
+          height: 34,
+          display: 'grid',
+          placeItems: 'center',
+          flexShrink: 0,
+          borderRadius: `${tokens.radius.small}px`,
+          bgcolor: 'primary.main',
+          color: 'white',
+        }}
+      >
+        <Box component="svg" viewBox="0 0 32 32" sx={{ width: 22, height: 22 }} aria-hidden="true">
+          <path d="M5 26 16 5l11 21h-6l-5-10-5 10H5Z" fill="currentColor" />
+          <path d="M12 23h8" stroke="currentColor" strokeWidth="2.5" />
+        </Box>
       </Box>
       <Box sx={{ minWidth: 0 }}>
         <Typography
           variant="h5"
           component="div"
-          sx={{ color: 'secondary.contrastText', lineHeight: 1.2 }}
+          sx={{ color: 'secondary.contrastText', lineHeight: 1.1, letterSpacing: '-0.025em' }}
           translate="no"
         >
           Anex
         </Typography>
-        <Typography variant="caption" sx={{ color: 'secondary.contrastText', opacity: 0.58 }}>
-          {t('AI operations console')}
+        <Typography variant="caption" sx={{ color: tokens.color.navMuted, display: 'block', mt: 0.5 }}>
+          {t(variant === 'admin' ? 'AI operations console' : 'Personal AI workspace')}
         </Typography>
       </Box>
     </Stack>
@@ -132,16 +146,18 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
         aria-current={!item.children && active ? 'page' : undefined}
         aria-expanded={item.children ? open : undefined}
         sx={{
-          mx: 1,
-          mb: 0.25,
-          pl: depth ? 4.5 : 2.5,
+          mx: 1.5,
+          mb: 0.5,
+          pl: depth ? 4.5 : 2,
           pr: 1.5,
-          minHeight: 40,
+          minHeight: 42,
           borderRadius: tokens.radius.small,
+          borderLeft: 2,
+          borderColor: active && depth === 0 ? 'primary.light' : 'transparent',
           color: 'secondary.contrastText',
-          bgcolor: active ? (depth === 0 ? 'rgba(94,234,212,.14)' : 'rgba(255,255,255,.07)') : 'transparent',
+          bgcolor: active ? (depth === 0 ? alpha(tokens.color.tealBright, 0.14) : alpha(tokens.color.white, 0.07)) : 'transparent',
           '&:hover': {
-            bgcolor: active ? 'rgba(94,234,212,.2)' : alpha(tokens.color.white, 0.07),
+            bgcolor: active ? alpha(tokens.color.tealBright, 0.2) : alpha(tokens.color.white, 0.07),
           },
           '&:focus-visible': {
             outline: `2px solid ${tokens.color.tealBright}`,
@@ -183,7 +199,7 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
         aria-label={t('Anex home')}
         onClick={onNavigate}
       >
-        <Brand />
+        <Brand variant={variant} />
       </Link>
       <Divider sx={{ borderColor: alpha(tokens.color.white, 0.1) }} />
       <List
@@ -311,7 +327,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           color="inherit"
           elevation={0}
           sx={{
-            bgcolor: 'background.paper',
+            bgcolor: 'rgba(255,255,255,0.96)',
             borderBottom: 1,
             borderColor: 'divider',
           }}
@@ -473,8 +489,8 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           id="main-content"
           tabIndex={-1}
           sx={{
-            p: { xs: 2.5, md: tokens.layout.gutter },
-            pt: { xs: 3, md: 3.5 },
+            p: { xs: 2, md: `${tokens.layout.gutter}px` },
+            pt: { xs: 3, md: 4 },
             maxWidth: tokens.layout.contentMaxWidth,
             mx: 'auto',
             width: '100%',

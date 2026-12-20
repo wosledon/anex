@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { createTheme } from '@mui/material/styles'
 import { tokens } from './tokens'
@@ -17,7 +18,7 @@ const theme = createTheme({
     mode: 'light',
     primary: {
       main: tokens.color.teal,
-      dark: '#0B5D56',
+      dark: tokens.color.tealDark,
       contrastText: tokens.color.white,
     },
     secondary: { main: tokens.color.ink, contrastText: tokens.color.white },
@@ -33,26 +34,28 @@ const theme = createTheme({
     fontFamily: tokens.font.sans,
     fontSize: 14,
     h1: {
-      fontSize: 30,
+      fontSize: 32,
       lineHeight: 1.2,
+      fontWeight: 620,
+      letterSpacing: '-0.035em',
+      textWrap: 'balance',
+    },
+    h2: {
+      fontSize: 26,
+      lineHeight: 1.25,
       fontWeight: 600,
       letterSpacing: '-0.025em',
       textWrap: 'balance',
     },
-    h2: {
-      fontSize: 22,
-      lineHeight: 1.25,
-      fontWeight: 600,
-      letterSpacing: '-0.018em',
-      textWrap: 'balance',
-    },
     h3: {
-      fontSize: 17,
-      lineHeight: 1.35,
-      fontWeight: 600,
+      fontSize: 16,
+      lineHeight: 1.4,
+      fontWeight: 620,
+      letterSpacing: '-0.008em',
       textWrap: 'balance',
     },
-    h4: { fontSize: 15, lineHeight: 1.4, fontWeight: 600 },
+    h4: { fontSize: 14, lineHeight: 1.45, fontWeight: 620 },
+    h5: { fontSize: 20, lineHeight: 1.25, fontWeight: 600 },
     body1: { fontSize: 14, lineHeight: 1.6, textWrap: 'pretty' },
     body2: { fontSize: 13, lineHeight: 1.55, textWrap: 'pretty' },
     button: { textTransform: 'none', fontWeight: 600, letterSpacing: 0 },
@@ -114,11 +117,16 @@ const theme = createTheme({
           paddingInline: 16,
           boxShadow: 'none',
           touchAction: 'manipulation',
+          transition: 'background-color 140ms ease, border-color 140ms ease, transform 100ms ease',
+          '&:active': { transform: 'translateY(1px)' },
           '&.Mui-focusVisible': {
             boxShadow: `0 0 0 3px ${tokens.color.tealSoft}`,
           },
         },
-        contained: { '&:hover': { boxShadow: 'none' } },
+        contained: {
+          '&:hover': { boxShadow: 'none', backgroundColor: tokens.color.teal },
+          '&.MuiButton-containedPrimary:hover': { backgroundColor: tokens.color.tealDark },
+        },
         text: { '&:hover': { backgroundColor: tokens.color.tealSoft } },
       },
     },

@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import type {
   AlertView,
@@ -1226,10 +1227,35 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     return { ok: true, id: `created-${Date.now()}` } as T
   }
 
+  const range = url.searchParams.get('range') ?? '7d'
+  const trendEnd = url.searchParams.has('from') ? new Date(url.searchParams.get('to') ?? Date.now()) : new Date(2026, 11, 20)
+  const days = range === 'today' ? 1 : range === '30d' ? 30 : 7
+  const rangeTrend = Array.from({ length: days }, (_, index) => {
+    const date = new Date(trendEnd)
+    date.setDate(trendEnd.getDate() - (days - index - 1))
+    const source = trend[(index * 3 + days) % trend.length]
+    return {
+      ...source,
+      label: date.toLocaleDateString('en-GB', { month: 'short', day: '2-digit' }),
+      requests: range === 'today' ? Math.round(source.requests / 12) : source.requests,
+    }
+  })
+  const rangeOverview: OverviewView = {
+    ...overview,
+    alerts: alerts.slice(0, 3),
+    trend: rangeTrend,
+    metrics: {
+      ...overview.metrics,
+      requests: rangeTrend.reduce((sum, point) => sum + point.requests, 0),
+      tokens: Math.round(overview.metrics.tokens * (range === 'today' ? 0.08 : range === '30d' ? 3.6 : 1)),
+      cost: Number((overview.metrics.cost * (range === 'today' ? 0.08 : range === '30d' ? 3.6 : 1)).toFixed(2)),
+    },
+  }
+
   let payload: unknown
   switch (url.pathname) {
     case '/api/v1/admin/overview':
-      payload = overview
+      payload = rangeOverview
       break
     case '/api/v1/admin/calls':
       payload = { items: calls, total: calls.length }

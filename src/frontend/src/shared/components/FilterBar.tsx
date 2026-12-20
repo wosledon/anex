@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -39,13 +40,23 @@ export function FilterBar({
 }) {
   const { t } = useI18n()
   return (
-    <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'center' } }}>
+    <Stack
+      direction={{ xs: 'column', sm: 'row' }}
+      flexWrap="wrap"
+      spacing={1.5}
+      sx={{
+        alignItems: { sm: 'center' },
+        '& > .MuiFormControl-root': { flexShrink: 0 },
+        '& > .MuiFormControl-root:first-of-type': { flexGrow: 1, flexBasis: { xs: '100%', sm: 280 } },
+      }}
+    >
       {onSearchChange ? (
         <AppTextField
           value={search ?? ''}
           onChange={(event) => onSearchChange(event.target.value)}
           label={t(searchLabel ?? t('Search'))}
-          sx={{ minWidth: 240 }}
+          fullWidth={false}
+          sx={{ width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 240 } }}
         />
       ) : null}
       {filters?.map((filter) => (
@@ -55,10 +66,11 @@ export function FilterBar({
           value={filter.value}
           onChange={(event) => filter.onChange(event.target.value)}
           options={filter.options.map((option) => ({ ...option, label: t(option.label) }))}
-          sx={{ minWidth: 168 }}
+          fullWidth={false}
+          sx={{ width: { xs: '100%', sm: 148 }, minWidth: 0 }}
         />
       ))}
-      <Stack direction="row" spacing={1} sx={{ ml: { md: 'auto' } }} flexWrap="wrap">
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: { md: 0 }, flexShrink: 0, alignSelf: { sm: 'flex-end' } }} flexWrap="wrap">
         {actions}
         {onSearchChange || filters?.length ? (
           <AppButton

@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -39,8 +40,8 @@ export function Panel({
       sx={{
         border: 1,
         borderColor: 'divider',
-        borderTop: variant === 'accent' ? 3 : 1,
-        borderTopColor: variant === 'accent' ? 'primary.main' : 'divider',
+        borderTop: 1,
+        borderTopColor: 'divider',
         borderRadius: `${tokens.radius.medium}px`,
         bgcolor: variant === 'muted' ? 'background.default' : 'background.paper',
         boxShadow: tokens.shadow.card,
@@ -59,7 +60,7 @@ export function Panel({
           spacing={1.5}
           sx={{
             px: { xs: 2, sm: 2.5 },
-            py: 2,
+            py: 2.25,
             borderBottom: 1,
             borderColor: 'divider',
           }}

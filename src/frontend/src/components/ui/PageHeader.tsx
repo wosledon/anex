@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -30,14 +31,14 @@ export function PageHeader({ title, description, actions, meta }: PageHeaderProp
       justifyContent="space-between"
       alignItems={{ md: 'flex-start' }}
       spacing={2}
-      sx={{ mb: { xs: 2.5, md: 3.5 } }}
+      sx={{ mb: { xs: 3, md: 4 } }}
     >
       <Box sx={{ minWidth: 0, flex: 1 }}>
         <Typography variant="h1" component="h1">
           {t(title)}
         </Typography>
         {description ? (
-          <Typography color="text.secondary" sx={{ mt: 1, maxWidth: 760 }}>
+          <Typography variant="body1" color="text.secondary" sx={{ mt: 1.25, maxWidth: 720, lineHeight: 1.65 }}>
             {t(description)}
           </Typography>
         ) : null}

@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 export type Protocol = 'openai' | 'openai-responses' | 'anthropic'
 export type Health = 'healthy' | 'degraded' | 'unhealthy'
@@ -319,6 +320,7 @@ export type OverviewView = {
   approvals: { approved: number; rejected: number; timedOut: number; revoked: number; sources: DistributionRow[] }
   organizations: { name: string; activeEmployees: number }[]
   serviceHealth: { name: string; status: Health; checkedAt: string }[]
+  alerts?: Pick<AlertView, 'id' | 'rule' | 'object' | 'severity' | 'status' | 'triggeredAt'>[]
 }
 
 export type EmployeeOverviewView = {

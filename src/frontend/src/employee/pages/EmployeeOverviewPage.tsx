@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { Link } from 'react-router-dom'
 import Box from '@mui/material/Box'
@@ -25,6 +26,10 @@ import { queryKeys } from '../../shared/api/queryKeys'
 import { currency, formatDate, number } from '../../shared/format'
 import type { EmployeeOverviewView } from '../../shared/api/view-models'
 import { tokens } from '../../theme/tokens'
+import AutoAwesomeOutlinedIcon from '@mui/icons-material/AutoAwesomeOutlined'
+import ArrowOutwardIcon from '@mui/icons-material/ArrowOutward'
+import TerminalOutlinedIcon from '@mui/icons-material/TerminalOutlined'
+import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined'
 import { useI18n } from '../../shared/i18n'
 
 export function EmployeeOverviewPage() {
@@ -40,136 +45,81 @@ export function EmployeeOverviewPage() {
     <>
       <PageHeader
         title={t('Good afternoon, {name}', { name: data.name.split(' ')[0] })}
-        description={t(
-          '{organization} · Your personal AI workspace is ready. Company routing, upstream mappings and company costs stay private.',
-          { organization: data.organization },
-        )}
-        actions={
-          <AppButton component={Link} to="/employee/models" variant="contained">
-            {t('Choose a model')}
-          </AppButton>
-        }
+        description={t('Your models, workspace and personal usage at a glance.')}
+        meta={<Typography variant="body2" color="text.secondary">{data.organization}</Typography>}
+        actions={<AppButton component={Link} to="/employee/help" variant="outlined" startIcon={<TerminalOutlinedIcon />}>{t('Connect your tools')}</AppButton>}
       />
-      <MetricRail
-        metrics={[
-          { label: t('Tokens today'), value: number(data.metrics.tokensToday), detail: t('Personal usage only') },
-          { label: t('Estimated cost today'), value: currency.format(data.metrics.costToday) },
-          { label: t('Organization budget remaining'), value: `${data.metrics.budgetRemaining}%`, tone: 'positive' },
-          { label: t('Available models'), value: data.metrics.availableModels, detail: t('Authorized company models') },
-        ]}
-      />
-      <Grid container spacing={2.5} sx={{ mt: 2.5 }}>
-        <Grid size={{ xs: 12, lg: 7 }}>
-          <Panel
-            title={t('Current session')}
-            description={t('Short-lived credentials refresh automatically; no long-term Anex API key is required.')}
-          >
-            <Stack spacing={2}>
-              <Stack direction="row" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  {t('Client')}
-                </Typography>
-                <Typography variant="body2">{data.session.client}</Typography>
-              </Stack>
-              <Stack direction="row" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  {t('Device')}
-                </Typography>
-                <Typography variant="body2">{data.session.device}</Typography>
-              </Stack>
-              <Stack direction="row" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  {t('Status')}
-                </Typography>
-                <StatusChip label={t('active')} />
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                {data.session.status}
-              </Typography>
-              <AppButton component={Link} to="/employee/devices" size="small">
-                {t('Manage devices')}
-              </AppButton>
-            </Stack>
-          </Panel>
-        </Grid>
-        <Grid size={{ xs: 12, lg: 5 }}>
-          <Panel
-            title={t('Workspace context')}
-            description={t('Only workspace ID, name and hashes are reported. Local paths are not uploaded.')}
-            actions={<StatusChip label={data.workspace.status} />}
-          >
-            <Stack spacing={1.5}>
-              <Typography variant="h3">{data.workspace.name}</Typography>
-              <Typography variant="body2" color="text.secondary">
-                {t('Project code:')}
-                {data.workspace.projectCode}
-              </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {t('Last heartbeat:')}
-                {formatDate(data.workspace.lastSeen)}
-              </Typography>
-              <AppButton component={Link} to="/employee/workspace" size="small">
-                {t('Inspect workspace')}
-              </AppButton>
-            </Stack>
-          </Panel>
-        </Grid>
-        <Grid size={{ xs: 12, lg: 7 }}>
-          <Panel
-            title={t('Frequently used models')}
-            description={t('Company model capabilities and health are visible. Personal route details remain yours.')}
-          >
-            <Stack divider={<Box sx={{ borderBottom: 1, borderColor: 'divider' }} />}>
-              {data.favoriteModels.map((model) => (
-                <Stack
-                  key={model.code}
-                  direction="row"
-                  justifyContent="space-between"
-                  alignItems="center"
-                  sx={{ py: 1.75 }}
-                >
-                  <Box>
-                    <Typography variant="body2" fontWeight={600}>
-                      {model.name}
-                    </Typography>
-                    <Typography
-                      component="code"
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ fontFamily: tokens.font.mono }}
-                    >
-                      {model.code}
-                    </Typography>
+      <Grid container spacing={2.5}>
+        <Grid size={{ xs: 12, lg: 8 }}>
+          <Panel sx={{ height: '100%', bgcolor: 'secondary.main', borderColor: 'secondary.main' }} bodySx={{ p: { xs: 3, md: 4 }, color: 'secondary.contrastText' }}>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ height: '100%' }}>
+              <Box sx={{ maxWidth: 500 }}>
+                <AutoAwesomeOutlinedIcon sx={{ color: 'primary.light', mb: 2, fontSize: 30 }} />
+                <Typography variant="h2" sx={{ color: 'inherit' }}>{t('Start with a model')}</Typography>
+                <Typography sx={{ color: 'secondary.contrastText', opacity: 0.7, mt: 1.5 }}>{t('Choose an authorized company model or continue with one you use often.')}</Typography>
+                <AppButton component={Link} to="/employee/models" variant="contained" endIcon={<ArrowOutwardIcon />} sx={{ mt: 3 }}>{t('View model center')}</AppButton>
+              </Box>
+              <Stack spacing={1.25} sx={{ minWidth: { sm: 230 } }}>
+                {data.favoriteModels.slice(0, 3).map((model) => (
+                  <Box key={model.code} component={Link} to={`/employee/models?model=${model.code}`} sx={{ p: 1.5, border: 1, borderColor: 'secondary.light', borderRadius: `${tokens.radius.small}px`, color: 'inherit', textDecoration: 'none', display: 'block', '&:hover': { bgcolor: 'secondary.light' } }}>
+                    <Typography variant="body2" fontWeight={600}>{model.name}</Typography>
+                    <Typography component="code" variant="caption" sx={{ fontFamily: tokens.font.mono, opacity: 0.6 }}>{model.code}</Typography>
                   </Box>
-                  <AppButton component={Link} to={`/employee/models?model=${model.code}`} size="small">
-                    {t('Open')}
-                  </AppButton>
-                </Stack>
-              ))}
+                ))}
+              </Stack>
             </Stack>
           </Panel>
         </Grid>
-        <Grid size={{ xs: 12, lg: 5 }}>
-          <Panel
-            title={t('Recent activity')}
-            description={t('Model, prompt, SKILL and MCP metadata associated with your account.')}
-          >
+        <Grid size={{ xs: 12, lg: 4 }}>
+          <Panel title={t('Workspace connected')} description={t('Only workspace ID, name and hashes are reported. Local paths are not uploaded.')} actions={<StatusChip label={data.workspace.status} />} sx={{ height: '100%' }}>
+            <Typography variant="h2">{data.workspace.name}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('Project code:')} {data.workspace.projectCode}</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 3 }}>{t('Last heartbeat:')} {formatDate(data.workspace.lastSeen)}</Typography>
+            <AppButton component={Link} to="/employee/workspace" size="small" endIcon={<ArrowOutwardIcon />} sx={{ mt: 2 }}>{t('Inspect workspace')}</AppButton>
+          </Panel>
+        </Grid>
+        <Grid size={{ xs: 12 }}>
+          <Box sx={{ mt: 1 }}>
+            <Typography variant="h3" component="h2" sx={{ mb: 1.5 }}>{t('Personal usage')}</Typography>
+            <MetricRail metrics={[
+              { label: t('Tokens today'), value: number(data.metrics.tokensToday), detail: t('Personal usage only') },
+              { label: t('Estimated cost today'), value: currency.format(data.metrics.costToday) },
+              { label: t('Organization budget remaining'), value: `${data.metrics.budgetRemaining}%`, tone: data.metrics.budgetRemaining < 20 ? 'warning' : 'positive' },
+              { label: t('Available models'), value: data.metrics.availableModels, detail: t('Authorized company models') },
+            ]} />
+          </Box>
+        </Grid>
+        <Grid size={{ xs: 12, md: 6, lg: 4 }}>
+          <Panel title={t('Connection & security')} description={t('Short-lived credentials are managed automatically on this device.')} sx={{ height: '100%' }}>
+            <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2.5 }}>
+              <ShieldOutlinedIcon color="primary" />
+              <Box><Typography variant="body2" fontWeight={600}>{data.session.client}</Typography><Typography variant="caption" color="text.secondary">{data.session.device}</Typography></Box>
+              <StatusChip label={t('active')} sx={{ ml: 'auto' }} />
+            </Stack>
+            <Typography variant="body2" color="text.secondary">{data.session.status}</Typography>
+            <AppButton component={Link} to="/employee/devices" size="small" sx={{ mt: 2 }}>{t('Manage devices')}</AppButton>
+          </Panel>
+        </Grid>
+        <Grid size={{ xs: 12, md: 6, lg: 4 }}>
+          <Panel title={t('Continue in your tools')} description={t('Set up Anex Desktop, CLI or IDE integrations.')} sx={{ height: '100%' }}>
+            <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2.5 }}>
+              <TerminalOutlinedIcon color="primary" />
+              <Typography variant="body2">{t('Short-lived credentials refresh automatically; no long-term Anex API key is required.')}</Typography>
+            </Stack>
+            <AppButton component={Link} to="/employee/help" variant="outlined" endIcon={<ArrowOutwardIcon />}>{t('Open connection help')}</AppButton>
+          </Panel>
+        </Grid>
+        <Grid size={{ xs: 12, lg: 4 }}>
+          <Panel title={t('Recent activity')} description={t('Model, prompt, SKILL and MCP metadata associated with your account.')} sx={{ height: '100%' }}>
             <Stack spacing={2}>
-              {data.recent.map((item) => (
+              {data.recent.slice(0, 3).map((item) => (
                 <Box key={item.traceId}>
-                  <Stack direction="row" justifyContent="space-between" spacing={1}>
-                    <Typography variant="body2">{item.resource}</Typography>
-                    <StatusChip label={t(String(item.type))} tone="info" variant="outlined" />
-                  </Stack>
-                  <Typography variant="caption" color="text.secondary">
-                    {formatDate(item.occurredAt)} · {item.traceId}
-                  </Typography>
+                  <Stack direction="row" justifyContent="space-between" spacing={1}><Typography variant="body2">{item.resource}</Typography><StatusChip label={t(String(item.type))} tone="info" variant="outlined" /></Stack>
+                  <Typography variant="caption" color="text.secondary">{formatDate(item.occurredAt)}</Typography>
                 </Box>
               ))}
             </Stack>
-            <AppButton component={Link} to="/employee/usage" size="small" sx={{ mt: 3 }}>
-              {t('View all usage')}
-            </AppButton>
+            <AppButton component={Link} to="/employee/usage" size="small" sx={{ mt: 2.5 }}>{t('View all usage')}</AppButton>
           </Panel>
         </Grid>
       </Grid>

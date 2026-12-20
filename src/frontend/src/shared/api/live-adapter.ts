@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -648,10 +649,19 @@ function trendFromCalls(calls: CallWire[]): TrendPoint[] {
   }))
 }
 
-async function adaptOverview(payload: unknown, request: RawRequest): Promise<OverviewView> {
+async function adaptOverview(payload: unknown, request: RawRequest, path: string): Promise<OverviewView> {
   await ensureReferences(request)
+  const url = new URL(path, 'https://anex.internal')
+  const to = new Date()
+  const from = new Date(to)
+  if (url.searchParams.has('from')) from.setTime(Date.parse(url.searchParams.get('from') ?? ''))
+  else if (url.searchParams.get('range') === 'today') from.setHours(0, 0, 0, 0)
+  else from.setDate(to.getDate() - (url.searchParams.get('range') === '30d' ? 30 : 7))
+  const windowQuery = url.searchParams.has('from')
+    ? `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`
+    : ''
   const [callsPage, usersPage, budgetPage, auditPage] = await Promise.all([
-    request<Page<CallWire>>('/api/v1/admin/calls'),
+    request<Page<CallWire>>(`/api/v1/admin/calls${windowQuery ? `?${windowQuery}&pageSize=500` : ''}`),
     request<Page<UserWire>>('/api/v1/admin/users'),
     request<Page<BudgetWire>>('/api/v1/admin/costs/budgets'),
     request<Page<AuditWire>>('/api/v1/admin/audit-logs'),
@@ -704,6 +714,14 @@ async function adaptOverview(payload: unknown, request: RawRequest): Promise<Ove
       { name: l('Event ingestion'), status: calls.length ? 'healthy' : 'degraded', checkedAt: text(root.checkedAt) },
       { name: l('Cost calibration'), status: 'healthy', checkedAt: text(root.checkedAt) },
     ],
+    alerts: list<Record<string, unknown>>(root.alerts).map((alert) => ({
+      id: text(alert.id),
+      rule: text(alert.ruleName),
+      object: text(alert.objectId),
+      severity: text(alert.severity) as 'info' | 'warning' | 'critical',
+      status: text(alert.status) as 'firing' | 'acknowledged' | 'resolved',
+      triggeredAt: text(alert.triggeredAt),
+    })),
   }
 }
 
@@ -1172,7 +1190,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
   let adapted: unknown = payload
   switch (url.pathname) {
     case '/api/v1/admin/overview':
-      adapted = await adaptOverview(payload, request)
+      adapted = await adaptOverview(payload, request, path)
       break
     case '/api/v1/admin/suppliers':
       adapted = { items: items<SupplierWire>(payload).map(mapSupplier), total: numeric(record(payload).totalCount) }

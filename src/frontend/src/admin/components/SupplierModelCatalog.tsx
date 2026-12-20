@@ -7,15 +7,19 @@
 // distributed under the License is distributed on an "AS IS" BASIS,
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
-// limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined'
+import MoreVertOutlinedIcon from '@mui/icons-material/MoreVertOutlined'
 import Avatar from '@mui/material/Avatar'
 import Box from '@mui/material/Box'
 import Divider from '@mui/material/Divider'
+import IconButton from '@mui/material/IconButton'
+import Menu from '@mui/material/Menu'
+import MenuItem from '@mui/material/MenuItem'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { AppButton } from '../../components/ui/AppButton'
@@ -36,7 +40,7 @@ import { useApiMutation, useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { modelRequest, modelStatusRequest, supplierRequest } from '../../shared/api/payloads'
 import type { ModelView, QueryPage, SupplierView } from '../../shared/api/view-models'
-import { compact, formatDate, money, number, percent } from '../../shared/format'
+import { compact, formatDate, money, number } from '../../shared/format'
 import { supplierModelSchema, type SupplierModelFormValues } from '../../shared/forms/schemas'
 import { useI18n } from '../../shared/i18n'
 
@@ -99,6 +103,7 @@ export function SupplierModelCatalog() {
   const [selectedSupplier, setSelectedSupplier] = useState<SupplierView | null>(null)
   const [preview, setPreview] = useState<ModelsDevPreview | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
+  const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement; supplier: SupplierView } | null>(null)
 
   const suppliers = useApiQuery<QueryPage<SupplierView>>(
     queryKeys.admin('suppliers'),
@@ -245,10 +250,11 @@ export function SupplierModelCatalog() {
     {
       field: 'catalog',
       headerName: t('Supplier / model'),
-      width: 280,
+      flex: 1.4,
+      minWidth: 220,
       renderCell: ({ row }) =>
         row.kind === 'supplier' ? (
-          <Stack direction="row" spacing={1.5} alignItems="center">
+          <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0, width: '100%' }}>
             <Avatar
               sx={{
                 width: 32,
@@ -259,17 +265,17 @@ export function SupplierModelCatalog() {
             >
               {row.supplier.name.slice(0, 1).toUpperCase()}
             </Avatar>
-            <Box>
-              <Typography variant="body2" fontWeight={600}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="body2" fontWeight={600} noWrap>
                 {row.supplier.name}
               </Typography>
-              <Typography variant="caption" color="text.secondary">
-                {t(protocolLabels[row.supplier.protocol])} · {row.supplier.region}
+              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                {row.supplier.region}
               </Typography>
             </Box>
           </Stack>
         ) : (
-          <Stack sx={{ pl: 5 }}>
+          <Stack sx={{ pl: 5, minWidth: 0 }}>
             <Typography variant="body2">{row.model.name}</Typography>
             <Typography variant="caption" color="text.secondary">
               {row.model.code} · {row.model.status === 'active' ? t('Enabled') : t('Disabled')}
@@ -278,32 +284,33 @@ export function SupplierModelCatalog() {
         ),
     },
     {
-      field: 'upstream',
-      headerName: t('Actual model ID'),
-      width: 190,
+      field: 'protocol',
+      headerName: t('Protocol'),
+      flex: 1.1,
+      minWidth: 170,
       renderCell: ({ row }) =>
         row.kind === 'supplier' ? (
           <Typography variant="body2" color="text.secondary">
             {t('{count} models').replace('{count}', number(row.modelCount))}
           </Typography>
         ) : (
-          <Typography variant="body2">{row.model.code}</Typography>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="body2" noWrap>{t(protocolLabels[row.model.protocol])}</Typography>
+            <Typography component="code" variant="caption" color="text.secondary" noWrap sx={{ display: 'block', fontFamily: 'monospace' }}>
+              {row.model.code}
+            </Typography>
+          </Box>
         ),
-    },
-    {
-      field: 'protocol',
-      headerName: t('Protocol'),
-      width: 210,
-      renderCell: ({ row }) => (row.kind === 'model' ? t(protocolLabels[row.model.protocol]) : null),
     },
     {
       field: 'capabilities',
       headerName: t('Capabilities'),
-      width: 230,
+      flex: 0.85,
+      minWidth: 120,
       renderCell: ({ row }) =>
         row.kind === 'model' ? (
-          <Stack direction="row" spacing={0.5} flexWrap="wrap">
-            {row.model.capabilities.map((capability) => (
+          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ rowGap: 0.5 }}>
+            {row.model.capabilities.slice(0, 2).map((capability) => (
               <StatusChip
                 key={capability}
                 label={t(capabilityLabels[capability] ?? capability)}
@@ -311,19 +318,19 @@ export function SupplierModelCatalog() {
                 variant="outlined"
               />
             ))}
+            {row.model.capabilities.length > 2 ? (
+              <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+                +{row.model.capabilities.length - 2}
+              </Typography>
+            ) : null}
           </Stack>
         ) : null,
     },
     {
-      field: 'context',
-      headerName: t('Context'),
-      width: 110,
-      renderCell: ({ row }) => (row.kind === 'model' ? `${compact(row.model.contextLength)}k` : null),
-    },
-    {
       field: 'price',
       headerName: t('Input / output price'),
-      width: 210,
+      flex: 0.8,
+      minWidth: 145,
       renderCell: ({ row }) =>
         row.kind === 'model' ? (
           <Typography variant="body2">
@@ -334,10 +341,11 @@ export function SupplierModelCatalog() {
     {
       field: 'metrics',
       headerName: t('Health & performance'),
-      width: 250,
+      flex: 0.9,
+      minWidth: 136,
       renderCell: ({ row }) =>
         row.kind === 'supplier' ? (
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <Stack direction="row" spacing={1} alignItems="center">
             <StatusChip label={healthLabel(row.supplier.health)} />
             {row.supplier.requests > 0 ? (
               <Typography variant="caption" color="text.secondary">
@@ -348,33 +356,33 @@ export function SupplierModelCatalog() {
             ) : null}
           </Stack>
         ) : (
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <Stack direction="row" spacing={1} alignItems="center">
             <StatusChip label={healthLabel(row.model.health)} />
             <Typography variant="caption" color="text.secondary">
-              {t('{rate} success · {latency} ms')
-                .replace('{rate}', percent(row.model.successRate, 2))
-                .replace('{latency}', number(row.model.latency))}
+              {number(row.model.latency)} ms
             </Typography>
           </Stack>
         ),
     },
     {
       field: 'actions',
-      headerName: t('Status / actions'),
-      width: 250,
+      headerName: '',
+      width: 112,
       sortable: false,
+      filterable: false,
+      disableColumnMenu: true,
+      cellClassName: 'catalog-actions-cell',
       renderCell: ({ row }) =>
         row.kind === 'supplier' ? (
-          <Stack direction="row" spacing={1}>
-            <AppButton size="small" onClick={() => setSelectedSupplier(row.supplier)}>
-              {t('Configure')}
-            </AppButton>
-            <AppButton size="small" onClick={() => openModel(row.supplier)}>
-              {t('Add model')}
-            </AppButton>
-          </Stack>
+          <IconButton
+            size="small"
+            aria-label={t('Supplier actions for {supplier}', { supplier: row.supplier.name })}
+            onClick={(event) => setRowMenu({ anchor: event.currentTarget, supplier: row.supplier })}
+          >
+            <MoreVertOutlinedIcon fontSize="small" />
+          </IconButton>
         ) : (
-          <Stack direction="row" spacing={1} alignItems="center">
+          <Stack direction="row" spacing={0.5} alignItems="center">
             <AppSwitch
               checked={row.model.status === 'active'}
               onChange={(checked) => {
@@ -390,9 +398,9 @@ export function SupplierModelCatalog() {
               }}
               inputProps={{ 'aria-label': `${row.model.name} ${t('Status')}` }}
             />
-            <AppButton size="small" onClick={() => openModel(undefined, row.model)}>
-              {t('Configure')}
-            </AppButton>
+            <IconButton size="small" aria-label={t('Configure {model}', { model: row.model.name })} onClick={() => openModel(undefined, row.model)}>
+              <MoreVertOutlinedIcon fontSize="small" />
+            </IconButton>
           </Stack>
         ),
     },
@@ -449,11 +457,11 @@ export function SupplierModelCatalog() {
         )}
         bodySx={{ p: 0 }}
         actions={
-          <Stack direction="row" spacing={1}>
-            <AppButton size="small" variant={grouped ? 'contained' : 'outlined'} onClick={() => setGrouped(true)}>
+          <Stack direction="row" spacing={0} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden', flexShrink: 0 }}>
+            <AppButton size="small" variant={grouped ? 'contained' : 'text'} onClick={() => setGrouped(true)} sx={{ borderRadius: 0 }}>
               {t('Grouped by supplier')}
             </AppButton>
-            <AppButton size="small" variant={!grouped ? 'contained' : 'outlined'} onClick={() => setGrouped(false)}>
+            <AppButton size="small" variant={!grouped ? 'contained' : 'text'} onClick={() => setGrouped(false)} sx={{ borderRadius: 0 }}>
               {t('Unified list')}
             </AppButton>
           </Stack>
@@ -505,16 +513,44 @@ export function SupplierModelCatalog() {
             columns={columns}
             getRowId={(row) => `${row.kind}-${row.id}`}
             getRowClassName={(params) => (String(params.id).startsWith('supplier-') ? 'supplier-group-row' : '')}
-            rowHeight={54}
+            rowHeight={68}
+            density="standard"
+            disableColumnMenu
             sx={{
+              minHeight: 300,
+              '& .catalog-actions-cell': { position: 'sticky', right: 0, bgcolor: 'background.paper', zIndex: 1 },
               '& .supplier-group-row': {
                 bgcolor: 'background.default',
+                '& .catalog-actions-cell': { bgcolor: 'background.default' },
                 '& .MuiDataGrid-cell': { borderTop: 1, borderColor: 'divider' },
               },
             }}
           />
         )}
       </Panel>
+
+      <Menu
+        anchorEl={rowMenu?.anchor}
+        open={Boolean(rowMenu)}
+        onClose={() => setRowMenu(null)}
+      >
+        <MenuItem
+          onClick={() => {
+            if (rowMenu) setSelectedSupplier(rowMenu.supplier)
+            setRowMenu(null)
+          }}
+        >
+          {t('Configure supplier')}
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            if (rowMenu) openModel(rowMenu.supplier)
+            setRowMenu(null)
+          }}
+        >
+          {t('Add model')}
+        </MenuItem>
+      </Menu>
 
       <AppDialog
         open={Boolean(dialog)}

@@ -16,15 +16,82 @@
              xmlns:themes="using:Material.Styles.Themes"
              x:Class="Anex.Desktop.App">
   <Application.Resources>
-    <x:Double x:Key="PageMargin">24</x:Double>
-    <x:Double x:Key="SectionSpacing">12</x:Double>
-    <x:Double x:Key="CardSpacing">16</x:Double>
-    <x:Double x:Key="TitleFontSize">28</x:Double>
-    <x:Double x:Key="SectionFontSize">18</x:Double>
-    <CornerRadius x:Key="CardCornerRadius">8</CornerRadius>
-    <SolidColorBrush x:Key="WarningBrush" Color="DarkOrange" />
+    <Thickness x:Key="PageMargin">32</Thickness>
+    <x:Double x:Key="SectionSpacing">16</x:Double>
+    <Thickness x:Key="CardSpacing">20</Thickness>
+    <x:Double x:Key="TitleFontSize">30</x:Double>
+    <x:Double x:Key="SectionFontSize">17</x:Double>
+    <x:Double x:Key="SidebarWidth">224</x:Double>
+    <CornerRadius x:Key="CardCornerRadius">10</CornerRadius>
+    <CornerRadius x:Key="ControlCornerRadius">6</CornerRadius>
+    <Color x:Key="AnexInkColor">#16282C</Color>
+    <Color x:Key="AnexPaperColor">#F3F6F5</Color>
+    <Color x:Key="AnexTealColor">#087F73</Color>
+    <Color x:Key="AnexLineColor">#DDE5E2</Color>
+    <Color x:Key="AnexMutedColor">#5D6D70</Color>
+    <Color x:Key="AnexTealSoftColor">#E3F2EE</Color>
+    <SolidColorBrush x:Key="AnexInkBrush" Color="{StaticResource AnexInkColor}" />
+    <SolidColorBrush x:Key="AnexPaperBrush" Color="{StaticResource AnexPaperColor}" />
+    <SolidColorBrush x:Key="AnexTealBrush" Color="{StaticResource AnexTealColor}" />
+    <SolidColorBrush x:Key="AnexLineBrush" Color="{StaticResource AnexLineColor}" />
+    <SolidColorBrush x:Key="AnexMutedBrush" Color="{StaticResource AnexMutedColor}" />
+    <SolidColorBrush x:Key="AnexTealSoftBrush" Color="{StaticResource AnexTealSoftColor}" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#B76612" />
   </Application.Resources>
   <Application.Styles>
-    <themes:MaterialTheme BaseTheme="Light" />
+    <themes:MaterialTheme BaseTheme="Light" PrimaryColor="Teal" />
+    <Style Selector="Window">
+      <Setter Property="Background" Value="{StaticResource AnexPaperBrush}" />
+      <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI, sans-serif" />
+      <Setter Property="Foreground" Value="{StaticResource AnexInkBrush}" />
+    </Style>
+    <Style Selector="Border.anex-panel">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="BorderBrush" Value="{StaticResource AnexLineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="{StaticResource CardCornerRadius}" />
+      <Setter Property="Padding" Value="{StaticResource CardSpacing}" />
+    </Style>
+    <Style Selector="TextBlock.anex-title">
+      <Setter Property="FontSize" Value="{StaticResource TitleFontSize}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.anex-section-title">
+      <Setter Property="FontSize" Value="{StaticResource SectionFontSize}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.anex-muted">
+      <Setter Property="Foreground" Value="{StaticResource AnexMutedBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="LineHeight" Value="21" />
+    </Style>
+    <Style Selector="TextBlock.anex-mono">
+      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="MinHeight" Value="38" />
+      <Setter Property="Padding" Value="16,8" />
+      <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+    </Style>
+    <Style Selector="Button.anex-primary">
+      <Setter Property="Background" Value="{StaticResource AnexTealBrush}" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button.anex-nav">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#C7D5D2" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="16,11" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.anex-nav:pointerover">
+      <Setter Property="Background" Value="#243A3D" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="MinHeight" Value="38" />
+      <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+    </Style>
   </Application.Styles>
 </Application>

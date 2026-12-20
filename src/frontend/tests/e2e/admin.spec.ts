@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -17,8 +18,25 @@ test('admin overview shows live operations metrics and scoped governance signals
   await expect(page.getByRole('heading', { name: 'Operations overview' })).toBeVisible()
   await expect(page.getByText('Requests', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Upstream distribution')).toBeVisible()
-  await expect(page.getByText('Tool-reported approvals')).toBeVisible()
+  await expect(page.getByText('Approval outcomes')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Manage suppliers' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Gateway performance' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Response latency' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Recent alerts' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Organization activity' })).toBeVisible()
+
+  const mainBox = await page.getByRole('main').boundingBox()
+  const viewportWidth = page.viewportSize()?.width ?? 1280
+  const sidebarWidth = viewportWidth >= 900 ? 264 : 0
+  expect((mainBox?.width ?? 0) + sidebarWidth).toBeGreaterThan(viewportWidth * 0.9)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  const requestLabel = page.getByText('14 Dec', { exact: true }).first()
+  await expect(requestLabel).toBeVisible()
+  const requestPath = page.locator('path.MuiAreaElement-series-requests')
+  await expect(requestPath.first()).toBeVisible()
+  await expect(page.locator('.MuiPieArc-root')).toHaveCount(4)
+  await expect(page.locator('.MuiBarElement-root').first()).toBeVisible()
 
   const viewportHeight = page.viewportSize()?.height ?? 0
   const asideBox = await page.locator('aside').boundingBox()
@@ -44,6 +62,14 @@ test('supplier catalog groups models and opens the combined configuration flow',
 
   await page.getByRole('button', { name: 'Unified list' }).click()
   await expect(page.getByRole('columnheader', { name: 'Supplier / model' })).toBeVisible()
+
+  const catalogRow = await page.locator('.MuiDataGrid-row').first().evaluate((row) => ({
+    rowHeight: row.getBoundingClientRect().height,
+    contentHeight: row.querySelector('.MuiDataGrid-cell .MuiStack-root')?.getBoundingClientRect().height ?? 0,
+  }))
+  expect(catalogRow.contentHeight).toBeLessThan(catalogRow.rowHeight)
+  expect(await page.locator('body').textContent()).not.toContain('Kk')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 
   await page.getByRole('button', { name: 'Add supplier & model' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()

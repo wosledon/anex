@@ -9,7 +9,7 @@
   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
   See the License for the specific language governing permissions and
   limitations under the License.
-  Modified: replaced the temporary scaffold with account, connector, client setup, and Web boundary actions.
+  Modified: redesigned the desktop shell and operational workspace for the cross-surface console system.
 -->
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -17,82 +17,161 @@
         x:Class="Anex.Desktop.MainWindow"
         x:DataType="viewModels:ShellViewModel"
         x:CompileBindings="True"
-        Title="Anex Desktop" Width="960" Height="720"
+        Title="Anex Desktop" Width="1180" Height="780" MinWidth="940" MinHeight="640"
         Loaded="OnLoaded" Closing="OnClosing" Closed="OnClosed">
-  <ScrollViewer>
-    <StackPanel Margin="{StaticResource PageMargin}" Spacing="{StaticResource SectionSpacing}">
-      <TextBlock Text="Anex Desktop" FontSize="{StaticResource TitleFontSize}" />
-      <TextBlock Text="Company sign-in, short-lived credentials, and local client connectivity." Opacity="0.7" />
-
-      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
-        <StackPanel Spacing="{StaticResource SectionSpacing}">
-          <TextBlock Text="Account and session" FontSize="{StaticResource SectionFontSize}" />
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <CheckBox Content="Use device-code sign-in" IsChecked="{Binding UseDeviceFlow}" />
-            <Button Content="Company sign-in" Command="{Binding LoginCommand}" IsEnabled="{Binding !IsBusy}" />
-            <Button Content="Sign out" Command="{Binding LogoutCommand}" IsEnabled="{Binding IsAuthenticated}" />
-            <Button Content="Copy short-lived token" Command="{Binding CopyTokenCommand}" IsEnabled="{Binding IsAuthenticated}" />
-            <Button Content="Refresh" Command="{Binding RefreshCommand}" />
-          </StackPanel>
-          <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="4" />
-          <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <TextBlock Text="Organization" Width="110" />
-            <TextBlock Text="{Binding Organization}" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <TextBlock Text="Device" Width="110" />
-            <TextBlock Text="{Binding Device}" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <TextBlock Text="Session" Width="110" />
-            <TextBlock Text="{Binding Session}" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <TextBlock Text="Token expires" Width="110" />
-            <TextBlock Text="{Binding TokenExpiry}" />
+  <Grid ColumnDefinitions="224,*">
+    <Border Grid.Column="0" Background="{StaticResource AnexInkBrush}" Padding="16">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="8,12,8,38">
+          <Border Width="36" Height="36" CornerRadius="6" Background="{StaticResource AnexTealBrush}">
+            <TextBlock Text="A" Foreground="White" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel VerticalAlignment="Center" Spacing="3">
+            <TextBlock Text="Anex" Foreground="White" FontSize="21" FontWeight="SemiBold" />
+            <TextBlock Text="Desktop workspace" Foreground="#9BAEAE" FontSize="11" />
           </StackPanel>
         </StackPanel>
-      </Border>
-
-      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
-        <StackPanel Spacing="{StaticResource SectionSpacing}">
-          <TextBlock Text="Local connector" FontSize="{StaticResource SectionFontSize}" />
-          <TextBlock Text="{Binding ConnectorAddress}" />
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <Button Content="Start connector" Command="{Binding StartConnectorCommand}" IsEnabled="{Binding !IsConnectorRunning}" />
-            <Button Content="Stop connector" Command="{Binding StopConnectorCommand}" IsEnabled="{Binding IsConnectorRunning}" />
-            <Button Content="Run diagnostics" Command="{Binding DiagnoseCommand}" />
-          </StackPanel>
-          <TextBox Text="{Binding DiagnosticsText}" IsReadOnly="True" AcceptsReturn="True" MinHeight="90" />
+        <StackPanel Grid.Row="1" Spacing="6">
+          <TextBlock Text="WORKSPACE" Foreground="#819795" FontSize="11" Margin="12,0,0,8" />
+          <Button Classes="anex-nav" Content="Overview and connections" />
+          <Button Classes="anex-nav" Content="Personal routes" Command="{Binding OpenPersonalRoutesCommand}" />
+          <Button Classes="anex-nav" Content="Personal suppliers" Command="{Binding OpenPersonalSuppliersCommand}" />
         </StackPanel>
-      </Border>
-
-      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
-        <StackPanel Spacing="{StaticResource SectionSpacing}">
-          <TextBlock Text="Client configuration" FontSize="{StaticResource SectionFontSize}" />
-          <TextBox Text="{Binding SelectedModel}" Watermark="Logical Anex model" />
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <Button Content="Configure Copilot CLI" Command="{Binding ConfigureCopilotCommand}" IsEnabled="{Binding IsAuthenticated}" />
-            <Button Content="Configure ZCode" Command="{Binding ConfigureZCodeCommand}" IsEnabled="{Binding IsAuthenticated}" />
-            <Button Content="Configure IDE" Command="{Binding ConfigureIdeCommand}" IsEnabled="{Binding IsAuthenticated}" />
-          </StackPanel>
-          <TextBox Text="{Binding ConfigurationInstructions}" IsReadOnly="True" AcceptsReturn="True" MinHeight="120" />
+        <StackPanel Grid.Row="2" Spacing="10" Margin="8,16,8,8">
+          <Border Height="1" Background="#33484A" />
+          <TextBlock Text="Credentials stay in your OS credential manager. The connector listens only on 127.0.0.1." Foreground="#9BAEAE" FontSize="11" TextWrapping="Wrap" LineHeight="17" />
+          <TextBlock Text="Anex Desktop · Apache 2.0" Foreground="#718785" FontSize="10" />
         </StackPanel>
-      </Border>
+      </Grid>
+    </Border>
 
-      <Border Padding="{StaticResource CardSpacing}" CornerRadius="{StaticResource CardCornerRadius}" Classes="Card">
-        <StackPanel Spacing="{StaticResource SectionSpacing}">
-          <TextBlock Text="Employee Web" FontSize="{StaticResource SectionFontSize}" />
-          <TextBlock Text="Personal routes and supplier credentials remain in the employee Web experience." TextWrapping="Wrap" />
-          <StackPanel Orientation="Horizontal" Spacing="{StaticResource SectionSpacing}">
-            <Button Content="Open personal routes" Command="{Binding OpenPersonalRoutesCommand}" />
-            <Button Content="Open supplier settings" Command="{Binding OpenPersonalSuppliersCommand}" />
+    <Grid Grid.Column="1" RowDefinitions="Auto,*">
+      <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource AnexLineBrush}" BorderThickness="0,0,0,1" Padding="32,18">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Grid.Column="0" Spacing="3">
+            <TextBlock Text="My AI workspace" Classes="anex-muted" FontSize="12" />
+            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
           </StackPanel>
-        </StackPanel>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+            <Border CornerRadius="10" Background="{StaticResource AnexTealSoftBrush}" Padding="10,5">
+              <TextBlock Text="Short-lived credentials" Foreground="{StaticResource AnexTealBrush}" FontSize="11" />
+            </Border>
+            <Button Content="Refresh status" Command="{Binding RefreshCommand}" />
+          </StackPanel>
+        </Grid>
       </Border>
 
-      <TextBlock Text="{Binding NotificationText}" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}" />
-    </StackPanel>
-  </ScrollViewer>
+      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="{StaticResource PageMargin}" Spacing="20">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Your connection to company AI" Classes="anex-title" />
+            <TextBlock Text="Sign in once, connect your tools, and let Anex manage short-lived credentials and secure local forwarding." Classes="anex-muted" MaxWidth="720" />
+          </StackPanel>
+          <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="3" Foreground="{StaticResource AnexTealBrush}" />
+
+          <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
+            <Border Grid.Row="0" Grid.Column="0" Classes="anex-panel" Margin="0,0,10,0">
+              <StackPanel Spacing="16">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Grid.Column="0" Spacing="5">
+                    <TextBlock Text="Account and session" Classes="anex-section-title" />
+                    <TextBlock Text="Company identity and this device" Classes="anex-muted" FontSize="12" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Text="{Binding IsAuthenticated, StringFormat='Authenticated: {0}'}" Classes="anex-muted" FontSize="11" VerticalAlignment="Center" />
+                </Grid>
+                <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Employee" Classes="anex-muted" Margin="0,4" />
+                  <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding DisplayName}" FontWeight="SemiBold" Margin="0,4" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Organization" Classes="anex-muted" Margin="0,4" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Organization}" Classes="anex-mono" Margin="0,4" TextWrapping="Wrap" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="Device" Classes="anex-muted" Margin="0,4" />
+                  <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Device}" Classes="anex-mono" Margin="0,4" TextWrapping="Wrap" />
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="Token expires" Classes="anex-muted" Margin="0,4" />
+                  <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding TokenExpiry}" Classes="anex-mono" Margin="0,4" TextWrapping="Wrap" />
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Classes="anex-primary" Content="Company sign-in" Command="{Binding LoginCommand}" IsEnabled="{Binding !IsBusy}" />
+                  <Button Content="Sign out" Command="{Binding LogoutCommand}" IsEnabled="{Binding IsAuthenticated}" />
+                  <Button Content="Copy token" Command="{Binding CopyTokenCommand}" IsEnabled="{Binding IsAuthenticated}" />
+                </StackPanel>
+                <CheckBox Content="Use device-code sign-in for a remote or headless device" IsChecked="{Binding UseDeviceFlow}" />
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Row="0" Grid.Column="1" Classes="anex-panel" Margin="10,0,0,0">
+              <StackPanel Spacing="16">
+                <StackPanel Spacing="5">
+                  <TextBlock Text="Local connector" Classes="anex-section-title" />
+                  <TextBlock Text="Loopback forwarding for compatible tools" Classes="anex-muted" FontSize="12" />
+                </StackPanel>
+                <Border Background="{StaticResource AnexPaperBrush}" CornerRadius="6" Padding="14">
+                  <StackPanel Spacing="7">
+                    <TextBlock Text="Connector endpoint" Classes="anex-muted" FontSize="11" />
+                    <TextBlock Text="{Binding ConnectorAddress}" Classes="anex-mono" FontSize="14" TextWrapping="Wrap" />
+                    <TextBlock Text="Only local processes can use this endpoint." Classes="anex-muted" FontSize="11" />
+                  </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Classes="anex-primary" Content="Start connector" Command="{Binding StartConnectorCommand}" IsEnabled="{Binding !IsConnectorRunning}" />
+                  <Button Content="Stop" Command="{Binding StopConnectorCommand}" IsEnabled="{Binding IsConnectorRunning}" />
+                  <Button Content="Run diagnostics" Command="{Binding DiagnoseCommand}" />
+                </StackPanel>
+                <TextBox Text="{Binding DiagnosticsText}" IsReadOnly="True" AcceptsReturn="True" MinHeight="98" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Classes="anex-panel" Margin="0,20,0,0">
+              <StackPanel Spacing="18">
+                <Grid ColumnDefinitions="*,300">
+                  <StackPanel Grid.Column="0" Spacing="5">
+                    <TextBlock Text="Connect your tools" Classes="anex-section-title" />
+                    <TextBlock Text="Generate configuration without storing a long-term Anex identity key." Classes="anex-muted" FontSize="12" />
+                  </StackPanel>
+                  <TextBox Grid.Column="1" Text="{Binding SelectedModel}" Watermark="Logical Anex model" VerticalAlignment="Center" />
+                </Grid>
+                <Grid ColumnDefinitions="*,*,*">
+                  <Border Grid.Column="0" Background="{StaticResource AnexPaperBrush}" CornerRadius="6" Padding="16" Margin="0,0,8,0">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="Copilot CLI" FontWeight="SemiBold" />
+                      <TextBlock Text="Direct company gateway connection." Classes="anex-muted" FontSize="12" MinHeight="38" />
+                      <Button Content="Configure Copilot" Command="{Binding ConfigureCopilotCommand}" IsEnabled="{Binding IsAuthenticated}" HorizontalAlignment="Left" />
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="1" Background="{StaticResource AnexPaperBrush}" CornerRadius="6" Padding="16" Margin="4,0">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="ZCode" FontWeight="SemiBold" />
+                      <TextBlock Text="Starts and uses the loopback connector." Classes="anex-muted" FontSize="12" MinHeight="38" />
+                      <Button Content="Configure ZCode" Command="{Binding ConfigureZCodeCommand}" IsEnabled="{Binding IsAuthenticated}" HorizontalAlignment="Left" />
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="2" Background="{StaticResource AnexPaperBrush}" CornerRadius="6" Padding="16" Margin="8,0,0,0">
+                    <StackPanel Spacing="10">
+                      <TextBlock Text="IDE plugin" FontWeight="SemiBold" />
+                      <TextBlock Text="Settings for your development environment." Classes="anex-muted" FontSize="12" MinHeight="38" />
+                      <Button Content="Configure IDE" Command="{Binding ConfigureIdeCommand}" IsEnabled="{Binding IsAuthenticated}" HorizontalAlignment="Left" />
+                    </StackPanel>
+                  </Border>
+                </Grid>
+                <TextBox Text="{Binding ConfigurationInstructions}" IsReadOnly="True" AcceptsReturn="True" MinHeight="96" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+          </Grid>
+
+          <Border Classes="anex-panel">
+            <Grid ColumnDefinitions="*,Auto">
+              <StackPanel Grid.Column="0" Spacing="6">
+                <TextBlock Text="Personal models and suppliers" Classes="anex-section-title" />
+                <TextBlock Text="Personal route DAGs and write-only supplier credentials remain in the employee Web workspace. Anex Desktop never displays stored secrets." Classes="anex-muted" MaxWidth="720" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="20,0,0,0">
+                <Button Content="Open personal routes" Command="{Binding OpenPersonalRoutesCommand}" />
+                <Button Content="Open supplier settings" Command="{Binding OpenPersonalSuppliersCommand}" />
+              </StackPanel>
+            </Grid>
+          </Border>
+          <TextBlock Text="{Binding NotificationText}" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}" MinHeight="20" />
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
 </Window>

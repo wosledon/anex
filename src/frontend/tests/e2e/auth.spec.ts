@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { test, expect } from '@playwright/test'
 import { mockApi } from './fixtures'
@@ -28,11 +29,11 @@ test('language switch localizes navigation and persists across reloads', async (
   await page.getByRole('button', { name: 'Switch to 简体中文' }).click()
   await expect(page.getByRole('heading', { name: '运营总览' })).toBeVisible()
   await expect(page.getByRole('link', { name: '调用分析' })).toBeVisible()
-  await expect(page.getByText('实时查看您数据范围内的网关流量、模型健康、审批遥测和预算消耗。')).toBeVisible()
+  await expect(page.getByText('监控授权组织内的流量、可靠性与费用。')).toBeVisible()
   await expect(page.getByText('99.2% 成功')).toBeVisible()
   await expect(page.getByText('34.8% 缓存命中率')).toBeVisible()
   await expect(page.getByText('健康').first()).toBeVisible()
-  await expect(page.getByText('A live view of gateway traffic, model health, approval telemetry and budget consumption within your data scope.')).toHaveCount(0)
+  await expect(page.getByText('Monitor traffic, reliability and spend across your authorized organizations.')).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('heading', { name: '运营总览' })).toBeVisible()
 })
@@ -45,5 +46,5 @@ test('employee demo enters a privacy-scoped workspace without admin navigation',
   await expect(page.getByRole('heading', { name: /Good afternoon/ })).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Employee workspace navigation' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Call analysis' })).toHaveCount(0)
-  await expect(page.getByText(/Company routing, upstream mappings and company costs stay private/)).toBeVisible()
+  await expect(page.getByText(/Only workspace ID, name and hashes are reported/)).toBeVisible()
 })

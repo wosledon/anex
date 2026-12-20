@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the cross-surface Anex console redesign (2026-12-20).
 
 using Anex.Client.Core.Api;
 using Anex.Client.Core.Authentication;
@@ -115,6 +116,17 @@ public sealed class ShellViewModelTests
         await Task.Delay(50);
 
         Assert.Contains(notifications.Items, item => item.Title == "Session revoked");
+    });
+
+    [Fact]
+    public Task DesktopShellInitializesWithMaterialControls() => RunHeadless(() =>
+    {
+        var window = new MainWindow();
+
+        Assert.Equal("Anex Desktop", window.Title);
+        Assert.NotNull(window.Content);
+        window.Close();
+        return Task.CompletedTask;
     });
 
     private static ShellViewModel CreateViewModel(
