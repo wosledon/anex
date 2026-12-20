@@ -10,9 +10,9 @@
 // limitations under the License.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RealtimeProvider } from './realtime'
+import { RealtimeProvider, useRealtime } from './realtime'
 import { queryKeys } from './api/queryKeys'
 
 const hub = vi.hoisted(() => {
@@ -22,7 +22,14 @@ const hub = vi.hoisted(() => {
       handlers.set(event, callback)
       return connection
     }),
-    onreconnected: vi.fn(() => connection),
+    onreconnected: vi.fn((callback: () => void) => {
+      handlers.set('reconnected', callback)
+      return connection
+    }),
+    onclose: vi.fn((callback: () => void) => {
+      handlers.set('close', callback)
+      return connection
+    }),
     start: vi.fn().mockResolvedValue(undefined),
     stop: vi.fn().mockResolvedValue(undefined),
   }
@@ -42,16 +49,21 @@ vi.mock('@microsoft/signalr', () => ({
   LogLevel: { Warning: 2 },
 }))
 
-vi.mock('./auth', () => ({
-  useAuth: () => ({
-    user: { id: 'employee-1' },
-    ready: true,
-    loginDemo: vi.fn(),
-    loginDevelopment: vi.fn(),
-    completeAuthorization: vi.fn(),
-    logout: vi.fn(),
-  }),
+const auth = vi.hoisted(() => ({
+  user: { id: 'employee-1' },
+  ready: true,
+  loginDemo: vi.fn(),
+  loginDevelopment: vi.fn(),
+  completeAuthorization: vi.fn(),
+  logout: vi.fn(),
 }))
+
+vi.mock('./auth', () => ({ useAuth: () => auth }))
+
+function RealtimeStatus() {
+  const { connected } = useRealtime()
+  return <div>{connected ? 'connected' : 'disconnected'}</div>
+}
 
 function renderRealtime() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -59,11 +71,11 @@ function renderRealtime() {
   const view = render(
     <QueryClientProvider client={client}>
       <RealtimeProvider>
-        <div>realtime</div>
+        <RealtimeStatus />
       </RealtimeProvider>
     </QueryClientProvider>,
   )
-  return { client, invalidate, unmount: view.unmount }
+  return { client, invalidate, unmount: view.unmount, ...view }
 }
 
 describe('realtime query invalidation', () => {
@@ -95,6 +107,23 @@ describe('realtime query invalidation', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.session })
     hub.handlers.get('personalRouteStatusChanged')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.employee('routes') })
+  })
+
+  it('reflects disconnects and successful reconnects in the connection state', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.stubEnv('VITE_SIGNALR_URL', 'http://api.test/api/v1/realtime/dashboard')
+    const { getByText } = renderRealtime()
+    await waitFor(() => expect(getByText('connected')).toBeInTheDocument())
+
+    await act(async () => {
+      hub.handlers.get('close')?.()
+    })
+    expect(getByText('disconnected')).toBeInTheDocument()
+
+    await act(async () => {
+      hub.handlers.get('reconnected')?.()
+    })
+    await waitFor(() => expect(getByText('connected')).toBeInTheDocument())
   })
 
   it('uses the API base fallback and skips connections in mock mode', async () => {

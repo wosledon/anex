@@ -129,6 +129,8 @@ aud, exp, iat, jti, auth_time, amr
 | GET | `/api/v1/admin/calls/{traceId}` |
 | GET | `/api/v1/admin/developer-portal` |
 
+`/api/v1/admin/overview` 接受可选的 `from`、`to` ISO 8601 时间参数，概览 KPI 与模型排行使用同一时间范围。未提供时返回全部可用统计。
+
 ### 4.2 供应商与模型
 
 | 方法 | 路径 |

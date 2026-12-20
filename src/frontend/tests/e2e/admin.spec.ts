@@ -36,7 +36,8 @@ test('admin overview shows live operations metrics and scoped governance signals
   const requestPath = page.locator('path.MuiAreaElement-series-requests')
   await expect(requestPath.first()).toBeVisible()
   await expect(page.locator('.MuiPieArc-root')).toHaveCount(4)
-  await expect(page.locator('.MuiBarElement-root').first()).toBeVisible()
+  await expect(page.getByRole('progressbar', { name: /Active employees/ })).toHaveCount(5)
+  await expect(page.getByRole('progressbar', { name: /Active employees/ }).first()).toHaveAttribute('aria-valuenow', /\d+/)
 
   const viewportHeight = page.viewportSize()?.height ?? 0
   const asideBox = await page.locator('aside').boundingBox()

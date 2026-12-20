@@ -68,32 +68,44 @@ export function ErrorState({
   )
 }
 
-export function EmptyState({ title, detail, action }: { title: string; detail?: string; action?: ReactNode }) {
+export function EmptyState({
+  title,
+  detail,
+  action,
+  compact = false,
+}: {
+  title: string
+  detail?: string
+  action?: ReactNode
+  compact?: boolean
+}) {
   const { t } = useI18n()
   return (
     <Stack
-      spacing={1.25}
+      spacing={compact ? 0.75 : 1.25}
       alignItems="center"
       sx={{
-        py: 7,
-        px: 3,
+        py: compact ? 2.5 : 7,
+        px: compact ? 1.5 : 3,
         textAlign: 'center',
-        minHeight: 220,
-        border: `1px dashed ${tokens.color.line}`,
-        borderRadius: `${tokens.radius.medium}px`,
-        bgcolor: 'background.paper',
+        minHeight: compact ? 0 : 220,
+        border: compact ? 0 : `1px dashed ${tokens.color.line}`,
+        borderRadius: compact ? 0 : `${tokens.radius.medium}px`,
+        bgcolor: compact ? 'transparent' : 'background.paper',
       }}
       role="status"
     >
-      <Box
-        sx={{
-          width: 32,
-          height: 4,
-          bgcolor: 'primary.main',
-          borderRadius: 999,
-        }}
-        aria-hidden="true"
-      />
+      {compact ? null : (
+        <Box
+          sx={{
+            width: 32,
+            height: 4,
+            bgcolor: 'primary.main',
+            borderRadius: 999,
+          }}
+          aria-hidden="true"
+        />
+      )}
       <Typography variant="h3">{t(title)}</Typography>
       {detail ? (
         <Typography color="text.secondary" sx={{ maxWidth: 520 }}>

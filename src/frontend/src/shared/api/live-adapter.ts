@@ -629,51 +629,81 @@ async function ensureReferences(request: RawRequest) {
   await referencePromise
 }
 
-function trendFromCalls(calls: CallWire[]): TrendPoint[] {
-  const groups = new Map<string, { requests: number; latency: number; firstToken: number; cost: number }>()
-  for (const call of calls) {
-    const label = new Date(call.occurredAt).toLocaleDateString('en-GB', { month: 'short', day: '2-digit' })
-    const current = groups.get(label) ?? { requests: 0, latency: 0, firstToken: 0, cost: 0 }
-    current.requests += 1
-    current.latency += numeric(call.durationMilliseconds)
-    current.firstToken += numeric(record(call).timeToFirstTokenMilliseconds)
-    current.cost += money(call.cost)
-    groups.set(label, current)
+function trendFromCalls(calls: CallWire[], from: Date, to: Date, range: string | null): TrendPoint[] {
+  const hourly = range === 'today'
+  const start = new Date(from)
+  if (hourly) start.setMinutes(0, 0, 0)
+  else start.setHours(0, 0, 0, 0)
+  const keyFor = (date: Date) => hourly
+    ? `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${date.getHours()}`
+    : date.toDateString()
+  const labelFor = (date: Date) => hourly
+    ? `${String(date.getHours()).padStart(2, '0')}:00`
+    : date.toLocaleDateString('en-GB', { month: 'short', day: '2-digit' })
+  const buckets = new Map<string, { label: string; requests: number; durations: number[]; firstTokenTotal: number; firstTokenCount: number; cost: number }>()
+  const cursor = new Date(start)
+  while (cursor <= to && buckets.size < 31) {
+    buckets.set(keyFor(cursor), { label: labelFor(cursor), requests: 0, durations: [], firstTokenTotal: 0, firstTokenCount: 0, cost: 0 })
+    if (hourly) cursor.setHours(cursor.getHours() + 1)
+    else cursor.setDate(cursor.getDate() + 1)
   }
-  return [...groups.entries()].map(([label, value]) => ({
-    label,
-    requests: value.requests,
-    p95: Math.round(value.latency / value.requests),
-    firstToken: Math.round(value.firstToken / value.requests),
-    cost: Number(value.cost.toFixed(2)),
-  }))
+  for (const call of calls) {
+    const occurredAt = new Date(call.occurredAt)
+    if (Number.isNaN(occurredAt.getTime())) continue
+    const bucket = buckets.get(keyFor(occurredAt))
+    if (!bucket) continue
+    bucket.requests += 1
+    bucket.durations.push(numeric(call.durationMilliseconds))
+    const firstToken = numeric(record(call).timeToFirstTokenMilliseconds, Number.NaN)
+    if (Number.isFinite(firstToken)) {
+      bucket.firstTokenTotal += firstToken
+      bucket.firstTokenCount += 1
+    }
+    bucket.cost += money(call.cost)
+  }
+  return [...buckets.values()].map((bucket) => {
+    const durations = bucket.durations.sort((left, right) => left - right)
+    const p95 = durations.length ? durations[Math.max(0, Math.ceil(durations.length * 0.95) - 1)] : 0
+    return {
+      label: bucket.label,
+      requests: bucket.requests,
+      p95: Math.round(p95),
+      firstToken: bucket.firstTokenCount ? Math.round(bucket.firstTokenTotal / bucket.firstTokenCount) : 0,
+      cost: Number(bucket.cost.toFixed(2)),
+    }
+  })
 }
 
 async function adaptOverview(payload: unknown, request: RawRequest, path: string): Promise<OverviewView> {
   await ensureReferences(request)
   const url = new URL(path, 'https://anex.internal')
+  const range = url.searchParams.get('range')
   const to = new Date()
   const from = new Date(to)
   if (url.searchParams.has('from')) from.setTime(Date.parse(url.searchParams.get('from') ?? ''))
-  else if (url.searchParams.get('range') === 'today') from.setHours(0, 0, 0, 0)
-  else from.setDate(to.getDate() - (url.searchParams.get('range') === '30d' ? 30 : 7))
+  else if (range === 'today') from.setHours(0, 0, 0, 0)
+  else {
+    from.setDate(to.getDate() - (range === '30d' ? 29 : 6))
+    from.setHours(0, 0, 0, 0)
+  }
   const windowQuery = url.searchParams.has('from')
     ? `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`
     : ''
-  const [callsPage, usersPage, budgetPage, auditPage] = await Promise.all([
+  const [callsPage, budgetPage, auditPage] = await Promise.all([
     request<Page<CallWire>>(`/api/v1/admin/calls${windowQuery ? `?${windowQuery}&pageSize=500` : ''}`),
-    request<Page<UserWire>>('/api/v1/admin/users'),
     request<Page<BudgetWire>>('/api/v1/admin/costs/budgets'),
     request<Page<AuditWire>>('/api/v1/admin/audit-logs'),
   ])
   const root = record(payload)
   const analytics = record(root.analytics)
   const calls = items<CallWire>(callsPage)
+  const successfulCalls = calls.filter((call) => call.status.toLowerCase() === 'succeeded')
+  const activeEmployeeIds = new Set(calls.map((call) => call.employeeId).filter((id): id is string => Boolean(id)))
   const supplierRows = list<SupplierWire>(root.suppliers).map((supplier) => {
-    const supplierCalls = calls.filter((call) => call.supplierId === supplier.id)
+    const supplierCalls = successfulCalls.filter((call) => call.supplierId === supplier.id)
     return {
       name: supplier.name,
-      value: calls.length ? (supplierCalls.length / calls.length) * 100 : 0,
+      value: successfulCalls.length ? (supplierCalls.length / successfulCalls.length) * 100 : 0,
       latency: supplierCalls.length
         ? Math.round(supplierCalls.reduce((sum, call) => sum + call.durationMilliseconds, 0) / supplierCalls.length)
         : 0,
@@ -689,10 +719,24 @@ async function adaptOverview(payload: unknown, request: RawRequest, path: string
   const totalBudget = items<BudgetWire>(budgetPage).reduce((sum, budget) => sum + money(budget.totalBudget), 0)
   const usedBudget = items<BudgetWire>(budgetPage).reduce((sum, budget) => sum + money(budget.usedAmount), 0)
   const organizations = items<OrganizationWire>(await request<Page<OrganizationWire>>('/api/v1/admin/organizations'))
+  const activeByOrganization = new Map<string, Set<string>>()
+  for (const call of calls) {
+    if (!call.employeeId) continue
+    const employees = activeByOrganization.get(call.orgNodeId) ?? new Set<string>()
+    employees.add(call.employeeId)
+    activeByOrganization.set(call.orgNodeId, employees)
+  }
+  const organizationActivity = organizations
+    .map((organization) => ({
+      name: organization.name,
+      activeEmployees: activeByOrganization.get(organization.id)?.size ?? 0,
+    }))
+    .filter((organization) => organization.activeEmployees > 0)
+    .sort((left, right) => right.activeEmployees - left.activeEmployees)
   return {
     metrics: {
       requests: numeric(analytics.requestCount),
-      activeEmployees: items<UserWire>(usersPage).filter((user) => user.status.toLowerCase() === 'active').length,
+      activeEmployees: activeEmployeeIds.size,
       tokens: numeric(analytics.inputTokens) + numeric(analytics.outputTokens),
       cacheHitRate: (numeric(analytics.cachedInputTokens) / Math.max(1, numeric(analytics.inputTokens))) * 100,
       cost: money(analytics.estimatedCost),
@@ -701,17 +745,14 @@ async function adaptOverview(payload: unknown, request: RawRequest, path: string
       p95Latency: numeric(analytics.p95DurationMilliseconds),
       approvals: approvals.length,
     },
-    trend: trendFromCalls(calls),
+    trend: trendFromCalls(calls, from, to, range),
     suppliers: supplierRows,
     approvals: { approved, rejected, timedOut: 0, revoked: 0, sources: [] },
-    organizations: organizations.map((organization) => ({
-      name: organization.name,
-      activeEmployees: organization.memberCount,
-    })),
+    organizations: organizationActivity,
     serviceHealth: [
       { name: l('Authentication'), status: 'healthy', checkedAt: text(root.checkedAt) },
       { name: l('Model gateway'), status: 'healthy', checkedAt: text(root.checkedAt) },
-      { name: l('Event ingestion'), status: calls.length ? 'healthy' : 'degraded', checkedAt: text(root.checkedAt) },
+      { name: l('Event ingestion'), status: 'healthy', checkedAt: text(root.checkedAt) },
       { name: l('Cost calibration'), status: 'healthy', checkedAt: text(root.checkedAt) },
     ],
     alerts: list<Record<string, unknown>>(root.alerts).map((alert) => ({

@@ -180,6 +180,35 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task OverviewAppliesRequestedTimeRange()
+    {
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+        using var invocation = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            messages = new[] { new { role = "user", content = "overview range" } }
+        });
+        Assert.Equal(HttpStatusCode.OK, invocation.StatusCode);
+
+        var now = DateTimeOffset.UtcNow;
+        var from = Uri.EscapeDataString(now.AddMinutes(-5).ToString("O"));
+        var to = Uri.EscapeDataString(now.AddMinutes(5).ToString("O"));
+        using var current = await client.GetAsync($"/api/v1/admin/overview?from={from}&to={to}");
+        Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+        using var currentJson = JsonDocument.Parse(await current.Content.ReadAsStringAsync());
+        Assert.True(currentJson.RootElement.GetProperty("analytics").GetProperty("requestCount").GetInt64() > 0);
+
+        var futureFrom = Uri.EscapeDataString(now.AddDays(1).ToString("O"));
+        var futureTo = Uri.EscapeDataString(now.AddDays(2).ToString("O"));
+        using var future = await client.GetAsync($"/api/v1/admin/overview?from={futureFrom}&to={futureTo}");
+        Assert.Equal(HttpStatusCode.OK, future.StatusCode);
+        using var futureJson = JsonDocument.Parse(await future.Content.ReadAsStringAsync());
+        Assert.Equal(0, futureJson.RootElement.GetProperty("analytics").GetProperty("requestCount").GetInt64());
+    }
+
+    [Fact]
     public async Task EmployeeModelProjectionsDoNotExposeUpstreamOrSupplierDetails()
     {
         using var client = factory.CreateClient();

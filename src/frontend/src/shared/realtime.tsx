@@ -60,7 +60,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     connection.on('configReleaseCompleted', () => invalidate('config'))
     connection.on('sessionRevoked', () => invalidate('session'))
     connection.on('personalRouteStatusChanged', () => invalidate('personalRoutes'))
-    connection.onreconnected(() => invalidate('metrics'))
+    connection.onclose(() => active && setConnected(false))
+    connection.onreconnected(() => {
+      if (!active) return
+      setConnected(true)
+      invalidate('metrics')
+    })
     connection
       .start()
       .then(() => active && setConnected(true))

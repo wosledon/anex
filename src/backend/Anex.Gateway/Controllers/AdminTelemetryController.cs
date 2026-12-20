@@ -31,11 +31,11 @@ public sealed class AdminTelemetryController(ITelemetryService telemetry, ICatal
 {
     [HttpGet("admin/overview")]
     [ProducesResponseType(typeof(AdminOverviewResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult> OverviewAsync()
+    public async Task<ActionResult> OverviewAsync([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to)
     {
-        var analytics = await telemetry.GetAnalyticsAsync(null, null, null);
+        var analytics = await telemetry.GetAnalyticsAsync(from, to, null);
         if (analytics.IsFailure) return Handle(analytics);
-        var models = await telemetry.GetModelUsageAsync(null, null, 1, 10);
+        var models = await telemetry.GetModelUsageAsync(from, to, 1, 10);
         if (models.IsFailure) return Handle(models);
         var suppliers = await catalog.GetSuppliersAsync(1, 100);
         if (suppliers.IsFailure) return Handle(suppliers);

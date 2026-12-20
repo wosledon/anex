@@ -54,6 +54,17 @@ export function formatDate(value: string, locale = getLocale()) {
   }).format(date)
 }
 
+export function formatDateOnly(value: string, locale = getLocale()) {
+  if (!value || value === '—') return value
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat(localeTag(locale), {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+  }).format(date)
+}
+
 export function downloadCsv(filename: string, rows: Record<string, unknown>[]) {
   if (rows.length === 0) return
   const headers = Object.keys(rows[0])

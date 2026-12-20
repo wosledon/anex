@@ -1,6 +1,6 @@
 # Anex React frontend
 
-The redesigned enterprise AI operations console uses one React application and a shared visual system for the admin console and employee workspace. The admin overview combines request and latency trends, supplier distribution, organization activity, service health and alerts. The employee overview prioritizes authorized models, personal workspace context, usage and client connections. Both preserve the existing role and data boundaries.
+The redesigned enterprise AI operations console uses one React application and a shared visual system for the admin console and employee workspace. The admin overview combines request and latency trends, supplier distribution, organization activity, service health and alerts. Time-range filters are applied by the backend overview query, and zero-traffic ranges use a compact setup state instead of empty chart frames. The employee overview prioritizes authorized models, personal workspace context, usage and client connections. Both preserve the existing role and data boundaries.
 
 ## Run locally
 

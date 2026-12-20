@@ -217,6 +217,8 @@ describe('live API adapters', () => {
       metrics: { requests: number; activeEmployees: number; budgetUsage: number }
       trend: unknown[]
       suppliers: { name: string; value: number }[]
+      organizations: { name: string; activeEmployees: number }[]
+      serviceHealth: { name: string; status: string }[]
     }>(
       '/api/v1/admin/overview',
       {
@@ -235,14 +237,42 @@ describe('live API adapters', () => {
       overviewRequest,
     )
     expect(result.metrics).toMatchObject({ requests: 10, activeEmployees: 1, budgetUsage: 25 })
-    expect(result.trend).toHaveLength(1)
+    expect(result.trend).toHaveLength(7)
     expect(result.suppliers[0]).toMatchObject({ name: 'Northstar', value: 100 })
+    expect(result.organizations).toEqual([{ name: 'Engineering', activeEmployees: 1 }])
+    expect(result.serviceHealth.every((service) => service.status === 'healthy')).toBe(true)
 
     await adaptLiveResponse(
       '/api/v1/admin/overview?from=2026-12-13T00%3A00%3A00Z&to=2026-12-20T23%3A59%3A59Z',
       { analytics: {}, suppliers: [], checkedAt: '2026-12-20T00:00:00Z' },
       overviewRequest,
     )
+  })
+
+  it('keeps empty overview data neutral and does not treat members as active employees', async () => {
+    const emptyOverviewRequest = async <T>(path: string): Promise<T> => {
+      if (path.startsWith('/api/v1/admin/calls')) return { items: [] } as T
+      return request<T>(path)
+    }
+    const result = await adaptLiveResponse<{
+      metrics: { requests: number; activeEmployees: number; successRate: number; p95Latency: number }
+      trend: { requests: number; p95: number }[]
+      organizations: unknown[]
+      serviceHealth: { status: string }[]
+    }>(
+      '/api/v1/admin/overview?range=7d&from=2026-12-14T00%3A00%3A00Z&to=2026-12-20T23%3A59%3A59Z',
+      {
+        analytics: { requestCount: 0, successRate: 0, p95DurationMilliseconds: 0 },
+        suppliers: [{ id: 'sup-1', name: 'Northstar', healthy: true }],
+        checkedAt: '2026-12-20T00:00:00Z',
+      },
+      emptyOverviewRequest,
+    )
+    expect(result.metrics).toMatchObject({ requests: 0, activeEmployees: 0, successRate: 0, p95Latency: 0 })
+    expect(result.trend).toHaveLength(7)
+    expect(result.trend.every((point) => point.requests === 0 && point.p95 === 0)).toBe(true)
+    expect(result.organizations).toEqual([])
+    expect(result.serviceHealth.every((service) => service.status === 'healthy')).toBe(true)
   })
 
   it('maps enterprise route definitions and normalizes fractional weights', async () => {
