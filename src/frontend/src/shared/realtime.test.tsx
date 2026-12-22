@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, waitFor } from '@testing-library/react'
@@ -34,7 +35,7 @@ const hub = vi.hoisted(() => {
     stop: vi.fn().mockResolvedValue(undefined),
   }
   const builder = {
-    withUrl: vi.fn(() => builder),
+    withUrl: vi.fn((_url: string, _options?: unknown) => builder),
     withAutomaticReconnect: vi.fn(() => builder),
     configureLogging: vi.fn(() => builder),
     build: vi.fn(() => connection),
@@ -59,6 +60,10 @@ const auth = vi.hoisted(() => ({
 }))
 
 vi.mock('./auth', () => ({ useAuth: () => auth }))
+
+const token = vi.hoisted(() => ({ value: 'access-token' as string | null, refreshed: 'renewed-token' as string | null }))
+const refresh = vi.hoisted(() => vi.fn(async () => token.refreshed))
+vi.mock('./api/client', () => ({ getAccessToken: () => token.value, refreshAccessToken: refresh }))
 
 function RealtimeStatus() {
   const { connected } = useRealtime()
@@ -91,7 +96,16 @@ describe('realtime query invalidation', () => {
     await waitFor(() => expect(hub.connection.start).toHaveBeenCalled())
     expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', {
       withCredentials: true,
+      accessTokenFactory: expect.any(Function),
     })
+    const options = hub.builder.withUrl.mock.calls[0][1] as { accessTokenFactory: () => Promise<string | null> }
+    expect(await options.accessTokenFactory()).toBe('access-token')
+    expect(refresh).not.toHaveBeenCalled()
+
+    token.value = null
+    expect(await options.accessTokenFactory()).toBe('renewed-token')
+    expect(refresh).toHaveBeenCalledOnce()
+    token.value = 'access-token'
 
     hub.handlers.get('dashboardMetricsUpdated')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex'] })
@@ -134,6 +148,7 @@ describe('realtime query invalidation', () => {
     await waitFor(() =>
       expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', {
         withCredentials: true,
+        accessTokenFactory: expect.any(Function),
       }),
     )
     live.unmount()

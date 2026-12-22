@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -69,6 +70,7 @@ public sealed record CreateSupplierRequest(
     [property: JsonPropertyName("region")] string? Region,
     [property: JsonPropertyName("authenticationMethod")] SupplierAuthenticationMethod AuthenticationMethod,
     [property: JsonPropertyName("credentialReference")] string? CredentialReference = null,
+    [property: JsonPropertyName("credentialSecret")] string? CredentialSecret = null,
     [property: JsonPropertyName("dataPolicy")] SupplierDataPolicy? DataPolicy = null);
 
 public sealed record UpdateSupplierRequest(

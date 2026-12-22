@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { test, expect } from '@playwright/test'
@@ -101,6 +102,17 @@ test('supplier catalog groups models and opens the combined configuration flow',
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Actual model ID' })).toBeVisible()
 })
 
+test('models.dev preview opens and applies without crashing the catalog', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/suppliers')
+  await page.getByRole('button', { name: 'Sync models.dev' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByText('12 new models')).toBeVisible()
+  await page.getByRole('button', { name: 'Apply updates' }).click()
+  await expect(page.getByText('models.dev catalog synchronized.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Suppliers & models' })).toBeVisible()
+})
+
 test('navigation parents expand without navigating and expose their pages as children', async ({ page }) => {
   await loginAs(page, 'admin')
   const group = page.getByRole('button', { name: 'Organizations & users' })
@@ -115,7 +127,6 @@ test('navigation parents expand without navigating and expose their pages as chi
 
 test('call analysis filters by Trace ID and opens request details', async ({ page }) => {
   await loginAs(page, 'admin')
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
   await page.getByLabel('Actor, trace, model or supplier').fill('01K8X0000000001')
@@ -257,7 +268,6 @@ test('mobile navigation opens, routes and avoids horizontal page overflow', asyn
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible()
   await page.getByRole('button', { name: 'Open navigation' }).click()
   await expect(page.getByRole('navigation', { name: 'Administration navigation' })).toBeVisible()
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

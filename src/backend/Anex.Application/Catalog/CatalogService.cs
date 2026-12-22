@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -66,7 +67,14 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
         {
             var supplier = new Supplier(Guid.NewGuid(), request.Name, DtoMapping.ToDomain(request.Protocol),
                 OutboundEndpointValidator.Validate(request.Endpoint, endpointPolicy.AllowLoopback), request.AuthenticationMethod.ToString());
+            supplier.UpdateConnection(request.Name, supplier.Endpoint, request.Region, supplier.AuthenticationMode,
+                EntityStatus.Enabled, null, false, Clock.UtcNow);
             await UnitOfWork.Repository<Supplier>().AddAsync(supplier);
+            if (!string.IsNullOrWhiteSpace(request.CredentialSecret))
+            {
+                supplier.AddCredential(Guid.NewGuid(), await secrets.ProtectAsync(request.CredentialSecret), null,
+                    supplier.Endpoint, request.Region);
+            }
             if (!string.IsNullOrWhiteSpace(request.CredentialReference))
             {
                 await UnitOfWork.Repository<SupplierCredential>().AddAsync(new SupplierCredential(Guid.NewGuid(), supplier.Id,

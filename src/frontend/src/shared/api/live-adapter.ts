@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import type { components } from '../api-schema'
@@ -265,6 +266,7 @@ type WorkspaceWire = Schema['WorkspaceContext']
 
 const references = {
   suppliers: new Map<string, string>(),
+  supplierHealth: new Map<string, boolean | null>(),
   models: new Map<string, string>(),
   organizations: new Map<string, string>(),
   users: new Map<string, string>(),
@@ -351,6 +353,7 @@ function capabilities(value: Schema['ModelCapabilities']) {
 
 function mapSupplier(value: SupplierWire): SupplierView {
   references.suppliers.set(value.id, value.name)
+  references.supplierHealth.set(value.id, value.healthy)
   return {
     id: value.id,
     name: value.name,
@@ -381,7 +384,7 @@ function mapModel(value: ModelWire, detail?: ModelDetailWire | null): ModelView 
     inputPrice: numeric(price?.inputPerMillionTokens),
     outputPrice: numeric(price?.outputPerMillionTokens),
     currency: text(price?.currency, 'CNY'),
-    health: 'healthy',
+    health: health(references.supplierHealth.get(value.supplierId)),
     successRate: percentValue(value.successRate, 100),
     latency: numeric(value.averageLatencyMilliseconds),
     status:
@@ -540,8 +543,21 @@ function routeConditionKind(value: string): RouteConditionView['kind'] {
   return 'organization'
 }
 
-function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
+function routeStrategy(value?: string | null) {
+  const normalized = String(value ?? '').toLowerCase().replaceAll(/[^a-z]/g, '')
+  if (normalized === 'lowestcost') return 'lowest-cost'
+  if (normalized === 'lowestlatency') return 'lowest-latency'
+  if (normalized === 'weighted') return 'weighted'
+  if (normalized === 'affinity') return 'affinity'
+  return 'priority'
+}
+
+function mapRouteGraph(payload: unknown, calls: CallWire[], selectedRouteId?: string | null): RouteGraphView {
   const routes = items<RouteWire>(payload)
+  const route = routes.find((item) => item.id === selectedRouteId) ?? routes[0]
+  const selectedRoutes = route ? [route] : []
+  const routeModel = route?.nodes.find((node) => String(node.kind) === 'modelEntry')?.name
+  const routeCalls = calls.filter((call) => call.logicalModel === routeModel)
   const nodes: RouteGraphView['nodes'] = [
     {
       id: 'gateway',
@@ -549,39 +565,60 @@ function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
       label: 'Anex Gateway',
       subtitle: l('Live enterprise routes'),
       status: 'healthy',
-      metric: l('{count} calls').replace('{count}', String(calls.length)),
+      metric: l('{count} calls').replace('{count}', String(routeCalls.length)),
     },
   ]
   const edges: RouteGraphView['edges'] = []
-  for (const route of routes) {
+  for (const route of selectedRoutes) {
     for (const node of route.nodes) {
       const kind =
         String(node.kind) === 'modelEntry' ? 'model' : String(node.kind) === 'strategy' ? 'strategy' : 'supplier'
+      const configuration = record(node.configuration)
+      const supplierId = text(configuration.supplierId, node.supplierId ?? '') || undefined
       nodes.push({
         id: node.id,
         kind,
         label: node.name,
-        subtitle: node.modelId
-          ? name(references.models, node.modelId)
-          : node.strategy == null
-            ? undefined
-            : String(node.strategy),
-        status: 'healthy',
-        metric: node.configuration?.health,
+        subtitle:
+          kind === 'model'
+            ? route.name
+            : kind === 'strategy'
+              ? routeStrategy(node.strategy)
+              : name(references.suppliers, supplierId) || undefined,
+        status: kind === 'supplier' ? health(references.supplierHealth.get(supplierId ?? '')) : 'healthy',
+        metric:
+          kind === 'supplier'
+            ? health(references.supplierHealth.get(supplierId ?? ''))
+            : kind === 'model'
+              ? l('{count} calls').replace(
+                  '{count}',
+                  String(calls.filter((call) => call.logicalModel === node.name).length),
+                )
+              : undefined,
         modelId: node.modelId ?? undefined,
-        supplierId: node.supplierId ?? undefined,
-        strategy: node.strategy == null ? undefined : String(node.strategy),
+        supplierId,
+        strategy: node.strategy == null ? undefined : routeStrategy(node.strategy),
         priority: node.priority == null ? undefined : numeric(node.priority),
         configuration: node.configuration ?? undefined,
       })
     }
     for (const edge of route.edges) {
       const rawWeight = edge.weight == null ? undefined : numeric(edge.weight)
+      const sourceNode = route.nodes.find((node) => node.id === edge.fromNodeId)
+      const weighted = routeStrategy(sourceNode?.strategy) === 'weighted'
+      const branchWeight = route.edges
+        .filter((candidate) => candidate.fromNodeId === edge.fromNodeId)
+        .reduce((sum, candidate) => sum + numeric(candidate.weight), 0)
       edges.push({
         id: edge.id,
         source: edge.fromNodeId,
         target: edge.toNodeId,
-        weight: rawWeight == null ? undefined : rawWeight <= 1 ? rawWeight * 100 : rawWeight,
+        weight:
+          rawWeight == null || !weighted
+            ? undefined
+            : branchWeight > 0
+              ? Number(((rawWeight / branchWeight) * 100).toFixed(1))
+              : rawWeight,
         storedWeight: rawWeight == null ? undefined : rawWeight,
         priority: edge.priority == null ? undefined : numeric(edge.priority),
         failover: numeric(edge.failoverOrder) > 0,
@@ -597,24 +634,24 @@ function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
       })
     }
     const entry = route.nodes.find((node) => String(node.kind) === 'modelEntry')
-    if (entry) edges.push({ id: `gateway-${route.id}`, source: 'gateway', target: entry.id, weight: 1 })
+    if (entry) edges.push({ id: `gateway-${route.id}`, source: 'gateway', target: entry.id })
   }
-  const reliability =
-    routes.find((route) => numeric(route.reliability.maxRetries) > 0)?.reliability ?? routes[0]?.reliability
-  const failed = calls.filter((call) => call.status.toLowerCase() !== 'succeeded').length
+  const reliability = route?.reliability
+  const failed = routeCalls.filter((call) => call.status.toLowerCase() !== 'succeeded').length
   return {
-    routeId: routes[0]?.id,
-    name: routes[0]?.name,
+    routeId: route?.id,
+    name: route?.name,
+    routes: routes.map((item) => ({ id: item.id, name: item.name, status: item.status, version: numeric(item.version) })),
     nodes,
     edges,
-    version: `v${Math.max(0, ...routes.map((route) => numeric(route.version)))}`,
-    published: routes.length > 0 && routes.every((route) => route.status.toLowerCase() === 'published'),
+    version: `v${numeric(route?.version)}`,
+    published: route?.status.toLowerCase() === 'published',
     metrics: {
-      models: routes.length,
+      models: route ? 1 : 0,
       strategies: nodes.filter((node) => node.kind === 'strategy').length,
-      healthyUpstreams: nodes.filter((node) => node.kind === 'supplier').length,
-      successRate: calls.length ? Number((100 - (failed / calls.length) * 100).toFixed(1)) : 100,
-      failovers: calls.reduce((sum, call) => sum + numeric(call.failoverCount), 0),
+      healthyUpstreams: nodes.filter((node) => node.kind === 'supplier' && node.status === 'healthy').length,
+      successRate: routeCalls.length ? Number((100 - (failed / routeCalls.length) * 100).toFixed(1)) : 100,
+      failovers: routeCalls.reduce((sum, call) => sum + numeric(call.failoverCount), 0),
     },
     reliability: {
       retries: numeric(reliability?.maxRetries),
@@ -628,8 +665,10 @@ function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
       removeUnhealthyUpstreams: boolean(reliability?.removeUnhealthyUpstreams, true),
       maxConcurrentRequests: numeric(reliability?.maxConcurrentRequests, 100),
       queueCapacity: numeric(reliability?.queueCapacity, 100),
-      degradation: reliability?.degradationOrder.join(' → ') || 'explicit error',
-      degradationOrder: reliability?.degradationOrder ?? ['explicit error'],
+      degradation: list<string>(reliability?.degradationOrder).join(' → ') || 'explicit error',
+      degradationOrder: list<string>(reliability?.degradationOrder).length
+        ? list<string>(reliability?.degradationOrder)
+        : ['explicit error'],
     },
   }
 }
@@ -644,7 +683,10 @@ async function ensureReferences(request: RawRequest) {
       request<Page<UserWire>>('/api/v1/admin/users'),
     ])
       .then(([suppliers, models, organizations, users]) => {
-        items<SupplierWire>(suppliers).forEach((value) => references.suppliers.set(value.id, value.name))
+        items<SupplierWire>(suppliers).forEach((value) => {
+          references.suppliers.set(value.id, value.name)
+          references.supplierHealth.set(value.id, value.healthy)
+        })
         items<ModelWire>(models).forEach((value) => references.models.set(value.id, value.logicalName))
         items<OrganizationWire>(organizations).forEach((value) => references.organizations.set(value.id, value.name))
         items<UserWire>(users).forEach((value) => references.users.set(value.id, value.displayName))
@@ -858,7 +900,7 @@ async function adaptCosts(
 function mapBudget(value: BudgetWire): BudgetView {
   return {
     id: value.id,
-    organization: name(references.organizations, value.orgNodeId),
+    organization: references.organizations.get(value.orgNodeId) ?? l('My organization'),
     used: money(value.usedAmount),
     total: money(value.totalBudget),
     currency: value.totalBudget.currency,
@@ -1085,7 +1127,6 @@ function mapUsage(value: CallWire): UsageView {
 }
 
 async function adaptEmployeeQuotas(payload: unknown, request: RawRequest) {
-  await ensureReferences(request).catch(() => undefined)
   const [budgetPage, usagePage] = await Promise.all([
     request<Page<BudgetWire>>('/api/v1/me/budgets'),
     request<Page<CallWire>>('/api/v1/me/usage'),
@@ -1306,7 +1347,11 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       break
     case '/api/v1/admin/routing':
       await ensureReferences(request)
-      adapted = mapRouteGraph(payload, items<CallWire>(await request<Page<CallWire>>('/api/v1/admin/calls')))
+      adapted = mapRouteGraph(
+        payload,
+        items<CallWire>(await request<Page<CallWire>>('/api/v1/admin/calls')),
+        url.searchParams.get('routeId'),
+      )
       break
     case '/api/v1/admin/organizations':
       references.organizations.clear()
@@ -1692,7 +1737,6 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       adapted = await adaptEmployeeQuotas(payload, request)
       break
     case '/api/v1/me/devices':
-      await ensureReferences(request).catch(() => undefined)
       adapted = { items: items<DeviceWire>(payload).map(mapDevice) }
       break
     default:

@@ -21614,6 +21614,7 @@ export interface components {
             region?: null | string;
             authenticationMethod: components["schemas"]["SupplierAuthenticationMethod"];
             credentialReference?: null | string;
+            credentialSecret?: null | string;
             dataPolicy?: null | components["schemas"]["SupplierDataPolicy"];
         };
         CreateUserRequest: {

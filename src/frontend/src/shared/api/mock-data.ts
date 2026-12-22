@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import type {
@@ -24,6 +25,7 @@ import type {
   DistributionRow,
   EmployeeModelView,
   EmployeeOverviewView,
+  ModelView,
   OrganizationView,
   OverviewView,
   PersonalRouteView,
@@ -97,7 +99,7 @@ const suppliers: SupplierView[] = [
   },
 ]
 
-const models = [
+const models: ModelView[] = [
   {
     id: 'model-1',
     name: 'Aurora 4.1',
@@ -1236,6 +1238,55 @@ const diagnostics: DiagnosticView[] = [
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
+  if (method === 'POST' && url.pathname === '/api/v1/admin/models/models-dev/preview') {
+    return {
+      previewId: 'models-dev-preview-1',
+      newSupplierCount: 2,
+      newModelCount: 12,
+      updatedPriceCount: 0,
+      warnings: [],
+    } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/models/models-dev/import') {
+    const importedSuppliers: SupplierView[] = [
+      {
+        id: 'models-dev-supplier-1', name: 'models.dev Atlas', protocol: 'openai', endpoint: 'https://atlas.models.dev/v1',
+        region: 'global', credentialStatus: 'missing', health: 'degraded', requests: 0, latency: 0, errorRate: 0, models: 6,
+      },
+      {
+        id: 'models-dev-supplier-2', name: 'models.dev Meridian', protocol: 'anthropic', endpoint: 'https://meridian.models.dev',
+        region: 'global', credentialStatus: 'missing', health: 'degraded', requests: 0, latency: 0, errorRate: 0, models: 6,
+      },
+    ]
+    for (const supplier of importedSuppliers) {
+      if (!suppliers.some((item) => item.id === supplier.id)) suppliers.push(supplier)
+    }
+    let importedModelCount = 0
+    for (let index = 0; index < 12; index += 1) {
+      const id = `models-dev-model-${index + 1}`
+      if (models.some((item) => item.id === id)) continue
+      const supplier = importedSuppliers[index < 6 ? 0 : 1]
+      models.push({
+        id,
+        name: `Catalog Model ${index + 1}`,
+        code: `catalog-model-${index + 1}`,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        protocol: index < 6 ? 'openai' as const : 'anthropic' as const,
+        capabilities: ['text', 'tools'],
+        contextLength: 128000,
+        inputPrice: 1,
+        outputPrice: 2,
+        currency: 'CNY',
+        health: 'degraded',
+        successRate: 0,
+        latency: 0,
+        status: 'active',
+      })
+      importedModelCount += 1
+    }
+    return { importedSupplierCount: importedSuppliers.length, importedModelCount, updatedPriceCount: 0 } as T
+  }
   if (path.startsWith('/api/v1/admin/routing/simulate')) {
     return {
       pathNodeIds: ['gateway', 'aurora', 'latency', 'northstar'],

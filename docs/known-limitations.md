@@ -18,6 +18,12 @@ Gateway 已实现：
 
 这些能力表示代码和部分本地运行检查已经存在，不代表真实 IdP、上游、macOS 或生产高可用已验证。
 
+### 1.1 买家验收覆盖
+
+- 已使用真实 Gateway、临时 SQLite 和 Development 身份验证管理员登录、供应商/模型创建、路由保存/校验/发布，以及员工登录、模型中心、个人供应商/路由、用量和设备页面。
+- 验收修复包括：SignalR 内存令牌协商、models.dev 预览崩溃、单路由版本隔离、路由保存/校验/发布的后端查询与导航加载、供应商区域和只写凭据保存、员工适配器越权请求管理端引用、DAG 空指标、用量指标真实性和关键操作确认。
+- 演示模式会实际应用 models.dev 导入数据；真实上游调用、真实企业 IdP、生产 PostgreSQL 并发和生产高可用仍不在本地验收结论内。
+
 ## 2. 架构与部署限制
 
 ### SQLite
@@ -73,13 +79,13 @@ Gateway 已实现：
 
 | 检查 | 状态 |
 | --- | --- |
-| .NET Release `--warnaserror` build + format | Windows 通过 |
-| Windows .NET 测试 | 136 个通过、1 个 PostgreSQL Testcontainers 跳过 |
+| .NET Release `--warnaserror` build + changed-file format | Windows 通过 |
+| Windows .NET 测试 | 175 个通过、1 个 PostgreSQL Testcontainers 跳过 |
 | WSL Linux .NET 全量测试 | 137 个通过，包含真实 PostgreSQL Testcontainers |
-| .NET 过滤聚合行覆盖率 | 51.83%，通过 50% 门禁；排除 DTO records 和生成迁移 |
+| .NET 过滤聚合行覆盖率 | 55.08%，通过 50% 门禁；排除 DTO records 和生成迁移 |
 | 前端 lint/typecheck/build | Windows 通过 |
-| 前端 Vitest | 137 个测试通过；语句 82.62%、分支 67.02%、函数 76.03%、行 86.83% |
-| Playwright E2E | 25 个通过 |
+| 前端 Vitest | 141 个测试通过；语句 83.33%、分支 68.18%、函数 77.56%、行 87.39% |
+| Playwright E2E | 26 个通过 |
 | Schemathesis | 103/103 GET 操作、2,748 个用例通过；仅有缺失 fixture 数据/限流警告 |
 | 客户端发布 | 六个 RID 全部 cross-publish 并通过制品扫描 |
 | NuGet/npm 审计 | 干净 |

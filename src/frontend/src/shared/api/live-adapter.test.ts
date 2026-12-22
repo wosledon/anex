@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { describe, expect, it } from 'vitest'
@@ -275,7 +276,7 @@ describe('live API adapters', () => {
     expect(result.serviceHealth.every((service) => service.status === 'healthy')).toBe(true)
   })
 
-  it('maps enterprise route definitions and normalizes fractional weights', async () => {
+  it('maps enterprise route definitions without treating priority weights as percentages', async () => {
     const routingRequest = async <T>(path: string): Promise<T> => {
       if (path === '/api/v1/admin/calls') return { items: [] } as T
       return request<T>(path)
@@ -309,7 +310,6 @@ describe('live API adapters', () => {
               connectTimeoutMilliseconds: 5000,
               firstTokenTimeoutMilliseconds: 30000,
               circuitBreakerErrorRate: 0.05,
-              degradationOrder: ['backup', 'error'],
             },
           },
         ],
@@ -318,8 +318,81 @@ describe('live API adapters', () => {
     )
     expect(result.routeId).toBe('route-1')
     expect(result.nodes.map((node) => node.kind)).toEqual(['gateway', 'model', 'strategy', 'supplier'])
-    expect(result.edges.find((edge) => edge.id === 'edge-1')?.weight).toBe(100)
+    expect(result.edges.find((edge) => edge.id === 'edge-1')?.weight).toBeUndefined()
+    expect(result.edges.find((edge) => edge.id === 'edge-1')?.storedWeight).toBe(1)
     expect(result.edges.find((edge) => edge.id === 'edge-1')?.conditions?.[0].kind).toBe('requestTag')
+    expect(result.reliability.degradationOrder).toEqual(['explicit error'])
+  })
+
+  it('selects one enterprise route and normalizes only weighted branches', async () => {
+    const reliability = { maxRetries: 1, circuitBreakerErrorRate: 0.05, degradationOrder: ['error'] }
+    const selectedRouteRequest = async <T>(path: string): Promise<T> => {
+      if (path === '/api/v1/admin/calls') return {
+        items: [
+          { logicalModel: 'second-model', status: 'succeeded', failoverCount: 1 },
+          { logicalModel: 'first-model', status: 'failed', failoverCount: 0 },
+        ],
+      } as T
+      return request<T>(path)
+    }
+    const result = await adaptLiveResponse<RouteGraphView>(
+      '/api/v1/admin/routing?routeId=route-2',
+      {
+        items: [
+          {
+            id: 'route-1',
+            name: 'first-model',
+            version: 1,
+            status: 'published',
+            nodes: [{ id: 'first-entry', kind: 'modelEntry', name: 'first-model' }],
+            edges: [],
+            reliability,
+          },
+          {
+            id: 'route-2',
+            name: 'second-model',
+            version: 4,
+            status: 'draft',
+            nodes: [
+              { id: 'second-entry', kind: 'modelEntry', name: 'second-model', modelId: 'model-1' },
+              { id: 'weighted', kind: 'strategy', name: 'Weighted', strategy: 'weighted' },
+              { id: 'primary', kind: 'supplier', name: 'Northstar', supplierId: 'sup-1' },
+              { id: 'backup', kind: 'supplier', name: 'Backup', supplierId: 'sup-2' },
+            ],
+            edges: [
+              { id: 'entry-edge', fromNodeId: 'second-entry', toNodeId: 'weighted', weight: 1 },
+              { id: 'primary-edge', fromNodeId: 'weighted', toNodeId: 'primary', weight: 1 },
+              { id: 'backup-edge', fromNodeId: 'weighted', toNodeId: 'backup', weight: 3 },
+            ],
+            reliability,
+          },
+        ],
+      },
+      selectedRouteRequest,
+    )
+    expect(result.routeId).toBe('route-2')
+    expect(result.name).toBe('second-model')
+    expect(result.routes).toHaveLength(2)
+    expect(result.nodes.map((node) => node.id)).toEqual(['gateway', 'second-entry', 'weighted', 'primary', 'backup'])
+    expect(result.edges.find((edge) => edge.id === 'entry-edge')?.weight).toBeUndefined()
+    expect(result.edges.find((edge) => edge.id === 'primary-edge')?.weight).toBe(25)
+    expect(result.edges.find((edge) => edge.id === 'backup-edge')?.weight).toBe(75)
+    expect(result.nodes.find((node) => node.id === 'primary')?.subtitle).toBe('Northstar')
+    expect(result.nodes[0].metric).toBe('1 calls')
+    expect(result.metrics.failovers).toBe(1)
+  })
+
+  it('never requests administrator references for employee quota and device views', async () => {
+    const employeeRequest = async <T>(path: string): Promise<T> => {
+      expect(path.startsWith('/api/v1/admin/')).toBe(false)
+      if (path === '/api/v1/me/budgets') return { items: [] } as T
+      if (path === '/api/v1/me/usage') return { items: [] } as T
+      throw new Error(`Unexpected employee request: ${path}`)
+    }
+    const quotas = await adaptLiveResponse<{ quotas: unknown[] }>('/api/v1/me/quotas', { items: [] }, employeeRequest)
+    expect(quotas.quotas).toEqual([])
+    const devices = await adaptLiveResponse<{ items: unknown[] }>('/api/v1/me/devices', { items: [] }, employeeRequest)
+    expect(devices.items).toEqual([])
   })
 
   it('maps personal route details without organization conditions', async () => {

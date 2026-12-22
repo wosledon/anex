@@ -8,9 +8,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Box from '@mui/material/Box'
@@ -85,11 +87,13 @@ export function RoutingPage() {
   const [editOpen, setEditOpen] = useState(false)
   const [simulateOpen, setSimulateOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const selectedRouteId = searchParams.get('routeId') ?? ''
   const [simulation, setSimulation] = useState<{ path: string[]; final: string; reason: string } | null>(null)
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<RouteGraphView>(
-    queryKeys.admin('routing'),
-    '/api/v1/admin/routing',
+    queryKeys.admin('routing', selectedRouteId || 'all'),
+    selectedRouteId ? `/api/v1/admin/routing?routeId=${encodeURIComponent(selectedRouteId)}` : '/api/v1/admin/routing',
   )
   const organizations = useApiQuery<QueryPage<OrganizationView>>(
     queryKeys.admin('organizations'),
@@ -100,7 +104,7 @@ export function RoutingPage() {
   const save = useApiMutation<ReturnType<typeof routeDefinitionRequest>, SavedRoute>({
     path: '/api/v1/admin/routing',
     method: 'POST',
-    invalidate: [queryKeys.admin('routing')],
+    invalidate: [['anex', 'admin', 'routing']],
   })
   const validate = useApiMutation<{ id: string }, RouteValidationResult>({
     path: (body) => `/api/v1/admin/routing/${body.id}/validate`,
@@ -109,7 +113,7 @@ export function RoutingPage() {
   const publish = useApiMutation<ReturnType<typeof routePublishRequest> & { id: string }>({
     path: (body) => `/api/v1/admin/routing/${body.id}/publish`,
     method: 'POST',
-    invalidate: [queryKeys.admin('routing')],
+    invalidate: [['anex', 'admin', 'routing']],
   })
   const simulate = useApiMutation<
     ReturnType<typeof routeSimulationRequest>,
@@ -133,6 +137,7 @@ export function RoutingPage() {
 
   const activeNodes = nodes.length ? nodes : (data?.nodes ?? [])
   const activeEdges = edges.length ? edges : (data?.edges ?? [])
+  const hasDraftChanges = nodes.length > 0 || edges.length > 0 || reliabilityForm.formState.isDirty
   const nodeModels = (supplierId?: string) =>
     (catalogModels.data?.items ?? []).filter((model) => !supplierId || model.supplierId === supplierId)
 
@@ -202,6 +207,15 @@ export function RoutingPage() {
 
   const persistDraft = async () => {
     if (!data) throw new Error(t('No route draft is available to save.'))
+    if (!hasDraftChanges && data.routeId) {
+      const version = Number(data.version.replace('v', '')) || 0
+      const result = await validate.mutateAsync({ id: data.routeId })
+      if (!result.valid) {
+        showSnackbar(result.issues.map((issue) => issue.message).join(' '), 'error')
+        return null
+      }
+      return { id: data.routeId, version, status: data.published ? 'published' : 'draft' }
+    }
     const saved = await save.mutateAsync(
       routeDefinitionRequest({
         name: data.name ?? 'enterprise-route',
@@ -218,7 +232,7 @@ export function RoutingPage() {
     }
     setNodes([])
     setEdges([])
-    void refetch()
+    setSearchParams({ routeId: saved.id })
     return saved
   }
 
@@ -230,7 +244,29 @@ export function RoutingPage() {
           'Edit the complete enterprise topology, validate decisions and simulate a request before publishing.',
         )}
         meta={
-          <Stack direction="row" spacing={1} alignItems="center">
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            {(data?.routes?.length ?? 0) > 1 ? (
+              <AppSelect
+                size="small"
+                label={t('Model route')}
+                value={data?.routeId ?? ''}
+                sx={{ minWidth: 200 }}
+                onChange={(event) => {
+                  setSearchParams({ routeId: event.target.value })
+                  setNodes([])
+                  setEdges([])
+                  setSelected(null)
+                }}
+                options={(data?.routes ?? []).map((route) => ({
+                  value: route.id,
+                  label: t('{name} · {status} v{version}', {
+                    name: route.name,
+                    status: route.status,
+                    version: route.version,
+                  }),
+                }))}
+              />
+            ) : null}
             <StatusChip label={data?.published ? t('Published') : t('Draft')} />
             <Typography variant="caption" color="text.secondary">
               {t('Version')}
@@ -287,7 +323,11 @@ export function RoutingPage() {
                 >
                   {t('Validate')}
                 </AppButton>
-                <AppButton variant="contained" onClick={() => setPublishOpen(true)}>
+                <AppButton
+                  variant="contained"
+                  disabled={issues.length > 0 || (data?.published === true && !hasDraftChanges)}
+                  onClick={() => setPublishOpen(true)}
+                >
                   {t('Publish')}
                 </AppButton>
               </>
@@ -731,8 +771,8 @@ export function RoutingPage() {
         onClose={() => setPublishOpen(false)}
         title={t('Publish route graph?')}
         description={t(
-          'Version {version} will be validated, audited and released to the configured scope. You can roll back from Config releases.',
-          { version: data?.version ?? t('Draft') },
+          'Version {version} of {route} will be validated, audited and published for every employee and workload that uses this model. Personal routes are not changed. You can roll back from Config releases.',
+          { version: data?.version ?? t('Draft'), route: data?.name ?? t('the selected route') },
         )}
         confirmLabel={t('Publish graph')}
         loading={publish.isPending || save.isPending || validate.isPending}
@@ -754,7 +794,10 @@ export function RoutingPage() {
       {issues.length ? (
         <Box sx={{ mt: 2 }}>
           <Typography variant="body2" color="error.main">
-            {issues[0].message}
+            {t('Resolve {count} validation issue(s) before publishing: {message}', {
+              count: issues.length,
+              message: issues[0].message,
+            })}
           </Typography>
         </Box>
       ) : null}

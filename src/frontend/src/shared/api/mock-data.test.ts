@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { describe, expect, it } from 'vitest'
@@ -81,5 +82,15 @@ describe('mock API fixture coverage', () => {
         .length,
     ).toBeGreaterThan(0)
     expect(getMockResponse<{ ok: boolean }>('/api/v1/admin/suppliers', { method: 'POST' }).ok).toBe(true)
+  })
+
+  it('applies models.dev imports to the mock catalog idempotently', () => {
+    const before = getMockResponse<{ items: unknown[] }>('/api/v1/admin/models').items.length
+    const first = getMockResponse<{ importedModelCount: number }>('/api/v1/admin/models/models-dev/import', { method: 'POST' })
+    const second = getMockResponse<{ importedModelCount: number }>('/api/v1/admin/models/models-dev/import', { method: 'POST' })
+    const after = getMockResponse<{ items: unknown[] }>('/api/v1/admin/models').items.length
+    expect(first.importedModelCount).toBe(12)
+    expect(second.importedModelCount).toBe(0)
+    expect(after).toBe(before + 12)
   })
 })

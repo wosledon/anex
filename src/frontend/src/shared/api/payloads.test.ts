@@ -8,10 +8,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 import { describe, expect, it } from 'vitest'
-import { portalTestRequest, resourceRequest, routeDefinitionRequest, securityPolicyRequest, settingsRequest, workloadRequest } from './payloads'
-import type { SettingsFormValues } from '../forms/schemas'
+import { portalTestRequest, resourceRequest, routeDefinitionRequest, securityPolicyRequest, settingsRequest, supplierRequest, workloadRequest } from './payloads'
+import type { SettingsFormValues, SupplierFormValues } from '../forms/schemas'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
 
 const reliability: RouteGraphView['reliability'] = {
@@ -29,6 +30,21 @@ const reliability: RouteGraphView['reliability'] = {
   degradation: 'backup → cache → explicit error',
   degradationOrder: ['backup', 'cache', 'explicit error'],
 }
+
+describe('supplierRequest', () => {
+  it('sends a write-only secret instead of storing it as a credential reference', () => {
+    const values: SupplierFormValues = {
+      name: 'Supplier',
+      protocol: 'openai',
+      endpoint: 'https://supplier.example/v1',
+      region: 'cn-east',
+      credential: 'write-only-secret',
+    }
+    const request = supplierRequest(values)
+    expect(request.credentialSecret).toBe('write-only-secret')
+    expect(request.credentialReference).toBeNull()
+  })
+})
 
 describe('routeDefinitionRequest', () => {
   it('persists editable nodes and edges without synthetic gateway data', () => {

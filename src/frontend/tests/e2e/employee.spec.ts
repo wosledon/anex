@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { test, expect } from '@playwright/test'
@@ -51,6 +52,7 @@ test('employee creates a personal model → strategy → supplier route', async 
   await loginAs(page, 'employee')
   await page.getByRole('link', { name: 'Personal routes' }).click()
   await expect(page.getByRole('group', { name: 'Personal route DAG' })).toBeVisible()
+  expect(await page.locator('body').textContent()).not.toContain('undefined')
   await page.getByRole('button', { name: 'New personal route' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Route name').fill('Review workflow')
@@ -94,6 +96,9 @@ test('employee usage records remain personal and filterable', async ({ page }) =
   await page.getByRole('button', { name: 'Usage & approvals' }).click()
   await page.getByRole('link', { name: 'Usage records' }).click()
   await expect(page.getByRole('heading', { name: 'Usage records' })).toBeVisible()
+  await expect(page.getByText('Recorded calls', { exact: true })).toBeVisible()
+  await expect(page.getByText('Calls today', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('29%', { exact: true })).toHaveCount(0)
   await page.getByLabel('Resource or Trace ID').fill('Code review assistant')
   await expect(page.getByText('Code review assistant').first()).toBeVisible()
   await expect(page.getByText(/Anex records metadata and hashes, not raw prompts or responses/)).toBeVisible()

@@ -161,8 +161,11 @@ export function SupplierModelCatalog() {
   })
 
   const normalizedSearch = search.trim().toLowerCase()
-  const supplierItems = suppliers.data?.items ?? []
   const modelItems = models.data?.items ?? []
+  const supplierItems = (suppliers.data?.items ?? []).map((supplier) => ({
+    ...supplier,
+    models: modelItems.filter((model) => model.supplierId === supplier.id).length,
+  }))
   const supplierMatches = (supplier: SupplierView) =>
     !normalizedSearch ||
     `${supplier.name} ${supplier.region} ${supplier.protocol}`.toLowerCase().includes(normalizedSearch)
@@ -836,7 +839,7 @@ export function SupplierModelCatalog() {
                 tone="warning"
               />
             </Stack>
-            {preview.warnings.map((warning) => (
+            {(preview.warnings ?? []).map((warning) => (
               <Typography key={warning} variant="body2" color="text.secondary">
                 {warning}
               </Typography>

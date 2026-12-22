@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 export type Protocol = 'openai' | 'openai-responses' | 'anthropic'
@@ -113,6 +114,7 @@ export type DagEdge = {
 export type RouteGraphView = {
   routeId?: string
   name?: string
+  routes?: Array<{ id: string; name: string; status: string; version: number }>
   nodes: DagNode[]
   edges: DagEdge[]
   version: string
