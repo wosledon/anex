@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { useState } from 'react'
@@ -149,7 +150,7 @@ export function LoginPage() {
           {t('Anex v1.0 · Enterprise AI operations console')}
         </Typography>
       </Box>
-      <Box sx={{ display: 'grid', placeItems: 'center', p: { xs: 3, md: 7 } }}>
+      <Box component="main" sx={{ display: 'grid', placeItems: 'center', p: { xs: 3, md: 7 } }}>
         <Box sx={{ width: '100%', maxWidth: 460 }}>
           <Typography variant="h2" component="h1">
             {t('Sign in to Anex')}

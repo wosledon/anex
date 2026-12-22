@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -501,7 +502,7 @@ public sealed class ApplicationBehaviorTests
 
     private sealed class FakeModelsDev : IModelsDevCatalog
     {
-        public Task<ModelsDevImportPreview> PreviewAsync(string? sourceUrl, IReadOnlyCollection<string>? supplierNames, CancellationToken cancellationToken = default) =>
+        public Task<ModelsDevImportPreview> PreviewAsync(ModelsDevImportPreviewRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModelsDevImportPreview("preview", 0, 0, 0, []));
         public Task<OperationResponse> ImportAsync(ModelsDevImportRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new OperationResponse(request.PreviewId, "Completed"));

@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 export const zhExtra: Record<string, string> = {
@@ -1305,4 +1306,21 @@ export const zhExtra: Record<string, string> = {
   'Comma-separated supplier IDs. Leave blank to allow all authorized suppliers.': '以逗号分隔的供应商 ID。留空则允许所有已授权供应商。',
   'Comma-separated supplier IDs.': '以逗号分隔的供应商 ID。',
   'Environment is configured at deployment.': '环境在部署时配置。',
+  'Model route': '模型路由',
+  'Recorded calls': '已记录调用',
+  'Latest {count} records shown': '显示最近 {count} 条记录',
+  'Latest loaded records': '最近加载的记录',
+  '{used} / {total} tokens': '{used} / {total} Token',
+  'No personal quota configured': '未配置个人配额',
+  'Stop personal supplier?': '停止个人供应商？',
+  'Enable personal supplier?': '启用个人供应商？',
+  'Stopping {name} also stops personal routes that depend on it. You can enable the supplier again later.':
+    '停止 {name} 也会停止依赖它的个人路由。之后可以重新启用该供应商。',
+  'Enable {name} so its personal routes can be used again.': '启用 {name}，以便重新使用其个人路由。',
+  'Stop supplier': '停止供应商',
+  'Version {version} of {route} will be validated, audited and published for every employee and workload that uses this model. Personal routes are not changed. You can roll back from Config releases.':
+    '{route} 的版本 {version} 将通过校验和审计，并发布给使用该模型的所有员工和工作负载。个人路由不会改变。您可以在配置发布中回滚。',
+  'Resolve {count} validation issue(s) before publishing: {message}': '发布前请解决 {count} 个校验问题：{message}',
+  'the selected route': '所选路由',
+  '{name} · {status} v{version}': '{name} · {status} v{version}',
 }

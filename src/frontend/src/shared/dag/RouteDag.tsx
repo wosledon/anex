@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -205,11 +206,13 @@ export function RouteDag({
                     >
                       {t(kindLabels[node.kind])}
                     </Typography>
-                    <Typography
-                      sx={{ ml: 'auto', fontSize: 10, color: selected ? 'primary.contrastText' : 'text.secondary' }}
-                    >
-                      {t(String(node.metric))}
-                    </Typography>
+                    {node.metric ? (
+                      <Typography
+                        sx={{ ml: 'auto', fontSize: 10, color: selected ? 'primary.contrastText' : 'text.secondary' }}
+                      >
+                        {t(String(node.metric))}
+                      </Typography>
+                    ) : null}
                   </Stack>
                   <Typography
                     noWrap

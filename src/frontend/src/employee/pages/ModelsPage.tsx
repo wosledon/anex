@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -16,6 +17,7 @@ import Box from '@mui/material/Box'
 import Grid from '@mui/material/Grid2'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
+import Alert from '@mui/material/Alert'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { AppButton } from '../../components/ui/AppButton'
 import { AppDialog } from '../../components/ui/AppDialog'
@@ -37,6 +39,7 @@ export function ModelsPage() {
   const [search, setSearch] = useState(searchParams.get('model') ?? '')
   const [category, setCategory] = useState('')
   const [testing, setTesting] = useState<EmployeeModelView | null>(null)
+  const [testError, setTestError] = useState<string | null>(null)
   const { showSnackbar } = useSnackbar()
   const models = useApiQuery<QueryPage<EmployeeModelView>>(queryKeys.employee('models'), '/api/v1/me/models')
   const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes')
@@ -182,7 +185,7 @@ export function ModelsPage() {
                   </Box>
                 </Stack>
                 <Stack direction="row" spacing={1}>
-                  <AppButton size="small" variant="outlined" onClick={() => setTesting(model)}>
+                  <AppButton size="small" variant="outlined" onClick={() => { setTestError(null); setTesting(model) }}>
                     {t('Test model')}
                   </AppButton>
                   <AppButton size="small" component={Link} to={`/employee/routing?model=${model.code}`}>
@@ -212,11 +215,16 @@ export function ModelsPage() {
               loading={test.isPending}
               onClick={async () => {
                 if (!testing) return
-                await test.mutateAsync(
-                  modelTestRequest(testing.code, 'Return a one-sentence readiness summary for the Anex gateway.'),
-                )
-                showSnackbar(t('Test request completed successfully.'))
-                setTesting(null)
+                setTestError(null)
+                try {
+                  await test.mutateAsync(
+                    modelTestRequest(testing.code, 'Return a one-sentence readiness summary for the Anex gateway.'),
+                  )
+                  showSnackbar(t('Test request completed successfully.'))
+                  setTesting(null)
+                } catch (error: unknown) {
+                  setTestError(error instanceof Error ? error.message : t('Please try again.'))
+                }
               }}
             >
               {t('Run test')}
@@ -231,6 +239,7 @@ export function ModelsPage() {
           <Typography variant="body2" color="text.secondary">
             {t('Protocol: native company interface · response is not persisted.')}
           </Typography>
+          {testError ? <Alert severity="error">{testError}</Alert> : null}
         </Stack>
       </AppDialog>
     </>

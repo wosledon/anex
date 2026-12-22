@@ -8,8 +8,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for models.dev supplier and model selection (2026-12-22).
 
+import type { components } from '../api-schema'
 import type {
   AlertView,
   ApprovalEventView,
@@ -24,6 +27,7 @@ import type {
   DistributionRow,
   EmployeeModelView,
   EmployeeOverviewView,
+  ModelView,
   OrganizationView,
   OverviewView,
   PersonalRouteView,
@@ -97,7 +101,7 @@ const suppliers: SupplierView[] = [
   },
 ]
 
-const models = [
+const models: ModelView[] = [
   {
     id: 'model-1',
     name: 'Aurora 4.1',
@@ -1233,9 +1237,194 @@ const diagnostics: DiagnosticView[] = [
   },
 ]
 
+type MockModelsDevSupplier = NonNullable<components['schemas']['ModelsDevImportPreview']['suppliers']>[number]
+type MockModelsDevModel = NonNullable<components['schemas']['ModelsDevImportPreview']['models']>[number]
+
+const modelsDevSuppliers: MockModelsDevSupplier[] = [
+  {
+    id: 'openai', name: 'OpenAI', apiEndpoint: 'https://api.openai.com/v1', documentationUrl: 'https://platform.openai.com/docs',
+    modelCount: 2, alreadyConfigured: false, existingSupplierId: null,
+  },
+  {
+    id: 'anthropic', name: 'Anthropic', apiEndpoint: 'https://api.anthropic.com', documentationUrl: 'https://docs.anthropic.com',
+    modelCount: 2, alreadyConfigured: false, existingSupplierId: null,
+  },
+  {
+    id: 'google', name: 'Google Generative AI', apiEndpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    documentationUrl: 'https://ai.google.dev', modelCount: 1, alreadyConfigured: false, existingSupplierId: null,
+  },
+]
+
+const modelsDevModels: Array<MockModelsDevModel & { supplierId: string }> = [
+  {
+    supplierId: 'openai', id: 'gpt-4.1', name: 'GPT-4.1', description: 'General-purpose model for text and tool use.',
+    protocol: 'openAiChatCompletions', contextLength: 1047576, maxOutputTokens: 32768,
+    inputPrice: 2, outputPrice: 8, currency: 'USD', capabilities: ['text', 'vision', 'tools', 'structured-output'],
+    status: 'active', alreadyConfigured: false, supported: true,
+  },
+  {
+    supplierId: 'openai', id: 'gpt-4.1-mini', name: 'GPT-4.1 mini', description: 'Low-latency general-purpose model.',
+    protocol: 'openAiChatCompletions', contextLength: 1047576, maxOutputTokens: 32768,
+    inputPrice: 0.4, outputPrice: 1.6, currency: 'USD', capabilities: ['text', 'vision', 'tools', 'structured-output'],
+    status: 'active', alreadyConfigured: false, supported: true,
+  },
+  {
+    supplierId: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4', description: 'Balanced reasoning and coding model.',
+    protocol: 'anthropicMessages', contextLength: 200000, maxOutputTokens: 64000,
+    inputPrice: 3, outputPrice: 15, currency: 'USD', capabilities: ['text', 'vision', 'tools', 'structured-output'],
+    status: 'active', alreadyConfigured: false, supported: true,
+  },
+  {
+    supplierId: 'anthropic', id: 'claude-3-5-haiku-latest', name: 'Claude 3.5 Haiku', description: 'Fast model for everyday tasks.',
+    protocol: 'anthropicMessages', contextLength: 200000, maxOutputTokens: 8192,
+    inputPrice: 0.8, outputPrice: 4, currency: 'USD', capabilities: ['text', 'vision', 'tools'],
+    status: 'active', alreadyConfigured: false, supported: true,
+  },
+  {
+    supplierId: 'google', id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', description: 'Multimodal model with a large context window.',
+    protocol: 'openAiChatCompletions', contextLength: 1048576, maxOutputTokens: 65536,
+    inputPrice: 0.3, outputPrice: 2.5, currency: 'USD', capabilities: ['text', 'vision', 'tools', 'structured-output'],
+    status: 'active', alreadyConfigured: false, supported: true,
+  },
+]
+
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
+  if (method === 'POST' && url.pathname === '/api/v1/admin/models/models-dev/preview') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['ModelsDevImportPreviewRequest']
+    const selectedNames = request.supplierNames?.length ? new Set(request.supplierNames.map((name) => name.toLowerCase())) : null
+    const supplierPreviews = modelsDevSuppliers
+      .filter((supplier) => !selectedNames || selectedNames.has(supplier.id.toLowerCase()))
+      .map((supplier) => {
+        const existing = suppliers.find((item) => item.name.toLowerCase() === supplier.name.toLowerCase())
+        return { ...supplier, alreadyConfigured: Boolean(existing), existingSupplierId: existing?.id ?? null }
+      })
+    const selectedSupplierIds = new Set(supplierPreviews.map((supplier) => supplier.id))
+    const search = request.modelSearch?.trim().toLowerCase() ?? ''
+    const entries = modelsDevModels
+      .filter((model) => selectedSupplierIds.has(model.supplierId))
+      .filter((model) => !search || model.name.toLowerCase().includes(search) || model.id.toLowerCase().includes(search) || model.description?.toLowerCase().includes(search))
+      .map((model) => {
+        const supplier = supplierPreviews.find((item) => item.id === model.supplierId)
+        const alreadyConfigured = Boolean(supplier?.existingSupplierId && models.some((item) => item.supplierId === supplier.existingSupplierId && item.code === model.id))
+        const preview = { ...model, alreadyConfigured }
+        delete (preview as MockModelsDevModel & { supplierId?: string }).supplierId
+        return preview
+      })
+    const page = Math.max(1, Number(request.page ?? 1))
+    const pageSize = Math.max(1, Number(request.pageSize ?? 50))
+    return {
+      previewId: 'models-dev-preview-1',
+      newSupplierCount: supplierPreviews.filter((supplier) => !supplier.alreadyConfigured).length,
+      newModelCount: entries.filter((model) => !model.alreadyConfigured).length,
+      updatedPriceCount: 0,
+      warnings: [],
+      suppliers: supplierPreviews,
+      models: entries.slice((page - 1) * pageSize, page * pageSize),
+      totalModelCount: entries.length,
+    } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/models/models-dev/import') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['ModelsDevImportRequest']
+    const selectedNames = request.supplierNames?.length ? new Set(request.supplierNames.map((name) => name.toLowerCase())) : null
+    const selectedModels = request.modelIds?.length ? new Set(request.modelIds.map((id) => id.toLowerCase())) : null
+    const entries = modelsDevModels.filter((model) =>
+      (!selectedNames || selectedNames.has(model.supplierId.toLowerCase())) &&
+      (!selectedModels || selectedModels.has(`${model.supplierId}/${model.id}`.toLowerCase())))
+    let importedSupplierCount = 0
+    let importedModelCount = 0
+    for (const supplierPreview of modelsDevSuppliers) {
+      const supplierEntries = entries.filter((model) => model.supplierId === supplierPreview.id)
+      if (!supplierEntries.length) continue
+      let supplier = suppliers.find((item) => item.name.toLowerCase() === supplierPreview.name.toLowerCase())
+      if (!supplier) {
+        const protocol = supplierEntries[0].protocol === 'anthropicMessages' ? 'anthropic' : 'openai'
+        supplier = {
+          id: `models-dev-${supplierPreview.id}`,
+          name: supplierPreview.name,
+          protocol,
+          endpoint: supplierPreview.apiEndpoint ?? 'https://supplier.invalid',
+          region: 'global', credentialStatus: 'missing', health: 'degraded', requests: 0, latency: 0, errorRate: 0, models: 0,
+        }
+        suppliers.push(supplier)
+        importedSupplierCount += 1
+      }
+      for (const entry of supplierEntries) {
+        if (models.some((item) => item.supplierId === supplier.id && item.code === entry.id)) continue
+        models.push({
+          id: `models-dev-${supplier.id}-${entry.id}`,
+          name: entry.name,
+          code: entry.id,
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          protocol: entry.protocol === 'anthropicMessages' ? 'anthropic' : entry.protocol === 'openAiResponses' ? 'openai-responses' : 'openai',
+          capabilities: entry.capabilities,
+          contextLength: Number(entry.contextLength),
+          inputPrice: Number(entry.inputPrice),
+          outputPrice: Number(entry.outputPrice),
+          currency: entry.currency,
+          health: 'degraded', successRate: 0, latency: 0, status: 'active',
+        })
+        importedModelCount += 1
+      }
+      supplier.models = models.filter((model) => model.supplierId === supplier.id).length
+    }
+    return {
+      operationId: request.previewId,
+      status: 'Completed',
+      message: `Imported ${importedSupplierCount} suppliers and ${importedModelCount} models.`,
+    } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/suppliers') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateSupplierRequest']
+    const supplier: SupplierView = {
+      id: `supplier-${Date.now()}`,
+      name: request.name,
+      protocol: request.protocol === 'anthropicMessages' ? 'anthropic' : request.protocol === 'openAiResponses' ? 'openai-responses' : 'openai',
+      endpoint: request.endpoint,
+      region: request.region ?? 'global',
+      credentialStatus: request.credentialSecret ? 'configured' : 'missing',
+      health: 'degraded', requests: 0, latency: 0, errorRate: 0, models: 0,
+    }
+    suppliers.push(supplier)
+    return supplier as T
+  }
+  if (method === 'POST' && /\/admin\/suppliers\/[^/]+\/credentials$/.test(url.pathname)) {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateSupplierCredentialRequest']
+    const supplier = suppliers.find((item) => item.id === request.supplierId)
+    if (supplier) supplier.credentialStatus = 'configured'
+    return { operationId: `credential-${Date.now()}`, status: 'Completed', message: null } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/models') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateModelRequest']
+    const supplier = suppliers.find((item) => item.id === request.supplierId)
+    const capabilities = request.capabilities
+    const model: ModelView = {
+      id: `model-${Date.now()}`,
+      name: request.logicalName,
+      code: request.upstreamModelId,
+      supplierId: request.supplierId,
+      supplierName: supplier?.name ?? '',
+      protocol: request.protocol === 'anthropicMessages' ? 'anthropic' : request.protocol === 'openAiResponses' ? 'openai-responses' : 'openai',
+      capabilities: [
+        ...(capabilities.text ? ['text' as const] : []),
+        ...(capabilities.multimodal ? ['vision' as const] : []),
+        ...(capabilities.toolCalling ? ['tools' as const] : []),
+        ...(capabilities.structuredOutput ? ['structured-output' as const] : []),
+        ...(capabilities.embeddings ? ['embedding' as const] : []),
+        ...(capabilities.rerank ? ['rerank' as const] : []),
+      ],
+      contextLength: Number(capabilities.contextWindow),
+      inputPrice: Number(request.price.inputPerMillionTokens),
+      outputPrice: Number(request.price.outputPerMillionTokens),
+      currency: request.price.currency,
+      health: 'degraded', successRate: 0, latency: 0, status: 'active',
+    }
+    models.push(model)
+    if (supplier) supplier.models += 1
+    return model as T
+  }
   if (path.startsWith('/api/v1/admin/routing/simulate')) {
     return {
       pathNodeIds: ['gateway', 'aurora', 'latency', 'northstar'],

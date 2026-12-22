@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -17,8 +18,10 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Anex.Contracts.Auth;
 using Anex.Contracts.Catalog;
+using Anex.Contracts.Common;
 using Anex.Contracts.Routing;
 using Anex.Domain.Telemetry;
 using Microsoft.AspNetCore.Http;
@@ -167,6 +170,66 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
             Assert.DoesNotContain(permissions, permission => permission.EndsWith(":manage", StringComparison.Ordinal) ||
                 permission == Anex.Domain.Permissions.SessionRevoke);
         }
+    }
+
+    [Fact]
+    public async Task SupplierCreationPersistsRegionAndEncryptsWriteOnlyCredential()
+    {
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+        const string secret = "acceptance-write-only-secret";
+        using var response = await client.PostAsJsonAsync("/api/v1/admin/suppliers", new CreateSupplierRequest(
+            "Acceptance Supplier", CatalogModelProtocol.OpenAiChatCompletions,
+            "https://93.184.216.34/v1", "cn-east", SupplierAuthenticationMethod.ApiKeyHeader,
+            CredentialSecret: secret));
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        using var supplier = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal("cn-east", supplier.RootElement.GetProperty("region").GetString());
+        Assert.Equal(1, supplier.RootElement.GetProperty("credentialCount").GetInt32());
+        Assert.DoesNotContain(secret, supplier.RootElement.GetRawText());
+
+        var supplierId = Guid.Parse(supplier.RootElement.GetProperty("id").GetString()!);
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<Anex.Application.Common.IUnitOfWork>();
+        var credential = unitOfWork.Repository<Anex.Domain.Catalog.SupplierCredential>().Query()
+            .Single(item => item.SupplierId == supplierId);
+        Assert.NotEqual(secret, credential.EncryptedSecret);
+        Assert.DoesNotContain(secret, credential.EncryptedSecret);
+        Assert.Null(credential.SecretReference);
+    }
+
+    [Fact]
+    public async Task PlatformAdminCanSaveValidateAndPublishRouteVersion()
+    {
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+        using var listResponse = await client.GetAsync("/api/v1/admin/routing");
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+        var routes = JsonSerializer.Deserialize<PagedResponse<RouteDefinition>>(
+            await listResponse.Content.ReadAsStringAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            {
+                Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+            });
+        var current = Assert.IsAssignableFrom<IReadOnlyList<RouteDefinition>>(routes!.Items).First();
+
+        using var saveResponse = await client.PostAsJsonAsync("/api/v1/admin/routing", new SaveRouteDefinitionRequest(
+            current.Name, current.Nodes, current.Edges, current.Reliability, current.Version));
+        Assert.True(saveResponse.StatusCode == HttpStatusCode.Created, await saveResponse.Content.ReadAsStringAsync());
+        var draft = JsonSerializer.Deserialize<RouteDefinition>(
+            await saveResponse.Content.ReadAsStringAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            {
+                Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+            });
+        Assert.NotNull(draft);
+        Assert.Equal(current.Version + 1, draft.Version);
+
+        using var validation = await client.PostAsync($"/api/v1/admin/routing/{draft.Id}/validate", null);
+        Assert.Equal(HttpStatusCode.OK, validation.StatusCode);
+        using var publish = await client.PostAsJsonAsync($"/api/v1/admin/routing/{draft.Id}/publish",
+            new PublishRouteRequest(draft.Version, "console-confirmed", "Acceptance regression"));
+        Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
     }
 
     [Fact]

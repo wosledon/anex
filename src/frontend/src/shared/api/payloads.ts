@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 import type { components } from '../api-schema'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
@@ -41,7 +42,8 @@ export function supplierRequest(values: SupplierFormValues): Schema['CreateSuppl
     endpoint: values.endpoint,
     region: values.region,
     authenticationMethod: enumString(values.credential ? 'apiKeyHeader' : 'bearerToken'),
-    credentialReference: values.credential || null,
+    credentialReference: null,
+    credentialSecret: values.credential || null,
     dataPolicy: null,
   }
 }

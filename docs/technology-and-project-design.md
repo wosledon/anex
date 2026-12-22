@@ -606,6 +606,8 @@ sequenceDiagram
 | `ConfigVersions` / `ConfigReleases` | 配置版本、差异、灰度、确认和回滚 |
 | `OutboxEvents` | 事务内领域事件和投递状态 |
 
+`Models` 的唯一约束为 `(SupplierId, Code)`，允许不同供应商使用相同的实际上游模型 ID；同一供应商内仍禁止重复模型编码。
+
 ### 7.5 敏感数据
 
 - 凭据不存明文，使用 ASP.NET Core Data Protection 加密后保存；后续可替换为 Vault/KMS 引用。
@@ -656,6 +658,8 @@ sequenceDiagram
 /api/v1/admin/calls
 /api/v1/admin/suppliers
 /api/v1/admin/models
+/api/v1/admin/models/models-dev/preview
+/api/v1/admin/models/models-dev/import
 /api/v1/admin/routing
 /api/v1/admin/organizations
 /api/v1/admin/users
@@ -672,6 +676,11 @@ sequenceDiagram
 /api/v1/admin/settings
 /api/v1/admin/config-releases
 ```
+
+- `POST /api/v1/admin/suppliers` 的 `credentialSecret` 是只写字段，服务端使用 Data Protection 加密后保存；`credentialReference` 只用于外部 Vault/KMS 引用，不能传明文密钥。供应商区域与凭据在同一事务中保存。
+- `POST /api/v1/admin/models/models-dev/preview` 返回可供前端选择的供应商和分页模型列表，支持 `supplierNames`、`modelSearch`、`page` 和 `pageSize`。模型预览包含协议、上下文、最大输出、能力、每百万 Token 价格、币种、弃用状态和是否已配置。models.dev 的 `cost.input` 与 `cost.output` 已按每百万 Token 计价，直接映射，不重复放大。
+- `POST /api/v1/admin/models/models-dev/import` 可按 `supplierNames` 与 `modelIds` 限定导入范围；模型选择 ID 使用 `供应商 ID/模型 ID`。已有供应商按显示名称复用，已有模型按供应商和模型 ID 判断，不跨供应商误判，也不覆盖自定义配置。
+- 管理端路由编辑器按模型路由及版本单独加载，保存、校验和发布只作用于当前选中的路由，不把多个模型路由合并为一个 DAG。
 
 ### 9.2 员工 API
 
@@ -716,6 +725,8 @@ sequenceDiagram
 /api/v1/realtime/routing
 /api/v1/realtime/usage
 ```
+
+Web 客户端通过 `accessTokenFactory` 携带内存中的 Access Token；页面刷新后若令牌尚未恢复，先调用刷新接口再协商连接。Token 不写入日志、配置文件或本地存储。
 
 使用 SignalR，按角色和数据范围加入分组：
 
@@ -780,7 +791,9 @@ sequenceDiagram
 ## 12. 实时更新
 
 - SignalR 推送指标、告警、使用事件、DAG 状态和配置发布结果。
-- 前端收到实时事件后，使用 TanStack Query 的 `invalidateQueries` 刷新对应列表。
+- 前端收到实时事件后，使用 TanStack Query 的 `invalidateQueries` 刷新对应列表；路由事件按路由查询前缀失效，确保当前选中的模型路由版本也会更新。
+- 员工端 API 适配器不得调用管理端引用接口；个人配额和设备视图只使用 `/api/v1/me/*` 数据。
+- 员工用量指标明确区分总记录数与当前加载记录，成功率、费用和配额余额均来自真实接口，不展示固定演示百分比。
 - 高频指标使用节流和批量推送，避免每个事件都刷新页面。
 - 断线重连使用重连索引和事件补偿查询，不依赖实时通道保证数据最终一致。
 

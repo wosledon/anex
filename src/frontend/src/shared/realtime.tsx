@@ -9,12 +9,14 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useAuth } from './auth'
 import { queryKeys } from './api/queryKeys'
+import { getAccessToken, refreshAccessToken } from './api/client'
 
 type RealtimeContextValue = { connected: boolean; simulated: boolean }
 const RealtimeContext = createContext<RealtimeContextValue>({ connected: false, simulated: false })
@@ -43,7 +45,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     if (!user || simulated || !realtimeUrl) return
     let active = true
     const connection = new HubConnectionBuilder()
-      .withUrl(realtimeUrl, { withCredentials: true })
+      .withUrl(realtimeUrl, {
+        withCredentials: true,
+        accessTokenFactory: async () => getAccessToken() ?? (await refreshAccessToken()) ?? '',
+      })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build()

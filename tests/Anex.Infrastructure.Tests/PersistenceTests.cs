@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to verify supplier-scoped model codes (2026-12-22).
 
 using Anex.Application.Common;
 using Anex.Domain;
@@ -83,6 +84,8 @@ public sealed class PersistenceTests
             using var command = context.Database.GetDbConnection().CreateCommand();
             command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('Files','Batches','AuthorizationRequests');";
             Assert.Equal(3L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='IX_Models_SupplierId_Code' AND sql LIKE '%UNIQUE%';";
+            Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
             command.CommandText = "PRAGMA table_info('AuthorizationRequests');";
             using var reader = await command.ExecuteReaderAsync();
             var columns = new List<string>();
@@ -235,6 +238,8 @@ public sealed class PersistenceTests
         Assert.All(primaryKeys, definition => Assert.Contains("PRIMARY KEY (\"Id\", \"OccurredAt\")", definition, StringComparison.OrdinalIgnoreCase));
         command.CommandText = "SELECT COUNT(*) FROM pg_indexes WHERE indexname IN ('ix_usageevents_payload_fulltext','ix_auditlogs_metadata_fulltext');";
         Assert.Equal(2L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        command.CommandText = "SELECT COUNT(*) FROM pg_indexes WHERE lower(indexname)='ix_models_supplierid_code' AND indexdef LIKE '%UNIQUE%';";
+        Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
         command.CommandText = "SELECT COUNT(*) FROM pg_trigger WHERE tgname IN ('TR_RefreshTokens_RowVersion','TR_AuthorizationRequests_RowVersion','TR_QuotaUsages_RowVersion');";
         Assert.Equal(3L, Convert.ToInt64(await command.ExecuteScalarAsync()));
         command.CommandText = "SELECT COUNT(*) FROM pg_inherits WHERE inhparent IN ('\"UsageEvents\"'::regclass,'\"AuditLogs\"'::regclass);";

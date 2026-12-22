@@ -2469,7 +2469,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["ModelsDevImportPreview"];
+                        "application/json": components["schemas"]["ModelsDevImportPreview"];
+                        "text/json": components["schemas"]["ModelsDevImportPreview"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -2571,7 +2575,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["OperationResponse"];
+                        "application/json": components["schemas"]["OperationResponse"];
+                        "text/json": components["schemas"]["OperationResponse"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -21614,6 +21622,7 @@ export interface components {
             region?: null | string;
             authenticationMethod: components["schemas"]["SupplierAuthenticationMethod"];
             credentialReference?: null | string;
+            credentialSecret?: null | string;
             dataPolicy?: null | components["schemas"]["SupplierDataPolicy"];
         };
         CreateUserRequest: {
@@ -21907,14 +21916,74 @@ export interface components {
         };
         /** @enum {string} */
         ModelProtocol: "openAiChatCompletions" | "openAiResponses" | "anthropicMessages" | "embeddings" | "rerank";
+        ModelsDevImportPreview: {
+            previewId: string;
+            /** Format: int32 */
+            newSupplierCount: number | string;
+            /** Format: int32 */
+            newModelCount: number | string;
+            /** Format: int32 */
+            updatedPriceCount: number | string;
+            warnings: string[];
+            suppliers?: null | components["schemas"]["ModelsDevSupplierPreview"][];
+            models?: null | components["schemas"]["ModelsDevModelPreview"][];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            totalModelCount: number | string;
+        };
         ModelsDevImportPreviewRequest: {
             sourceUrl?: null | string;
             supplierNames?: null | string[];
+            modelSearch?: null | string;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            page: number | string;
+            /**
+             * Format: int32
+             * @default 50
+             */
+            pageSize: number | string;
         };
         ModelsDevImportRequest: {
             previewId: string;
             /** @default true */
             preserveCustomOverrides: boolean;
+            supplierNames?: null | string[];
+            modelIds?: null | string[];
+        };
+        ModelsDevModelPreview: {
+            id: string;
+            name: string;
+            description?: null | string;
+            protocol: components["schemas"]["ModelProtocol"];
+            /** Format: int32 */
+            contextLength: number | string;
+            /** Format: int32 */
+            maxOutputTokens: number | string;
+            /** Format: double */
+            inputPrice: number | string;
+            /** Format: double */
+            outputPrice: number | string;
+            currency: string;
+            capabilities: string[];
+            status: string;
+            alreadyConfigured: boolean;
+            /** @default true */
+            supported: boolean;
+        };
+        ModelsDevSupplierPreview: {
+            id: string;
+            name: string;
+            apiEndpoint?: null | string;
+            documentationUrl?: null | string;
+            /** Format: int32 */
+            modelCount: number | string;
+            alreadyConfigured: boolean;
+            existingSupplierId?: null | string;
         };
         /** @enum {string} */
         ModelStatus: "active" | "inactive" | "maintenance" | "deprecated" | "deleted";
@@ -22038,6 +22107,11 @@ export interface components {
         };
         /** @enum {string} */
         OperatingMode: "normal" | "maintenance" | "readOnly" | "degraded" | "emergency";
+        OperationResponse: {
+            operationId: string;
+            status: string;
+            message?: null | string;
+        };
         /** @enum {string} */
         OrganizationConflictResolution: "markForConfirmation" | "manualOverride" | "authoritativeSourceWins";
         OrganizationInheritancePolicyResponse: {

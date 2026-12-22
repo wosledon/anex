@@ -8,7 +8,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -97,8 +99,42 @@ test('supplier catalog groups models and opens the combined configuration flow',
 
   await page.getByRole('button', { name: 'Add supplier & model' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByRole('dialog').getByLabel('models.dev supplier')).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Save supplier & model' })).toBeDisabled()
+  await page.getByRole('dialog').getByLabel('Entry method').click()
+  await page.getByRole('option', { name: 'Enter manually' }).click()
   await expect(page.getByRole('dialog').getByLabel('Supplier name')).toBeVisible()
   await expect(page.getByRole('dialog').getByRole('textbox', { name: 'Actual model ID' })).toBeVisible()
+})
+
+test('models.dev selection auto-fills supplier and model metadata before saving', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/suppliers')
+  await page.getByRole('button', { name: 'Add supplier & model' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Search suppliers').fill('OpenAI')
+  await dialog.getByLabel('models.dev supplier').click()
+  await page.getByRole('option', { name: /OpenAI/ }).click()
+  await dialog.getByLabel('models.dev model').click()
+  await page.getByRole('option', { name: /GPT-4\.1 · gpt-4\.1/ }).click()
+  await expect(dialog.getByText('Catalog metadata is ready. Enter the supplier credential below, then save.')).toBeVisible()
+  await dialog.getByLabel('Supplier credential').fill('test-only-credential')
+  await dialog.getByRole('button', { name: 'Save supplier & model' }).click()
+  await expect(page.getByText('Supplier and model created.')).toBeVisible()
+  await page.getByRole('textbox', { name: 'Supplier, model, ID or capability' }).fill('OpenAI')
+  await expect(page.getByRole('row', { name: /^O OpenAI/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /^GPT-4\.1/ })).toBeVisible()
+})
+
+test('models.dev preview opens and applies without crashing the catalog', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/suppliers')
+  await page.getByRole('button', { name: 'Sync models.dev' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByText('5 new models')).toBeVisible()
+  await page.getByRole('button', { name: 'Apply updates' }).click()
+  await expect(page.getByText('models.dev catalog synchronized.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Suppliers & models' })).toBeVisible()
 })
 
 test('navigation parents expand without navigating and expose their pages as children', async ({ page }) => {
@@ -115,7 +151,6 @@ test('navigation parents expand without navigating and expose their pages as chi
 
 test('call analysis filters by Trace ID and opens request details', async ({ page }) => {
   await loginAs(page, 'admin')
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
   await page.getByLabel('Actor, trace, model or supplier').fill('01K8X0000000001')
@@ -257,7 +292,6 @@ test('mobile navigation opens, routes and avoids horizontal page overflow', asyn
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible()
   await page.getByRole('button', { name: 'Open navigation' }).click()
   await expect(page.getByRole('navigation', { name: 'Administration navigation' })).toBeVisible()
-  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

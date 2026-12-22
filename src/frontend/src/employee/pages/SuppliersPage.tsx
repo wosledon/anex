@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -16,6 +17,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
+import Alert from '@mui/material/Alert'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { AppButton } from '../../components/ui/AppButton'
 import { AppTextField } from '../../components/ui/AppTextField'
@@ -52,6 +54,8 @@ export function SuppliersPage() {
   const [editing, setEditing] = useState<PersonalSupplierView | null>(null)
   const [testing, setTesting] = useState<PersonalSupplierView | null>(null)
   const [deleting, setDeleting] = useState<PersonalSupplierView | null>(null)
+  const [statusChanging, setStatusChanging] = useState<PersonalSupplierView | null>(null)
+  const [testError, setTestError] = useState<string | null>(null)
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<PersonalSupplierView>>(
     queryKeys.employee('suppliers'),
@@ -82,6 +86,32 @@ export function SuppliersPage() {
   })
   const enterprise = data?.items.find((supplier) => supplier.kind === 'enterprise-default')
   const personal = data?.items.filter((supplier) => supplier.kind === 'personal') ?? []
+
+  const changeStatus = async (supplier: PersonalSupplierView) => {
+    const stopping = supplier.status === 'active'
+    try {
+      await update.mutateAsync({
+        id: supplier.id,
+        ...personalSupplierRequest(
+          {
+            name: supplier.name,
+            protocol: supplier.protocol === 'anthropic' ? 'anthropic' : 'openai',
+            endpoint: supplier.endpoint ?? '',
+            region: 'personal',
+            credential: '',
+            models: supplier.models,
+            dataPolicyAccepted: supplier.dataPolicyAccepted,
+            enabled: !stopping,
+          },
+          true,
+        ),
+      })
+      setStatusChanging(null)
+      showSnackbar(t(stopping ? 'Supplier stopped.' : 'Supplier enabled.'))
+    } catch (error: unknown) {
+      showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
+    }
+  }
 
   const openCreate = () => {
     setEditing(null)
@@ -188,7 +218,7 @@ export function SuppliersPage() {
                         tone={supplier.credentialStatus === 'configured' ? 'success' : 'warning'}
                         variant="outlined"
                       />
-                      <AppButton size="small" onClick={() => setTesting(supplier)}>
+                      <AppButton size="small" onClick={() => { setTestError(null); setTesting(supplier) }}>
                         {t('Test')}
                       </AppButton>
                       <AppButton size="small" onClick={() => openEdit(supplier)}>
@@ -197,28 +227,7 @@ export function SuppliersPage() {
                       <AppButton
                         size="small"
                         color={supplier.status === 'active' ? 'inherit' : 'primary'}
-                        onClick={() =>
-                          void update
-                            .mutateAsync({
-                              id: supplier.id,
-                              ...personalSupplierRequest(
-                                {
-                                  name: supplier.name,
-                                  protocol: supplier.protocol === 'anthropic' ? 'anthropic' : 'openai',
-                                  endpoint: supplier.endpoint ?? '',
-                                  region: 'personal',
-                                  credential: '',
-                                  models: supplier.models,
-                                  dataPolicyAccepted: supplier.dataPolicyAccepted,
-                                  enabled: supplier.status !== 'active',
-                                },
-                                true,
-                              ),
-                            })
-                            .then(() =>
-                              showSnackbar(t(supplier.status === 'active' ? 'Supplier stopped.' : 'Supplier enabled.')),
-                            )
-                        }
+                        onClick={() => setStatusChanging(supplier)}
                       >
                         {supplier.status === 'active' ? t('Stop') : t('Enable')}
                       </AppButton>
@@ -401,9 +410,14 @@ export function SuppliersPage() {
               loading={test.isPending}
               onClick={async () => {
                 if (!testing) return
-                await test.mutateAsync({ id: testing.id })
-                showSnackbar(t('Supplier connection test passed.'))
-                setTesting(null)
+                setTestError(null)
+                try {
+                  await test.mutateAsync({ id: testing.id })
+                  showSnackbar(t('Supplier connection test passed.'))
+                  setTesting(null)
+                } catch (error: unknown) {
+                  setTestError(error instanceof Error ? error.message : t('Please try again.'))
+                }
               }}
             >
               {t('Run test')}
@@ -416,7 +430,22 @@ export function SuppliersPage() {
             'The test checks endpoint reachability, authentication and model discovery. It does not send workspace content.',
           )}
         </Typography>
+        {testError ? <Alert severity="error">{testError}</Alert> : null}
       </AppDialog>
+      <ConfirmDialog
+        open={Boolean(statusChanging)}
+        onClose={() => setStatusChanging(null)}
+        title={t(statusChanging?.status === 'active' ? 'Stop personal supplier?' : 'Enable personal supplier?')}
+        description={t(
+          statusChanging?.status === 'active'
+            ? 'Stopping {name} also stops personal routes that depend on it. You can enable the supplier again later.'
+            : 'Enable {name} so its personal routes can be used again.',
+          { name: statusChanging?.name ?? '' },
+        )}
+        confirmLabel={t(statusChanging?.status === 'active' ? 'Stop supplier' : 'Enable supplier')}
+        loading={update.isPending}
+        onConfirm={() => (statusChanging ? changeStatus(statusChanging) : Promise.resolve())}
+      />
       <ConfirmDialog
         open={Boolean(deleting)}
         onClose={() => setDeleting(null)}

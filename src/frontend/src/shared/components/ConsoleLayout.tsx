@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { useState, type ReactNode } from 'react'
@@ -193,14 +194,15 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
         color: 'white',
       }}
     >
-      <Link
+      <Box
+        component={Link}
         to="/"
-        style={{ textDecoration: 'none', color: 'inherit' }}
+        sx={{ display: 'block', minHeight: 48, color: 'inherit', textDecoration: 'none' }}
         aria-label={t('Anex home')}
         onClick={onNavigate}
       >
         <Brand variant={variant} />
-      </Link>
+      </Box>
       <Divider sx={{ borderColor: alpha(tokens.color.white, 0.1) }} />
       <List
         component="nav"

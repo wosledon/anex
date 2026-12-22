@@ -9,6 +9,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhExtra } from './zh-extra'
@@ -128,6 +129,31 @@ const zh: Record<string, string> = {
   'Models are grouped under their supplier. Configure the connection once, then maintain each upstream model below it.':
     '模型按供应商分组展示。供应商连接只需配置一次，随后在其下维护各上游模型。',
   'Create the supplier connection and its first model in one step.': '在同一流程中创建供应商连接及其首个模型。',
+  'Select a models.dev supplier and model to auto-fill the connection, or enter a custom supplier manually.':
+    '从 models.dev 选择供应商和模型即可自动填写连接信息，也可以手动输入自定义供应商。',
+  'Entry method': '录入方式',
+  'Select from models.dev': '从 models.dev 选择',
+  'Enter manually': '手动输入',
+  'Choose a supplier and model. Names, endpoints, protocols, capabilities and prices are filled from models.dev.':
+    '选择供应商和模型后，名称、Endpoint、协议、能力和价格将自动从 models.dev 填入。',
+  'Search suppliers': '搜索供应商',
+  'models.dev supplier': 'models.dev 供应商',
+  'Search models': '搜索模型',
+  'models.dev model': 'models.dev 模型',
+  'Already configured': '已配置',
+  'Deprecated': '已弃用',
+  'Catalog metadata is ready. Enter the supplier credential below, then save.':
+    '目录信息已就绪。请在下方填写供应商凭据，然后保存。',
+  'Write-only. Required for a new supplier; optional when updating an existing supplier.':
+    '凭据只写不可读。新供应商必须填写；更新已有供应商时可选。',
+  'Select a supplier and a model from models.dev first.': '请先从 models.dev 选择供应商和模型。',
+  'Enter the supplier credential for the new supplier.': '请为新供应商填写凭据。',
+  'The models.dev catalog could not be loaded.': '无法加载 models.dev 目录。',
+  'The models.dev models could not be loaded.': '无法加载 models.dev 模型。',
+  'Custom endpoint, credential, mapping, price, and status overrides are preserved.':
+    '自定义 Endpoint、凭据、映射、价格和状态覆盖将保留。',
+  '{count} providers without a supported API endpoint were omitted. Add them as custom suppliers.':
+    '已省略 {count} 个不支持当前 API Endpoint 的供应商，请作为自定义供应商添加。',
   'Review the catalog changes before applying them. Custom endpoint, credential, mapping, price and status overrides will be preserved.':
     '应用前请核对模型目录差异。自定义 Endpoint、凭据、映射、价格和状态覆盖将保留。',
   'Supplier credentials are write-only and are never returned to the browser.': '供应商凭据只写不可读，绝不会返回到浏览器。',

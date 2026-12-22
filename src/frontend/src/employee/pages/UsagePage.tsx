@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -25,9 +26,9 @@ import { FilterBar } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
-import { currency, downloadCsv, formatDate, number, percent } from '../../shared/format'
+import { compact, currency, downloadCsv, formatDate, number, percent } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
-import type { QueryPage, UsageView } from '../../shared/api/view-models'
+import type { QuotaView, QueryPage, UsageView } from '../../shared/api/view-models'
 
 export function UsagePage() {
   const { t } = useI18n()
@@ -41,6 +42,8 @@ export function UsagePage() {
     queryKeys.employee('usage'),
     '/api/v1/me/usage',
   )
+  const quotas = useApiQuery<{ quotas: QuotaView[] }>(queryKeys.employee('quotas'), '/api/v1/me/quotas')
+  const tokenQuota = quotas.data?.quotas.find((quota) => quota.dimension === 'tokens') ?? quotas.data?.quotas[0]
   const rows = useMemo(
     () =>
       data?.items.filter(
@@ -117,17 +120,38 @@ export function UsagePage() {
       {data ? (
         <MetricRail
           metrics={[
-            { label: t('Calls today'), value: data.items.length },
+            {
+              label: t('Recorded calls'),
+              value: data.total ?? data.items.length,
+              detail: t('Latest {count} records shown', { count: data.items.length }),
+            },
             {
               label: t('Success rate'),
-              value: percent((data.items.filter((item) => item.status === 'success').length / data.items.length) * 100),
+              value: data.items.length
+                ? percent((data.items.filter((item) => item.status === 'success').length / data.items.length) * 100)
+                : '—',
+              detail: t('Latest loaded records'),
               tone: 'positive',
             },
             {
               label: t('Estimated cost'),
               value: currency.format(data.items.reduce((sum, item) => sum + item.cost, 0)),
+              detail: t('Latest loaded records'),
             },
-            { label: t('Quota remaining'), value: '29%', detail: t('Personal token quota'), tone: 'warning' },
+            {
+              label: t('Quota remaining'),
+              value:
+                tokenQuota && tokenQuota.total > 0
+                  ? percent(Math.max(0, 100 - (tokenQuota.used / tokenQuota.total) * 100))
+                  : '—',
+              detail: tokenQuota
+                ? t('{used} / {total} tokens', {
+                    used: compact(tokenQuota.used),
+                    total: compact(tokenQuota.total),
+                  })
+                : t('No personal quota configured'),
+              tone: tokenQuota?.status === 'exceeded' ? 'critical' : 'warning',
+            },
           ]}
         />
       ) : null}

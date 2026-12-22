@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for buyer acceptance and live journey hardening (2026-12-22).
 
 using Anex.Application.Common;
 using Anex.Contracts.Common;
@@ -51,7 +52,8 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
         ExecuteAsync(async () =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.RouteRead);
-            var route = await UnitOfWork.Repository<RoutingDomain.RouteDefinition>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            var route = UnitOfWork.Repository<RoutingDomain.RouteDefinition>().Query(r => r.Nodes, r => r.Edges)
+                .SingleOrDefault(r => r.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             return ToContract(route);
         }, Anex.Domain.Permissions.RouteRead);
 
@@ -68,8 +70,9 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
                 }
             }
 
-            var version = UnitOfWork.Repository<RoutingDomain.RouteDefinition>().Query().Where(r => r.Name == request.Name)
-                .Select(r => r.Version).DefaultIfEmpty(0).Max() + 1;
+            var existingVersions = UnitOfWork.Repository<RoutingDomain.RouteDefinition>().Query()
+                .Where(r => r.Name == request.Name).Select(r => r.Version).ToList();
+            var version = (existingVersions.Count > 0 ? existingVersions.Max() : 0) + 1;
             var route = new RoutingDomain.RouteDefinition(Guid.NewGuid(), request.Name, version, Clock.UtcNow);
             route.SetReliability(Serialize(request.Reliability));
             route.SetDefinition(Serialize(request));
@@ -122,14 +125,16 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
         ExecuteAsync(async () =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.RouteRead);
-            var route = await UnitOfWork.Repository<RoutingDomain.RouteDefinition>().FindAsync(draftId) ?? throw new KeyNotFoundException();
+            var route = UnitOfWork.Repository<RoutingDomain.RouteDefinition>().Query(r => r.Nodes, r => r.Edges)
+                .SingleOrDefault(r => r.Id == draftId) ?? throw new KeyNotFoundException();
             return Validate(route);
         }, Anex.Domain.Permissions.RouteRead);
 
     public Task<Result<RouteDefinition>> PublishRouteAsync(string id, PublishRouteRequest request) =>
         ExecuteAsync(async () =>
         {
-            var route = await UnitOfWork.Repository<RoutingDomain.RouteDefinition>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            var route = UnitOfWork.Repository<RoutingDomain.RouteDefinition>().Query(r => r.Nodes, r => r.Edges)
+                .SingleOrDefault(r => r.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             if (route.Version != request.ExpectedVersion)
             {
                 throw new ApplicationException(409, "version-conflict", "The route version does not match.");
@@ -423,6 +428,10 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
     private RouteDefinition ToContract(RoutingDomain.RouteDefinition route)
     {
         var reliability = System.Text.Json.JsonSerializer.Deserialize<ReliabilityPolicy>(route.ReliabilityJson) ?? DefaultReliability();
+        if (reliability.DegradationOrder is null || reliability.DegradationOrder.Count == 0)
+        {
+            reliability = reliability with { DegradationOrder = ["explicit error"] };
+        }
         return new RouteDefinition(route.Id.ToString(), route.Name, route.Version,
             route.Status == ConfigStatus.Published ? RouteDefinitionStatus.Published : RouteDefinitionStatus.Draft,
             route.Nodes.Select(n => new RouteNode(n.Id.ToString(), n.Kind switch
