@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
@@ -22,6 +23,7 @@ import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
+import Alert from '@mui/material/Alert'
 import { AppButton } from '../../components/ui/AppButton'
 import { AppCheckboxGroup } from '../../components/ui/AppCheckboxGroup'
 import { AppDataGrid, type GridColDef } from '../../components/ui/AppDataGrid'
@@ -45,7 +47,9 @@ import type { ModelView, QueryPage, SupplierView } from '../../shared/api/view-m
 import { compact, formatDate, money, number } from '../../shared/format'
 import { supplierModelSchema, type SupplierModelFormValues } from '../../shared/forms/schemas'
 import { useI18n } from '../../shared/i18n'
+import type { components } from '../../shared/api-schema'
 
+type Schema = components['schemas']
 type CatalogRow =
   | { kind: 'supplier'; id: string; supplier: SupplierView; modelCount: number }
   | { kind: 'model'; id: string; model: ModelView }
@@ -53,13 +57,8 @@ type CatalogRow =
 type CatalogDialog =
   { mode: 'create' } | { mode: 'model'; supplier: SupplierView } | { mode: 'edit-model'; model: ModelView }
 
-type ModelsDevPreview = {
-  previewId: string
-  newSupplierCount: number
-  newModelCount: number
-  updatedPriceCount: number
-  warnings: string[]
-}
+type ModelsDevPreview = Schema['ModelsDevImportPreview']
+type ModelsDevSupplier = NonNullable<ModelsDevPreview['suppliers']>[number]
 
 const emptyCatalog: SupplierModelFormValues = {
   name: '',
@@ -94,6 +93,13 @@ const protocolLabels = {
   anthropic: 'Anthropic Messages',
 }
 
+const catalogProtocol = (value: string): SupplierModelFormValues['protocol'] | null => {
+  if (value === 'openAiChatCompletions') return 'openai'
+  if (value === 'openAiResponses') return 'openai-responses'
+  if (value === 'anthropicMessages') return 'anthropic'
+  return null
+}
+
 export function SupplierModelCatalog() {
   const { t } = useI18n()
   const { showSnackbar } = useSnackbar()
@@ -107,6 +113,14 @@ export function SupplierModelCatalog() {
   const [dialog, setDialog] = useState<CatalogDialog | null>(null)
   const [selectedSupplier, setSelectedSupplier] = useState<SupplierView | null>(null)
   const [preview, setPreview] = useState<ModelsDevPreview | null>(null)
+  const [createSource, setCreateSource] = useState<'catalog' | 'custom'>('catalog')
+  const [catalogSuppliers, setCatalogSuppliers] = useState<ModelsDevSupplier[]>([])
+  const [catalogPreview, setCatalogPreview] = useState<ModelsDevPreview | null>(null)
+  const [catalogSupplierId, setCatalogSupplierId] = useState('')
+  const [catalogSupplierSearch, setCatalogSupplierSearch] = useState('')
+  const [catalogModelId, setCatalogModelId] = useState('')
+  const [catalogSearch, setCatalogSearch] = useState('')
+  const [catalogError, setCatalogError] = useState<string | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
   const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement; supplier: SupplierView } | null>(null)
 
@@ -138,8 +152,16 @@ export function SupplierModelCatalog() {
     method: 'POST',
     invalidate: [queryKeys.admin('models'), queryKeys.admin('suppliers')],
   })
-  const previewMutation = useApiMutation<{ sourceUrl: null; supplierNames: null }, ModelsDevPreview>({
+  const previewMutation = useApiMutation<Schema['ModelsDevImportPreviewRequest'], ModelsDevPreview>({
     path: '/api/v1/admin/models/models-dev/preview',
+    method: 'POST',
+  })
+  const catalogMutation = useApiMutation<Schema['ModelsDevImportPreviewRequest'], ModelsDevPreview>({
+    path: '/api/v1/admin/models/models-dev/preview',
+    method: 'POST',
+  })
+  const credentialMutation = useApiMutation<Schema['CreateSupplierCredentialRequest']>({
+    path: (body) => `/api/v1/admin/suppliers/${body.supplierId}/credentials`,
     method: 'POST',
   })
   const importMutation = useApiMutation<{
@@ -201,9 +223,89 @@ export function SupplierModelCatalog() {
       })
     : visibleModels.map((model) => ({ kind: 'model', id: model.id, model }))
 
+  const catalogWarningLabel = (warning: string) => {
+    if (warning.startsWith('Custom endpoint, credential, mapping, price, and status overrides are preserved.')) {
+      return t('Custom endpoint, credential, mapping, price, and status overrides are preserved.')
+    }
+    const omitted = warning.match(/^(\d+) providers without a supported API endpoint/)
+    if (omitted) {
+      return t('{count} providers without a supported API endpoint were omitted. Add them as custom suppliers.')
+        .replace('{count}', omitted[1])
+    }
+    return warning
+  }
+
+  const loadCatalogSuppliers = async () => {
+    setCatalogError(null)
+    try {
+      const result = await catalogMutation.mutateAsync({ sourceUrl: null, supplierNames: null, page: 1, pageSize: 50 })
+      setCatalogSuppliers(result.suppliers ?? [])
+      setCatalogPreview(result)
+    } catch (error: unknown) {
+      setCatalogError(error instanceof Error ? error.message : t('The models.dev catalog could not be loaded.'))
+    }
+  }
+
+  const loadCatalogModels = async (supplierId: string, search: string) => {
+    if (!supplierId) return
+    setCatalogError(null)
+    try {
+      const result = await catalogMutation.mutateAsync({
+        sourceUrl: null,
+        supplierNames: [supplierId],
+        modelSearch: search,
+        page: 1,
+        pageSize: 50,
+      })
+      setCatalogPreview(result)
+    } catch (error: unknown) {
+      setCatalogError(error instanceof Error ? error.message : t('The models.dev models could not be loaded.'))
+    }
+  }
+
+  const chooseCatalogSupplier = (supplierId: string) => {
+    setCatalogSupplierId(supplierId)
+    setCatalogModelId('')
+    setCatalogSearch('')
+    form.reset(emptyCatalog)
+    void loadCatalogModels(supplierId, '')
+  }
+
+  const chooseCatalogModel = (modelId: string) => {
+    setCatalogModelId(modelId)
+    const supplier = catalogSuppliers.find((item) => item.id === catalogSupplierId)
+    const model = catalogPreview?.models?.find((item) => item.id === modelId)
+    const protocol = model ? catalogProtocol(model.protocol) : null
+    if (!supplier || !model || !protocol) return
+    form.reset({
+      ...emptyCatalog,
+      name: supplier.name,
+      supplierProtocol: protocol,
+      protocol,
+      modelName: model.name,
+      code: model.id,
+      endpoint: supplier.apiEndpoint ?? '',
+      region: 'global',
+      contextLength: Number(model.contextLength),
+      capabilities: [...(model.capabilities ?? [])],
+      inputPrice: Number(model.inputPrice),
+      outputPrice: Number(model.outputPrice),
+      currency: model.currency === 'CNY' || model.currency === 'EUR' ? model.currency : 'USD',
+      status: model.status === 'deprecated' ? 'disabled' : 'active',
+    })
+  }
+
   const openCreate = () => {
     form.reset(emptyCatalog)
+    setCreateSource('catalog')
+    setCatalogSupplierId('')
+    setCatalogSupplierSearch('')
+    setCatalogModelId('')
+    setCatalogSearch('')
+    setCatalogSuppliers([])
+    setCatalogPreview(null)
     setDialog({ mode: 'create' })
+    void loadCatalogSuppliers()
   }
   const openModel = (supplier?: SupplierView, model?: ModelView) => {
     form.reset({
@@ -230,8 +332,52 @@ export function SupplierModelCatalog() {
     if (!dialog) return
     try {
       if (dialog.mode === 'create') {
-        const supplier = await supplierMutation.mutateAsync(supplierRequest({ ...values, protocol: values.supplierProtocol }))
-        await modelMutation.mutateAsync(modelRequest({ ...values, name: values.modelName, supplierId: supplier.id }))
+        let supplierId: string | undefined
+        if (createSource === 'catalog') {
+          const catalogSupplier = catalogSuppliers.find((item) => item.id === catalogSupplierId)
+          const catalogModel = catalogPreview?.models?.find((item) => item.id === catalogModelId)
+          const protocol = catalogModel ? catalogProtocol(catalogModel.protocol) : null
+          if (!catalogSupplier || !catalogModel || !protocol) throw new Error(t('Select a supplier and a model from models.dev first.'))
+          if (!catalogSupplier.existingSupplierId && !values.credential) throw new Error(t('Enter the supplier credential for the new supplier.'))
+          supplierId = catalogSupplier.existingSupplierId ?? undefined
+          if (!supplierId) {
+            const supplier = await supplierMutation.mutateAsync(supplierRequest({
+              ...values,
+              name: catalogSupplier.name,
+              endpoint: catalogSupplier.apiEndpoint ?? '',
+              protocol,
+            }))
+            supplierId = supplier.id
+          } else if (values.credential) {
+            const existingSupplier = suppliers.data?.items.find((item) => item.id === supplierId)
+            await credentialMutation.mutateAsync({
+              supplierId,
+              name: existingSupplier?.name ?? catalogSupplier.name,
+              endpoint: existingSupplier?.endpoint ?? catalogSupplier.apiEndpoint ?? '',
+              region: existingSupplier?.region ?? 'global',
+              secret: values.credential,
+            })
+          }
+          const request = modelRequest({
+            ...values,
+            supplierId,
+            name: catalogModel.name,
+            code: catalogModel.id,
+            protocol,
+            contextLength: Number(catalogModel.contextLength),
+            capabilities: [...(catalogModel.capabilities ?? [])],
+            inputPrice: Number(catalogModel.inputPrice),
+            outputPrice: Number(catalogModel.outputPrice),
+            currency: catalogModel.currency === 'CNY' || catalogModel.currency === 'EUR' ? catalogModel.currency : 'USD',
+            status: catalogModel.status === 'deprecated' ? 'disabled' : 'active',
+          })
+          request.description = catalogModel.description
+          request.capabilities.maxOutputTokens = Number(catalogModel.maxOutputTokens)
+          await modelMutation.mutateAsync(request)
+        } else {
+          const supplier = await supplierMutation.mutateAsync(supplierRequest({ ...values, protocol: values.supplierProtocol }))
+          await modelMutation.mutateAsync(modelRequest({ ...values, name: values.modelName, supplierId: supplier.id }))
+        }
         showSnackbar(t('Supplier and model created.'))
       } else if (dialog.mode === 'model') {
         await modelMutation.mutateAsync(modelRequest({ ...values, name: values.modelName, supplierId: dialog.supplier.id }))
@@ -441,6 +587,8 @@ export function SupplierModelCatalog() {
                     await previewMutation.mutateAsync({
                       sourceUrl: null,
                       supplierNames: null,
+                      page: 1,
+                      pageSize: 50,
                     }),
                   )
                 } catch (error) {
@@ -580,7 +728,9 @@ export function SupplierModelCatalog() {
               : t('Add model')
         }
         description={
-          dialog?.mode === 'create' ? t('Create the supplier connection and its first model in one step.') : undefined
+          dialog?.mode === 'create'
+            ? t('Select a models.dev supplier and model to auto-fill the connection, or enter a custom supplier manually.')
+            : undefined
         }
         maxWidth="md"
         actions={
@@ -590,7 +740,10 @@ export function SupplierModelCatalog() {
             </AppButton>
             <AppButton
               variant="contained"
-              loading={supplierMutation.isPending || modelMutation.isPending || updateModelMutation.isPending}
+              loading={
+                supplierMutation.isPending || modelMutation.isPending || updateModelMutation.isPending || credentialMutation.isPending
+              }
+              disabled={dialog?.mode === 'create' && createSource === 'catalog' && !catalogModelId}
               onClick={() => void save()}
             >
               {dialog?.mode === 'edit-model' ? t('Save model') : t('Save supplier & model')}
@@ -601,6 +754,128 @@ export function SupplierModelCatalog() {
         <Stack component="form" spacing={3} sx={{ pt: 1 }}>
           {dialog?.mode === 'create' ? (
             <Stack spacing={2.5}>
+              <AppSelect
+                label={t('Entry method')}
+                value={createSource}
+                onChange={(event) => {
+                  setCreateSource(event.target.value as 'catalog' | 'custom')
+                  setCatalogSupplierId('')
+                  setCatalogSupplierSearch('')
+                  setCatalogModelId('')
+                  setCatalogSearch('')
+                  setCatalogPreview(null)
+                  setCatalogError(null)
+                  form.reset(emptyCatalog)
+                }}
+                options={[
+                  { value: 'catalog', label: t('Select from models.dev') },
+                  { value: 'custom', label: t('Enter manually') },
+                ]}
+              />
+              {createSource === 'catalog' ? (
+                <Stack spacing={2.5}>
+                  <Alert severity="info">
+                    {t('Choose a supplier and model. Names, endpoints, protocols, capabilities and prices are filled from models.dev.')}
+                  </Alert>
+                  <AppTextField
+                    label={t('Search suppliers')}
+                    value={catalogSupplierSearch}
+                    onChange={(event) => setCatalogSupplierSearch(event.target.value)}
+                  />
+                  <AppSelect
+                    label={t('models.dev supplier')}
+                    value={catalogSupplierId}
+                    onChange={(event) => chooseCatalogSupplier(event.target.value)}
+                    options={catalogSuppliers
+                      .filter((supplier) => !catalogSupplierSearch.trim() ||
+                        supplier.name.toLowerCase().includes(catalogSupplierSearch.trim().toLowerCase()) ||
+                        supplier.id.toLowerCase().includes(catalogSupplierSearch.trim().toLowerCase()))
+                      .map((supplier) => ({
+                      value: supplier.id,
+                      label: `${supplier.name} · ${supplier.modelCount} models${supplier.existingSupplierId ? ` · ${t('Already configured')}` : ''}`,
+                    }))}
+                  />
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'flex-start' }}>
+                    <AppTextField
+                      label={t('Search models')}
+                      value={catalogSearch}
+                      onChange={(event) => setCatalogSearch(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          void loadCatalogModels(catalogSupplierId, catalogSearch)
+                        }
+                      }}
+                    />
+                    <AppButton
+                      variant="outlined"
+                      loading={catalogMutation.isPending && Boolean(catalogSupplierId)}
+                      disabled={!catalogSupplierId}
+                      onClick={() => void loadCatalogModels(catalogSupplierId, catalogSearch)}
+                    >
+                      {t('Search')}
+                    </AppButton>
+                  </Stack>
+                  <AppSelect
+                    label={t('models.dev model')}
+                    value={catalogModelId}
+                    onChange={(event) => chooseCatalogModel(event.target.value)}
+                    disabled={!catalogSupplierId || catalogMutation.isPending}
+                    options={(catalogPreview?.models ?? []).map((model) => ({
+                      value: model.id,
+                      label: `${model.name} · ${model.id}${model.alreadyConfigured ? ` · ${t('Already configured')}` : ''}${model.status === 'deprecated' ? ` · ${t('Deprecated')}` : ''}`,
+                      disabled: !model.supported || model.alreadyConfigured,
+                    }))}
+                  />
+                  {catalogModelId && catalogSupplierId ? (() => {
+                    const supplier = catalogSuppliers.find((item) => item.id === catalogSupplierId)
+                    const model = catalogPreview?.models?.find((item) => item.id === catalogModelId)
+                    if (!supplier || !model) return null
+                    const protocol = catalogProtocol(model.protocol)
+                    return (
+                      <Stack spacing={0.5}>
+                        <Typography variant="body2" fontWeight={600}>{supplier.name} → {model.name}</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {protocol ? protocolLabels[protocol] : model.protocol} · {number(Number(model.contextLength))} context · {number(Number(model.maxOutputTokens))} max output
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                          {supplier.apiEndpoint}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {model.currency} {number(Number(model.inputPrice))} / {number(Number(model.outputPrice))} per 1M input / output tokens
+                        </Typography>
+                      </Stack>
+                    )
+                  })() : null}
+                  {catalogError ? <Alert severity="error">{catalogError}</Alert> : null}
+                  {(catalogPreview?.warnings ?? []).map((warning) => (
+                    <Alert key={warning} severity="warning">{catalogWarningLabel(warning)}</Alert>
+                  ))}
+                  {catalogModelId ? (
+                    <Alert severity="success">
+                      {t('Catalog metadata is ready. Enter the supplier credential below, then save.')}
+                    </Alert>
+                  ) : null}
+                  <Controller
+                    name="credential"
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <AppTextField
+                        {...field}
+                        label={t('Supplier credential')}
+                        type="password"
+                        error={fieldState.invalid}
+                        helperText={
+                          fieldState.error?.message
+                            ? t(fieldState.error.message)
+                            : t('Write-only. Required for a new supplier; optional when updating an existing supplier.')
+                        }
+                      />
+                    )}
+                  />
+                </Stack>
+              ) : (
+                <Stack spacing={2.5}>
               <Typography variant="h3" component="h3">
                 {t('Supplier connection')}
               </Typography>
@@ -673,8 +948,12 @@ export function SupplierModelCatalog() {
                   )}
                 />
               </Stack>
+                </Stack>
+              )}
             </Stack>
           ) : null}
+          {createSource === 'custom' || dialog?.mode !== 'create' ? (
+            <>
           <Divider />
           <Stack spacing={2.5}>
             <Typography variant="h3" component="h3">
@@ -785,6 +1064,8 @@ export function SupplierModelCatalog() {
               />
             </Stack>
           </Stack>
+            </>
+          ) : null}
         </Stack>
       </AppDialog>
 
@@ -827,21 +1108,21 @@ export function SupplierModelCatalog() {
           <Stack spacing={2} sx={{ pt: 1 }}>
             <Stack direction="row" spacing={2} flexWrap="wrap">
               <StatusChip
-                label={t('{count} new suppliers').replace('{count}', number(preview.newSupplierCount))}
+                label={t('{count} new suppliers').replace('{count}', number(Number(preview.newSupplierCount)))}
                 tone="info"
               />
               <StatusChip
-                label={t('{count} new models').replace('{count}', number(preview.newModelCount))}
+                label={t('{count} new models').replace('{count}', number(Number(preview.newModelCount)))}
                 tone="info"
               />
               <StatusChip
-                label={t('{count} price updates').replace('{count}', number(preview.updatedPriceCount))}
+                label={t('{count} price updates').replace('{count}', number(Number(preview.updatedPriceCount)))}
                 tone="warning"
               />
             </Stack>
             {(preview.warnings ?? []).map((warning) => (
               <Typography key={warning} variant="body2" color="text.secondary">
-                {warning}
+                {catalogWarningLabel(warning)}
               </Typography>
             ))}
           </Stack>

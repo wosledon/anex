@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -274,7 +275,7 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
         ExecuteAsync(() =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.ModelManage);
-            return modelsDev.PreviewAsync(request.SourceUrl, request.SupplierNames);
+            return modelsDev.PreviewAsync(request);
         }, Anex.Domain.Permissions.ModelManage);
 
     public Task<Result<OperationResponse>> ImportModelsDevAsync(ModelsDevImportRequest request) =>

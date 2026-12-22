@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to scope model codes to their supplier (2026-12-22).
 
 using System.Text.Json;
 using Anex.Domain;
@@ -183,7 +184,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
         modelBuilder.Entity<ModelDefinition>(entity =>
         {
             entity.ToTable("Models");
-            entity.HasIndex(e => e.Code).IsUnique();
+            entity.HasIndex(e => new { e.SupplierId, e.Code }).IsUnique();
             entity.HasMany(e => e.Aliases).WithOne().HasForeignKey(a => a.ModelId).OnDelete(DeleteBehavior.Cascade);
             entity.HasMany(e => e.Prices).WithOne().HasForeignKey(p => p.ModelId).OnDelete(DeleteBehavior.Cascade);
         });

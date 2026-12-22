@@ -10,9 +10,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to expose selectable models.dev catalog metadata (2026-12-22).
 
 using Anex.Application.Catalog;
 using Anex.Contracts.Catalog;
+using Anex.Contracts.Common;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ApplicationException = Anex.Application.Common.ApplicationException;
@@ -85,9 +87,11 @@ public sealed class AdminCatalogController(ICatalogService catalog) : ApiControl
     }
 
     [HttpPost("admin/models/models-dev/preview")]
+    [ProducesResponseType(typeof(ModelsDevImportPreview), StatusCodes.Status200OK)]
     public Task<ActionResult> PreviewImportAsync(ModelsDevImportPreviewRequest request) => Handle(catalog.PreviewModelsDevImportAsync(request));
 
     [HttpPost("admin/models/models-dev/import")]
+    [ProducesResponseType(typeof(OperationResponse), StatusCodes.Status200OK)]
     public Task<ActionResult> ImportAsync(ModelsDevImportRequest request) => Handle(catalog.ImportModelsDevAsync(request));
 }
 

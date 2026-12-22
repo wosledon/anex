@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 import { describe, expect, it } from 'vitest'
 import { getMockResponse } from './mock-data'
@@ -81,16 +82,16 @@ describe('mock API fixture coverage', () => {
       getMockResponse<{ pathNodeIds: string[] }>('/api/v1/admin/routing/simulate', { method: 'POST' }).pathNodeIds
         .length,
     ).toBeGreaterThan(0)
-    expect(getMockResponse<{ ok: boolean }>('/api/v1/admin/suppliers', { method: 'POST' }).ok).toBe(true)
+    expect(getMockResponse<{ ok: boolean }>('/api/v1/admin/suppliers/sup-1/test', { method: 'POST' }).ok).toBe(true)
   })
 
   it('applies models.dev imports to the mock catalog idempotently', () => {
     const before = getMockResponse<{ items: unknown[] }>('/api/v1/admin/models').items.length
-    const first = getMockResponse<{ importedModelCount: number }>('/api/v1/admin/models/models-dev/import', { method: 'POST' })
-    const second = getMockResponse<{ importedModelCount: number }>('/api/v1/admin/models/models-dev/import', { method: 'POST' })
+    const first = getMockResponse<{ message: string }>('/api/v1/admin/models/models-dev/import', { method: 'POST' })
+    const second = getMockResponse<{ message: string }>('/api/v1/admin/models/models-dev/import', { method: 'POST' })
     const after = getMockResponse<{ items: unknown[] }>('/api/v1/admin/models').items.length
-    expect(first.importedModelCount).toBe(12)
-    expect(second.importedModelCount).toBe(0)
-    expect(after).toBe(before + 12)
+    expect(first.message).toContain('5 models')
+    expect(second.message).toContain('0 models')
+    expect(after).toBe(before + 5)
   })
 })

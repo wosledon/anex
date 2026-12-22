@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -239,15 +240,47 @@ public sealed record UpdatePersonalSupplierRequest(
 
 public sealed record ModelsDevImportPreviewRequest(
     [property: JsonPropertyName("sourceUrl")] string? SourceUrl = null,
-    [property: JsonPropertyName("supplierNames")] IReadOnlyList<string>? SupplierNames = null);
+    [property: JsonPropertyName("supplierNames")] IReadOnlyList<string>? SupplierNames = null,
+    [property: JsonPropertyName("modelSearch")] string? ModelSearch = null,
+    [property: JsonPropertyName("page")] int Page = 1,
+    [property: JsonPropertyName("pageSize")] int PageSize = 50);
+
+public sealed record ModelsDevSupplierPreview(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("apiEndpoint")] string? ApiEndpoint,
+    [property: JsonPropertyName("documentationUrl")] string? DocumentationUrl,
+    [property: JsonPropertyName("modelCount")] int ModelCount,
+    [property: JsonPropertyName("alreadyConfigured")] bool AlreadyConfigured,
+    [property: JsonPropertyName("existingSupplierId")] string? ExistingSupplierId = null);
+
+public sealed record ModelsDevModelPreview(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("description")] string? Description,
+    [property: JsonPropertyName("protocol")] ModelProtocol Protocol,
+    [property: JsonPropertyName("contextLength")] int ContextLength,
+    [property: JsonPropertyName("maxOutputTokens")] int MaxOutputTokens,
+    [property: JsonPropertyName("inputPrice")] decimal InputPrice,
+    [property: JsonPropertyName("outputPrice")] decimal OutputPrice,
+    [property: JsonPropertyName("currency")] string Currency,
+    [property: JsonPropertyName("capabilities")] IReadOnlyList<string> Capabilities,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("alreadyConfigured")] bool AlreadyConfigured,
+    [property: JsonPropertyName("supported")] bool Supported = true);
 
 public sealed record ModelsDevImportPreview(
     [property: JsonPropertyName("previewId")] string PreviewId,
     [property: JsonPropertyName("newSupplierCount")] int NewSupplierCount,
     [property: JsonPropertyName("newModelCount")] int NewModelCount,
     [property: JsonPropertyName("updatedPriceCount")] int UpdatedPriceCount,
-    [property: JsonPropertyName("warnings")] IReadOnlyList<string> Warnings);
+    [property: JsonPropertyName("warnings")] IReadOnlyList<string> Warnings,
+    [property: JsonPropertyName("suppliers")] IReadOnlyList<ModelsDevSupplierPreview>? Suppliers = null,
+    [property: JsonPropertyName("models")] IReadOnlyList<ModelsDevModelPreview>? Models = null,
+    [property: JsonPropertyName("totalModelCount")] int TotalModelCount = 0);
 
 public sealed record ModelsDevImportRequest(
     [property: JsonPropertyName("previewId")] string PreviewId,
-    [property: JsonPropertyName("preserveCustomOverrides")] bool PreserveCustomOverrides = true);
+    [property: JsonPropertyName("preserveCustomOverrides")] bool PreserveCustomOverrides = true,
+    [property: JsonPropertyName("supplierNames")] IReadOnlyList<string>? SupplierNames = null,
+    [property: JsonPropertyName("modelIds")] IReadOnlyList<string>? ModelIds = null);

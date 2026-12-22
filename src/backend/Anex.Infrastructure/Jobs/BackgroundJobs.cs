@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for models.dev supplier and model selection (2026-12-22).
 
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -212,7 +213,7 @@ public sealed class ModelsDevSyncJob(IModelsDevCatalog catalog, IAuditWriter aud
 {
     public async Task ExecuteAsync(CancellationToken cancellationToken = default)
     {
-        var preview = await catalog.PreviewAsync(null, null, cancellationToken);
+        var preview = await catalog.PreviewAsync(new Anex.Contracts.Catalog.ModelsDevImportPreviewRequest(), cancellationToken);
         var result = await catalog.ImportAsync(new Anex.Contracts.Catalog.ModelsDevImportRequest(preview.PreviewId, true), cancellationToken);
         await auditWriter.WriteAsync("models-dev.sync", "ModelCatalog", preview.PreviewId, result.Status, Guid.NewGuid().ToString(),
             category: "Configuration");
