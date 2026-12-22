@@ -238,7 +238,7 @@ public sealed class PersistenceTests
         Assert.All(primaryKeys, definition => Assert.Contains("PRIMARY KEY (\"Id\", \"OccurredAt\")", definition, StringComparison.OrdinalIgnoreCase));
         command.CommandText = "SELECT COUNT(*) FROM pg_indexes WHERE indexname IN ('ix_usageevents_payload_fulltext','ix_auditlogs_metadata_fulltext');";
         Assert.Equal(2L, Convert.ToInt64(await command.ExecuteScalarAsync()));
-        command.CommandText = "SELECT COUNT(*) FROM pg_indexes WHERE indexname='ix_models_supplierid_code' AND indexdef LIKE '%UNIQUE%';";
+        command.CommandText = "SELECT COUNT(*) FROM pg_indexes WHERE lower(indexname)='ix_models_supplierid_code' AND indexdef LIKE '%UNIQUE%';";
         Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
         command.CommandText = "SELECT COUNT(*) FROM pg_trigger WHERE tgname IN ('TR_RefreshTokens_RowVersion','TR_AuthorizationRequests_RowVersion','TR_QuotaUsages_RowVersion');";
         Assert.Equal(3L, Convert.ToInt64(await command.ExecuteScalarAsync()));
