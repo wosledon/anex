@@ -46,6 +46,7 @@ export function WorkloadsPage() {
   const [owner, setOwner] = useState('')
   const [organization, setOrganization] = useState('')
   const [quota, setQuota] = useState(200000)
+  const [auth, setAuth] = useState('mtls')
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<WorkloadResponse>(
     queryKeys.admin('workloads'),
@@ -136,8 +137,8 @@ export function WorkloadsPage() {
               variant="contained"
               loading={mutation.isPending}
               onClick={async () => {
-                await mutation.mutateAsync(workloadRequest({ name, owner, organization, quota }))
-                showSnackbar(t('Workload identity created with mTLS.'))
+                await mutation.mutateAsync(workloadRequest({ name, owner, organization, quota, auth }))
+                showSnackbar(t('Workload identity created with {auth}.', { auth: t(auth === 'mtls' ? 'mTLS' : auth === 'signed' ? 'signed requests' : 'short-lived tokens') }))
                 setOpen(false)
               }}
             >
@@ -165,8 +166,8 @@ export function WorkloadsPage() {
           />
           <AppSelect
             label={t('Authentication')}
-            value="mtls"
-            onChange={() => undefined}
+            value={auth}
+            onChange={(event) => setAuth(event.target.value)}
             options={[
               { value: 'mtls', label: t('mTLS certificate') },
               { value: 'signed', label: t('Signed request') },

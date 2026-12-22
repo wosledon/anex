@@ -36,7 +36,7 @@ import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNone
 import LogoutIcon from '@mui/icons-material/Logout'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { useAuth } from '../auth'
-import { can } from '../permissions'
+import { canAny } from '../permissions'
 import { adminNavigation, employeeNavigation, findNavigationItem, type NavItem } from '../navigation'
 import { useRealtime } from '../realtime'
 import { AppButton } from '../../components/ui/AppButton'
@@ -89,7 +89,7 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
   const { t } = useI18n()
   const location = useLocation()
   const [open, setOpen] = useState(item.children?.some((child) => location.pathname === child.path) ?? false)
-  if (item.permission && !can(user, item.permission)) return null
+  if (item.permission && !canAny(user, Array.isArray(item.permission) ? item.permission : [item.permission])) return null
   const active = item.end
     ? location.pathname === item.path
     : location.pathname === item.path || Boolean(item.children?.some((child) => location.pathname === child.path))

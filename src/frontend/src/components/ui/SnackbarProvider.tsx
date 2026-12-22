@@ -47,8 +47,12 @@ export function SnackbarProvider({ children }: { children: ReactNode }) {
   )
 }
 
+export function useOptionalSnackbar() {
+  return useContext(SnackbarContext)
+}
+
 export function useSnackbar() {
-  const context = useContext(SnackbarContext)
+  const context = useOptionalSnackbar()
   if (!context) throw new Error('useSnackbar must be used within SnackbarProvider')
   return context
 }

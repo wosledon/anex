@@ -38,7 +38,7 @@ export type NavItem = {
   label: string
   path: string
   icon?: typeof DashboardOutlinedIcon
-  permission?: Permission
+  permission?: Permission | Permission[]
   end?: boolean
   children?: NavItem[]
 }
@@ -49,19 +49,27 @@ export const adminNavigation: NavSection[] = [
   {
     label: 'Workbench',
     items: [
-      { label: 'Overview', path: '/admin', icon: DashboardOutlinedIcon, permission: 'overview:read', end: true },
-      { label: 'Call analysis', path: '/admin/calls', icon: InsightsOutlinedIcon, permission: 'calls:read' },
+      {
+        label: 'Overview',
+        path: '/admin',
+        icon: DashboardOutlinedIcon,
+        permission: 'overview:read',
+        children: [
+          { label: 'Overview', path: '/admin', icon: DashboardOutlinedIcon, permission: 'overview:read', end: true },
+          { label: 'Call analysis', path: '/admin/calls', icon: InsightsOutlinedIcon, permission: 'calls:read' },
+        ],
+      },
       {
         label: 'Suppliers & models',
         path: '/admin/suppliers',
         icon: HubOutlinedIcon,
-        permission: 'models:manage',
+        permission: ['suppliers:manage', 'suppliers:read'],
       },
       {
         label: 'Routing & reliability',
         path: '/admin/routing',
         icon: AccountTreeOutlinedIcon,
-        permission: 'routing:manage',
+        permission: ['routing:manage', 'routing:read'],
       },
       {
         label: 'Organizations & users',
@@ -88,14 +96,6 @@ export const adminNavigation: NavSection[] = [
             icon: MonitorHeartOutlinedIcon,
             permission: 'organizations:manage',
           },
-        ],
-      },
-      {
-        label: 'Permissions & access',
-        path: '/admin/permissions',
-        icon: AdminPanelSettingsOutlinedIcon,
-        permission: 'permissions:manage',
-        children: [
           {
             label: 'Permissions',
             path: '/admin/permissions',

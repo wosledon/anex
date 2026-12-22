@@ -32,6 +32,7 @@ import type {
   PersonalSupplierView,
   QuotaView,
   ResourceView,
+  RouteConditionView,
   RouteGraphView,
   SecurityEventView,
   SettingsView,
@@ -531,6 +532,14 @@ function mapAsset(value: AssetWire): AssetView {
   }
 }
 
+function routeConditionKind(value: string): RouteConditionView['kind'] {
+  const normalized = value.toLowerCase()
+  if (normalized === 'requesttag') return 'requestTag'
+  if (normalized === 'modelversion') return 'modelVersion'
+  if (normalized === 'sessionaffinity') return 'sessionAffinity'
+  return 'organization'
+}
+
 function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
   const routes = items<RouteWire>(payload)
   const nodes: RouteGraphView['nodes'] = [
@@ -562,6 +571,8 @@ function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
         modelId: node.modelId ?? undefined,
         supplierId: node.supplierId ?? undefined,
         strategy: node.strategy == null ? undefined : String(node.strategy),
+        priority: node.priority == null ? undefined : numeric(node.priority),
+        configuration: node.configuration ?? undefined,
       })
     }
     for (const edge of route.edges) {
@@ -571,9 +582,18 @@ function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
         source: edge.fromNodeId,
         target: edge.toNodeId,
         weight: rawWeight == null ? undefined : rawWeight <= 1 ? rawWeight * 100 : rawWeight,
+        storedWeight: rawWeight == null ? undefined : rawWeight,
         priority: edge.priority == null ? undefined : numeric(edge.priority),
         failover: numeric(edge.failoverOrder) > 0,
+        failoverOrder: edge.failoverOrder == null ? undefined : numeric(edge.failoverOrder),
         condition: edge.conditions?.[0]?.description ?? undefined,
+        conditions: edge.conditions?.map((condition) => ({
+          kind: routeConditionKind(String(condition.kind)),
+          operator: condition.operator,
+          field: condition.field,
+          value: condition.value,
+          description: condition.description ?? undefined,
+        })),
       })
     }
     const entry = route.nodes.find((node) => String(node.kind) === 'modelEntry')
@@ -584,6 +604,7 @@ function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
   const failed = calls.filter((call) => call.status.toLowerCase() !== 'succeeded').length
   return {
     routeId: routes[0]?.id,
+    name: routes[0]?.name,
     nodes,
     edges,
     version: `v${Math.max(0, ...routes.map((route) => numeric(route.version)))}`,
@@ -600,7 +621,15 @@ function mapRouteGraph(payload: unknown, calls: CallWire[]): RouteGraphView {
       connectionTimeout: numeric(reliability?.connectTimeoutMilliseconds) / 1000,
       firstTokenTimeout: numeric(reliability?.firstTokenTimeoutMilliseconds) / 1000,
       circuitBreaker: numeric(reliability?.circuitBreakerErrorRate) * 100,
+      circuitBreakerMinimumSamples: numeric(reliability?.circuitBreakerMinimumSamples, 20),
+      idleTimeout: numeric(reliability?.idleTimeoutMilliseconds) / 1000,
+      totalTimeout: numeric(reliability?.totalTimeoutMilliseconds) / 1000,
+      healthCheckInterval: numeric(reliability?.healthCheckIntervalSeconds),
+      removeUnhealthyUpstreams: boolean(reliability?.removeUnhealthyUpstreams, true),
+      maxConcurrentRequests: numeric(reliability?.maxConcurrentRequests, 100),
+      queueCapacity: numeric(reliability?.queueCapacity, 100),
       degradation: reliability?.degradationOrder.join(' → ') || 'explicit error',
+      degradationOrder: reliability?.degradationOrder ?? ['explicit error'],
     },
   }
 }
@@ -642,7 +671,8 @@ function trendFromCalls(calls: CallWire[], from: Date, to: Date, range: string |
     : date.toLocaleDateString('en-GB', { month: 'short', day: '2-digit' })
   const buckets = new Map<string, { label: string; requests: number; durations: number[]; firstTokenTotal: number; firstTokenCount: number; cost: number }>()
   const cursor = new Date(start)
-  while (cursor <= to && buckets.size < 31) {
+  const bucketLimit = hourly ? 31 : range === '30d' ? 30 : 7
+  while (cursor <= to && buckets.size < bucketLimit) {
     buckets.set(keyFor(cursor), { label: labelFor(cursor), requests: 0, durations: [], firstTokenTotal: 0, firstTokenCount: 0, cost: 0 })
     if (hourly) cursor.setHours(cursor.getHours() + 1)
     else cursor.setDate(cursor.getDate() + 1)
@@ -678,7 +708,9 @@ async function adaptOverview(payload: unknown, request: RawRequest, path: string
   await ensureReferences(request)
   const url = new URL(path, 'https://anex.internal')
   const range = url.searchParams.get('range')
-  const to = new Date()
+  const requestedTo = url.searchParams.get('to')
+  const parsedTo = requestedTo ? new Date(requestedTo) : new Date()
+  const to = Number.isNaN(parsedTo.getTime()) ? new Date() : parsedTo
   const from = new Date(to)
   if (url.searchParams.has('from')) from.setTime(Date.parse(url.searchParams.get('from') ?? ''))
   else if (range === 'today') from.setHours(0, 0, 0, 0)
@@ -1164,8 +1196,20 @@ function mapSettings(payload: unknown): SettingsView {
   const security = record(root.security)
   const retention = record(security.retention)
   const notifications = record(root.notifications)
+  const keyManagement = record(root.keyManagement)
+  const observability = record(root.observability)
+  const channelLabels: Record<string, string> = {
+    email: 'Email',
+    webhook: 'Webhook',
+    slack: 'Slack',
+    teams: 'Teams',
+    feishu: 'Feishu',
+    weCom: 'WeCom',
+  }
   return {
     environment: runtime.operatingMode === 'normal' ? l('Production') : text(runtime.operatingMode, l('Production')),
+    operatingMode: text(runtime.operatingMode, 'normal'),
+    internalBaseUrl: text(runtime.internalBaseUrl, ''),
     logLevel: text(runtime.logLevel, l('Information')),
     debugMode: boolean(runtime.debugMode),
     syncSource: text(sync.source, l('HR Directory API')),
@@ -1177,8 +1221,14 @@ function mapSettings(payload: unknown): SettingsView {
     auditRetentionDays: numeric(retention.auditRetentionDays, 365),
     accessTokenMinutes: numeric(security.accessTokenMinutes, 15),
     refreshTokenHours: numeric(security.refreshTokenHours, 8),
-    vaultEnabled: boolean(record(root.keyManagement).enabled),
-    notificationChannels: list<{ type: string }>(notifications.channels).map((channel) => channel.type),
+    vaultEnabled: boolean(keyManagement.enabled),
+    credentialReferencePrefix: text(keyManagement.credentialReference, ''),
+    notificationChannels: list<{ type: string }>(notifications.channels).map(
+      (channel) => channelLabels[channel.type] ?? channel.type,
+    ),
+    defaultRecipientEmployeeIds: list<string>(notifications.defaultRecipientEmployeeIds).map(String),
+    observabilityEnabled: boolean(observability.enabled),
+    otlpEndpoint: text(observability.otlpEndpoint, '') || null,
   }
 }
 

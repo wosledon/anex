@@ -11,7 +11,7 @@
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
-import { useForm, Controller } from 'react-hook-form'
+import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
@@ -32,13 +32,40 @@ import { settingsRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type { SettingsView } from '../../shared/api/view-models'
 
+type ExtraSettingsValues = {
+  internalBaseUrl: string
+  debugMode: boolean
+  notificationChannels: string[]
+  recipients: string
+  vaultEnabled: boolean
+  credentialReferencePrefix: string
+}
+
+const emptySettings: SettingsFormValues = {
+  environment: 'Production',
+  logLevel: 'Information',
+  syncSource: 'HR Directory API',
+  syncFrequency: 'Daily',
+  promptRetention: 'none',
+  securityRetentionDays: 30,
+  auditRetentionDays: 365,
+  accessTokenMinutes: 15,
+  refreshTokenHours: 8,
+}
+
+const emptyExtraSettings: ExtraSettingsValues = {
+  internalBaseUrl: import.meta.env.VITE_API_BASE_URL ?? '',
+  debugMode: false,
+  notificationChannels: ['Email', 'Webhook'],
+  recipients: '',
+  vaultEnabled: false,
+  credentialReferencePrefix: '',
+}
+
 export function SettingsPage() {
   const { t } = useI18n()
 
   const [tab, setTab] = useState('general')
-  const [debug, setDebug] = useState(false)
-  const [vault, setVault] = useState(false)
-  const [channels, setChannels] = useState<string[]>(['Email', 'Webhook'])
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<SettingsView>(
     queryKeys.admin('settings'),
@@ -49,8 +76,23 @@ export function SettingsPage() {
     method: 'PUT',
     invalidate: [queryKeys.admin('settings')],
   })
+  const extras = useForm<ExtraSettingsValues>({
+    defaultValues: emptyExtraSettings,
+    values: data
+      ? {
+          internalBaseUrl: data.internalBaseUrl,
+          debugMode: data.debugMode,
+          notificationChannels: data.notificationChannels,
+          recipients: data.defaultRecipientEmployeeIds.join(', '),
+          vaultEnabled: data.vaultEnabled,
+          credentialReferencePrefix: data.credentialReferencePrefix,
+        }
+      : undefined,
+  })
+  const vaultEnabled = useWatch({ control: extras.control, name: 'vaultEnabled' })
   const form = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
+    defaultValues: emptySettings,
     values: data
       ? {
           environment: data.environment,
@@ -81,7 +123,17 @@ export function SettingsPage() {
             variant="contained"
             loading={save.isPending}
             onClick={form.handleSubmit(async (values) => {
-              await save.mutateAsync(settingsRequest(values))
+              const extraValues = extras.getValues()
+              await save.mutateAsync(
+                settingsRequest(values, {
+                  internalBaseUrl: extraValues.internalBaseUrl,
+                  debugMode: extraValues.debugMode,
+                  notificationChannels: extraValues.notificationChannels,
+                  defaultRecipientEmployeeIds: extraValues.recipients.split(',').map((value) => value.trim()).filter(Boolean),
+                  vaultEnabled: extraValues.vaultEnabled,
+                  credentialReference: extraValues.credentialReferencePrefix,
+                }),
+              )
               showSnackbar(t('System settings saved.'))
             })}
           >
@@ -104,16 +156,11 @@ export function SettingsPage() {
       {tab === 'general' ? (
         <Panel title={t('Runtime environment')} bodySx={{ p: 2.5 }}>
           <Stack spacing={2.5} sx={{ maxWidth: 720 }}>
-            <Controller
-              name="environment"
-              control={form.control}
-              render={({ field }) => (
-                <AppSelect
-                  {...field}
-                  label={t('Environment')}
-                  options={['Production', 'Staging', 'Development'].map((value) => ({ value, label: value }))}
-                />
-              )}
+            <AppTextField
+              label={t('Environment')}
+              value={data.environment}
+              disabled
+              helperText={t('Environment is configured at deployment.')}
             />
             <Controller
               name="logLevel"
@@ -129,8 +176,16 @@ export function SettingsPage() {
                 />
               )}
             />
-            <AppTextField label={t('Internal gateway address')} defaultValue="https://anex.corp.example" />
-            <AppSwitch checked={debug} onChange={setDebug} label={t('Debug mode')} />
+            <Controller
+              name="internalBaseUrl"
+              control={extras.control}
+              render={({ field }) => <AppTextField {...field} label={t('Internal gateway address')} />}
+            />
+            <Controller
+              name="debugMode"
+              control={extras.control}
+              render={({ field }) => <AppSwitch checked={field.value} onChange={field.onChange} label={t('Debug mode')} />}
+            />
             <Typography variant="body2" color="text.secondary">
               {t('External telemetry is optional and off by default. Basic Serilog logging remains enabled.')}
             </Typography>
@@ -241,18 +296,31 @@ export function SettingsPage() {
       {tab === 'notifications' ? (
         <Panel title={t('Default notification channels')} bodySx={{ p: 2.5 }}>
           <Stack spacing={2.5} sx={{ maxWidth: 720 }}>
-            <AppCheckboxGroup
-              label={t('Channels')}
-              value={channels}
-              onChange={setChannels}
-              options={['Email', 'Webhook', 'Slack', 'Teams', 'Feishu', 'WeCom'].map((value) => ({
-                value,
-                label: value,
-              }))}
+            <Controller
+              name="notificationChannels"
+              control={extras.control}
+              render={({ field }) => (
+                <AppCheckboxGroup
+                  label={t('Channels')}
+                  value={field.value}
+                  onChange={field.onChange}
+                  options={['Email', 'Webhook', 'Slack', 'Teams', 'Feishu', 'WeCom'].map((value) => ({
+                    value,
+                    label: value,
+                  }))}
+                />
+              )}
             />
-            <AppTextField
-              label={t('Default recipients')}
-              defaultValue="Platform operations, Security, Organization owners"
+            <Controller
+              name="recipients"
+              control={extras.control}
+              render={({ field }) => (
+                <AppTextField
+                  {...field}
+                  label={t('Default recipient employee IDs')}
+                  helperText={t('Comma-separated employee IDs. Channel secrets are injected at deployment.')}
+                />
+              )}
             />
             <Typography variant="body2" color="text.secondary">
               {t('Connection secrets are injected at deployment and never returned to the browser.')}
@@ -263,8 +331,20 @@ export function SettingsPage() {
       {tab === 'secrets' ? (
         <Panel title={t('Secret management')} bodySx={{ p: 2.5 }}>
           <Stack spacing={2.5} sx={{ maxWidth: 720 }}>
-            <AppSwitch checked={vault} onChange={setVault} label={t('Use external Vault / KMS adapter')} />
-            <AppTextField label={t('Credential reference prefix')} defaultValue="anex://production" disabled={!vault} />
+            <Controller
+              name="vaultEnabled"
+              control={extras.control}
+              render={({ field }) => (
+                <AppSwitch checked={field.value} onChange={field.onChange} label={t('Use external Vault / KMS adapter')} />
+              )}
+            />
+            <Controller
+              name="credentialReferencePrefix"
+              control={extras.control}
+              render={({ field }) => (
+                <AppTextField {...field} label={t('Credential reference prefix')} disabled={!vaultEnabled} />
+              )}
+            />
             <Typography variant="body2" color="text.secondary">
               {t(
                 'Vault and KMS are optional adapters. Minimal deployment uses ASP.NET Core Data Protection and system credential storage.',

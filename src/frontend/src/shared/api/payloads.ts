@@ -10,6 +10,7 @@
 // limitations under the License.
 
 import type { components } from '../api-schema'
+import type { DagEdge, DagNode, RouteGraphView } from './view-models'
 import type {
   AlertRuleFormValues,
   BudgetFormValues,
@@ -225,6 +226,75 @@ export function routePublishRequest(expectedVersion: number): Schema['PublishRou
   return { expectedVersion, confirmationToken: 'console-confirmed', releaseNotes: 'Published from Anex route editor' }
 }
 
+export function routeDefinitionRequest(input: {
+  name: string
+  version: number
+  nodes: DagNode[]
+  edges: DagEdge[]
+  reliability: RouteGraphView['reliability']
+}): Schema['SaveRouteDefinitionRequest'] {
+  const strategy = (value?: string) =>
+    enumString<Schema['RouteStrategy']>(
+      value === 'lowest-cost'
+        ? 'lowestCost'
+        : value === 'lowest-latency'
+          ? 'lowestLatency'
+          : value === 'weighted'
+            ? 'weighted'
+            : value === 'affinity'
+              ? 'affinity'
+              : 'priority',
+    )
+  return {
+    name: input.name,
+    expectedVersion: input.version,
+    nodes: input.nodes
+      .filter((node) => node.kind !== 'gateway')
+      .map((node) => ({
+        id: node.id,
+        kind: enumString<Schema['RouteNodeKind']>(node.kind === 'model' ? 'modelEntry' : node.kind),
+        name: node.label,
+        modelId: node.modelId ?? null,
+        supplierId: node.supplierId ?? null,
+        strategy: node.kind === 'strategy' ? strategy(node.strategy) : null,
+        priority: node.priority ?? null,
+        position: null,
+        configuration: node.configuration ?? null,
+      })),
+    edges: input.edges
+      .filter((edge) => edge.source !== 'gateway' && edge.target !== 'gateway')
+      .map((edge) => ({
+        id: edge.id,
+        fromNodeId: edge.source,
+        toNodeId: edge.target,
+        weight: edge.storedWeight ?? edge.weight ?? 1,
+        priority: edge.priority ?? 0,
+        failoverOrder: edge.failoverOrder ?? (edge.failover ? edge.priority ?? 1 : 0),
+        conditions: edge.conditions?.map((condition) => ({
+          kind: enumString<Schema['RouteConditionKind']>(condition.kind),
+          operator: condition.operator,
+          field: condition.field,
+          value: condition.value,
+          description: condition.description ?? null,
+        })) ?? null,
+      })),
+    reliability: {
+      maxRetries: input.reliability.retries,
+      connectTimeoutMilliseconds: Math.round(input.reliability.connectionTimeout * 1000),
+      firstTokenTimeoutMilliseconds: Math.round(input.reliability.firstTokenTimeout * 1000),
+      idleTimeoutMilliseconds: Math.round(input.reliability.idleTimeout * 1000),
+      totalTimeoutMilliseconds: Math.round(input.reliability.totalTimeout * 1000),
+      circuitBreakerErrorRate: input.reliability.circuitBreaker / 100,
+      circuitBreakerMinimumSamples: input.reliability.circuitBreakerMinimumSamples,
+      healthCheckIntervalSeconds: input.reliability.healthCheckInterval,
+      removeUnhealthyUpstreams: input.reliability.removeUnhealthyUpstreams,
+      maxConcurrentRequests: input.reliability.maxConcurrentRequests,
+      queueCapacity: input.reliability.queueCapacity,
+      degradationOrder: input.reliability.degradationOrder,
+    },
+  }
+}
+
 export function routeSimulationRequest(
   values: SimulateRouteFormValues,
   routeDefinitionId: string,
@@ -242,13 +312,26 @@ export function routeSimulationRequest(
   return { routeDefinitionId, modelId, orgNodeId: organizationId, requestTags, sessionId: null, modelVersion: null }
 }
 
-export function settingsRequest(values: SettingsFormValues): Schema['UpdateSystemSettingsRequest'] {
+export function settingsRequest(
+  values: SettingsFormValues,
+  overrides?: {
+    zeroDataRetentionPrecedence?: boolean
+    internalBaseUrl?: string
+    debugMode?: boolean
+    notificationChannels?: string[]
+    defaultRecipientEmployeeIds?: string[]
+    vaultEnabled?: boolean
+    credentialReference?: string
+    observabilityEnabled?: boolean
+    otlpEndpoint?: string | null
+  },
+): Schema['UpdateSystemSettingsRequest'] {
   return {
     runtime: {
-      internalBaseUrl: import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:5022',
+      internalBaseUrl: overrides?.internalBaseUrl ?? import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:5022',
       logLevel: values.logLevel,
       featureFlags: {},
-      debugMode: false,
+      debugMode: overrides?.debugMode ?? false,
       operatingMode: enumString('normal'),
     },
     organizationSync: {
@@ -269,16 +352,35 @@ export function settingsRequest(values: SettingsFormValues): Schema['UpdateSyste
         securityContextRetentionDays: values.securityRetentionDays,
         auditRetentionDays: values.auditRetentionDays,
         resourceContentRetentionDays: null,
-        zeroDataRetentionPrecedence: true,
+        zeroDataRetentionPrecedence: overrides?.zeroDataRetentionPrecedence ?? true,
         legalHoldPrecedence: true,
       },
       accessTokenMinutes: values.accessTokenMinutes,
       refreshTokenHours: values.refreshTokenHours,
       defaultClassification: enumString('internal'),
     },
-    notifications: { channels: [], defaultRecipientEmployeeIds: [] },
-    observability: { enabled: false, otlpEndpoint: null, metricPushIntervalSeconds: 5 },
-    keyManagement: { provider: 'none', enabled: false, credentialReference: null, accessPolicy: null },
+    notifications: {
+      channels: (overrides?.notificationChannels ?? []).map((channel) => ({
+        type: enumString<Schema['NotificationChannelType']>(
+          channel === 'WeCom' ? 'weCom' : channel.toLowerCase(),
+        ),
+        enabled: true,
+        configurationReference: 'deployment-secret',
+        recipientEmployeeIds: overrides?.defaultRecipientEmployeeIds ?? [],
+      })),
+      defaultRecipientEmployeeIds: overrides?.defaultRecipientEmployeeIds ?? [],
+    },
+    observability: {
+      enabled: overrides?.observabilityEnabled ?? false,
+      otlpEndpoint: overrides?.otlpEndpoint ?? null,
+      metricPushIntervalSeconds: 5,
+    },
+    keyManagement: {
+      provider: overrides?.vaultEnabled ? 'external' : 'none',
+      enabled: overrides?.vaultEnabled ?? false,
+      credentialReference: overrides?.vaultEnabled ? overrides?.credentialReference ?? null : null,
+      accessPolicy: null,
+    },
     defaultCurrency: 'CNY',
     expectedVersion: 0,
   }
@@ -304,20 +406,24 @@ export function configRollbackRequest(releaseId: string, targetVersion: number):
 
 export function securityPolicyRequest(input: {
   name: string
+  type?: string
   classification?: string
   zeroDataRetention?: boolean
+  allowedSupplierIds?: string[]
+  blockedSupplierIds?: string[]
 }): Schema['CreateSecurityPolicyRequest'] {
+  const type = input.type ?? 'content'
   return {
     name: input.name,
     orgNodeIds: [],
     classification: enumString(input.classification ?? 'internal'),
-    allowedSupplierIds: [],
-    blockedSupplierIds: [],
-    contentInspectionEnabled: true,
-    promptInjectionProtectionEnabled: true,
-    sensitiveDataDetectionEnabled: true,
-    toolCallControlEnabled: true,
-    outputComplianceEnabled: true,
+    allowedSupplierIds: input.allowedSupplierIds ?? [],
+    blockedSupplierIds: input.blockedSupplierIds ?? [],
+    contentInspectionEnabled: type === 'content',
+    promptInjectionProtectionEnabled: type === 'injection',
+    sensitiveDataDetectionEnabled: type === 'content',
+    toolCallControlEnabled: type === 'tool-control',
+    outputComplianceEnabled: type === 'output-compliance',
     zeroDataRetention: input.zeroDataRetention ?? false,
     rules: [],
   }
@@ -361,13 +467,18 @@ export function workloadRequest(input: {
   owner: string
   organization: string
   quota: number
+  auth?: string
 }): Schema['CreateWorkloadIdentityRequest'] {
   return {
     name: input.name,
     ownerEmployeeId: input.owner,
     orgNodeId: input.organization,
     costAttributionNodeId: input.organization,
-    authenticationMethods: [enumString('mutualTls')],
+    authenticationMethods: [
+      enumString<Schema['WorkloadAuthenticationMethod']>(
+        input.auth === 'signed' ? 'signedRequest' : input.auth === 'token' ? 'shortLivedToken' : 'mutualTls',
+      ),
+    ],
     certificateThumbprints: [],
     quotaId: null,
   }
@@ -380,6 +491,8 @@ export function resourceRequest(input: {
   version: string
   description: string
   kind: string
+  status?: string
+  configuration?: Record<string, string>
 }): Schema['CreateResourceRequest'] {
   const type = input.kind === 'mcp' ? 'mcpServer' : input.kind
   return {
@@ -391,8 +504,8 @@ export function resourceRequest(input: {
     description: input.description,
     content: null,
     contentHash: null,
-    configuration: null,
-    status: enumString('draft'),
+    configuration: input.configuration ?? null,
+    status: enumString(input.status ?? 'draft'),
   }
 }
 
@@ -419,4 +532,17 @@ export function rateLimitRequest(input: {
 
 export function modelTestRequest(model: string, prompt: string) {
   return { model, messages: [{ role: 'user', content: prompt }], stream: false }
+}
+
+export function portalTestRequest(protocol: string, model: string, prompt: string) {
+  if (protocol === 'responses') {
+    return { path: '/v1/responses', body: { model, input: prompt, stream: false } }
+  }
+  if (protocol === 'anthropic') {
+    return {
+      path: '/v1/messages',
+      body: { model, max_tokens: 1024, messages: [{ role: 'user', content: prompt }], stream: false },
+    }
+  }
+  return { path: '/v1/chat/completions', body: modelTestRequest(model, prompt) }
 }

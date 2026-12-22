@@ -15,7 +15,7 @@ import { ConsoleLayout } from './shared/components/ConsoleLayout'
 import { LoginPage } from './shared/components/LoginPage'
 import { AuthCallbackPage, ForbiddenPage, NotFoundPage } from './shared/components/AuthPages'
 import { useAuth } from './shared/auth'
-import { can, type Permission } from './shared/permissions'
+import { canAny, type Permission } from './shared/permissions'
 import { OverviewPage } from './admin/pages/OverviewPage'
 import { CallsPage } from './admin/pages/CallsPage'
 import { SuppliersPage } from './admin/pages/SuppliersPage'
@@ -63,9 +63,9 @@ function RequireAuth({ children }: { children?: ReactNode }) {
   return user ? (children ?? <Outlet />) : <Navigate to="/login" replace state={{ from: location.pathname }} />
 }
 
-function PermissionRoute({ permission, children }: { permission: Permission; children?: ReactNode }) {
+function PermissionRoute({ permission, children }: { permission: Permission | Permission[]; children?: ReactNode }) {
   const { user } = useAuth()
-  return can(user, permission) ? (children ?? <Outlet />) : <ForbiddenPage />
+  return canAny(user, Array.isArray(permission) ? permission : [permission]) ? (children ?? <Outlet />) : <ForbiddenPage />
 }
 
 function Landing() {
@@ -129,7 +129,7 @@ export function AppRouter() {
         <Route
           path="/admin/suppliers"
           element={
-            <PermissionRoute permission="models:manage">
+            <PermissionRoute permission={['suppliers:manage', 'suppliers:read']}>
               <SuppliersPage />
             </PermissionRoute>
           }
@@ -138,7 +138,7 @@ export function AppRouter() {
         <Route
           path="/admin/routing"
           element={
-            <PermissionRoute permission="routing:manage">
+            <PermissionRoute permission={['routing:manage', 'routing:read']}>
               <RoutingPage />
             </PermissionRoute>
           }

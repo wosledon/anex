@@ -26,7 +26,7 @@ import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { number, percent } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
-import type { EmployeeModelView, PersonalRouteView, QueryPage } from '../../shared/api/view-models'
+import type { EmployeeModelView, PersonalRouteView, PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
 import { tokens } from '../../theme/tokens'
 import { modelTestRequest } from '../../shared/api/payloads'
 
@@ -40,6 +40,7 @@ export function ModelsPage() {
   const { showSnackbar } = useSnackbar()
   const models = useApiQuery<QueryPage<EmployeeModelView>>(queryKeys.employee('models'), '/api/v1/me/models')
   const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes')
+  const suppliers = useApiQuery<QueryPage<PersonalSupplierView>>(queryKeys.employee('suppliers'), '/api/v1/me/suppliers')
   const test = useApiMutation<ReturnType<typeof modelTestRequest>>({
     path: '/v1/chat/completions',
     method: 'POST',
@@ -88,7 +89,9 @@ export function ModelsPage() {
           {t('active personal routes')}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          {t('2 available suppliers')}
+          {t('{count} available suppliers', {
+            count: suppliers.data?.items.filter((supplier) => supplier.status === 'active').length ?? 0,
+          })}
         </Typography>
       </Stack>
       <FilterBar

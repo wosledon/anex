@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../shared/api/hooks', () => ({ useApiQuery: mocks.useApiQuery }))
 vi.mock('../../components/ui/SnackbarProvider', () => ({
   useSnackbar: () => ({ showSnackbar: mocks.showSnackbar }),
+  useOptionalSnackbar: () => ({ showSnackbar: mocks.showSnackbar }),
 }))
 vi.mock('@mui/x-charts/LineChart', () => ({
   LineChart: () => <div data-testid="line-chart" />,

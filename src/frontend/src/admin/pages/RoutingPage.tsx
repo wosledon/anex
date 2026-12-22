@@ -11,7 +11,7 @@
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
-import { useForm, Controller } from 'react-hook-form'
+import { useForm, Controller, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
@@ -32,20 +32,60 @@ import { queryKeys } from '../../shared/api/queryKeys'
 import { simulateRouteSchema, type SimulateRouteFormValues } from '../../shared/forms/schemas'
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
-import type { DagNode, OrganizationView, QueryPage, RouteGraphView } from '../../shared/api/view-models'
-import { routePublishRequest, routeSimulationRequest } from '../../shared/api/payloads'
+import { useAuth } from '../../shared/auth'
+import { can } from '../../shared/permissions'
+import type { DagNode, ModelView, OrganizationView, QueryPage, RouteGraphView, SupplierView } from '../../shared/api/view-models'
+import { routeDefinitionRequest, routePublishRequest, routeSimulationRequest } from '../../shared/api/payloads'
+type SavedRoute = { id: string; version: number; status: string }
+type RouteValidationResult = { valid: boolean; issues: Array<{ message: string }> }
+
+type NodeFormValues = {
+  kind: DagNode['kind']
+  label: string
+  subtitle: string
+  modelId: string
+  supplierId: string
+  strategy: string
+}
+
+const emptyNode: NodeFormValues = {
+  kind: 'model',
+  label: '',
+  subtitle: '',
+  modelId: '',
+  supplierId: '',
+  strategy: 'priority',
+}
+
+const emptyReliability: RouteGraphView['reliability'] = {
+  retries: 0,
+  connectionTimeout: 8,
+  firstTokenTimeout: 20,
+  circuitBreaker: 5,
+  circuitBreakerMinimumSamples: 20,
+  idleTimeout: 30,
+  totalTimeout: 120,
+  healthCheckInterval: 30,
+  removeUnhealthyUpstreams: true,
+  maxConcurrentRequests: 100,
+  queueCapacity: 100,
+  degradation: 'backup → cache → explicit error',
+  degradationOrder: ['backup', 'cache', 'explicit error'],
+}
 
 export function RoutingPage() {
   const { t } = useI18n()
+  const { user } = useAuth()
+  const canManage = can(user, 'routing:manage')
 
   const [nodes, setNodes] = useState<DagNode[]>([])
   const [edges, setEdges] = useState<RouteGraphView['edges']>([])
   const [selected, setSelected] = useState<DagNode | null>(null)
   const [addOpen, setAddOpen] = useState(false)
+  const [editOpen, setEditOpen] = useState(false)
   const [simulateOpen, setSimulateOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
   const [simulation, setSimulation] = useState<{ path: string[]; final: string; reason: string } | null>(null)
-  const [autoHealthCheck, setAutoHealthCheck] = useState(true)
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<RouteGraphView>(
     queryKeys.admin('routing'),
@@ -55,8 +95,19 @@ export function RoutingPage() {
     queryKeys.admin('organizations'),
     '/api/v1/admin/organizations',
   )
+  const catalogModels = useApiQuery<QueryPage<ModelView>>(queryKeys.admin('models'), '/api/v1/admin/models')
+  const catalogSuppliers = useApiQuery<QueryPage<SupplierView>>(queryKeys.admin('suppliers'), '/api/v1/admin/suppliers')
+  const save = useApiMutation<ReturnType<typeof routeDefinitionRequest>, SavedRoute>({
+    path: '/api/v1/admin/routing',
+    method: 'POST',
+    invalidate: [queryKeys.admin('routing')],
+  })
+  const validate = useApiMutation<{ id: string }, RouteValidationResult>({
+    path: (body) => `/api/v1/admin/routing/${body.id}/validate`,
+    method: 'POST',
+  })
   const publish = useApiMutation<ReturnType<typeof routePublishRequest> & { id: string }>({
-    path: (body) => `/api/v1/admin/routing/${(body as { id?: string }).id}/publish`,
+    path: (body) => `/api/v1/admin/routing/${body.id}/publish`,
     method: 'POST',
     invalidate: [queryKeys.admin('routing')],
   })
@@ -68,9 +119,13 @@ export function RoutingPage() {
     resolver: zodResolver(simulateRouteSchema),
     defaultValues: { model: 'aurora-4.1', organization: 'Platform Engineering', tags: 'core,region:cn-east' },
   })
-  const nodeForm = useForm<{ kind: DagNode['kind']; label: string; subtitle: string }>({
-    defaultValues: { kind: 'model', label: '', subtitle: '' },
-  })
+  const nodeForm = useForm<NodeFormValues>({ defaultValues: emptyNode })
+  const editForm = useForm<NodeFormValues>({ defaultValues: emptyNode })
+  const reliabilityForm = useForm<RouteGraphView['reliability']>({ defaultValues: emptyReliability, values: data?.reliability })
+  const nodeKind = useWatch({ control: nodeForm.control, name: 'kind' })
+  const nodeSupplierId = useWatch({ control: nodeForm.control, name: 'supplierId' })
+  const circuitBreaker = useWatch({ control: reliabilityForm.control, name: 'circuitBreaker' })
+  const degradation = useWatch({ control: reliabilityForm.control, name: 'degradation' })
   const issues = useMemo(
     () => validateDag(nodes.length ? nodes : (data?.nodes ?? []), edges.length ? edges : (data?.edges ?? [])),
     [nodes, edges, data],
@@ -78,8 +133,10 @@ export function RoutingPage() {
 
   const activeNodes = nodes.length ? nodes : (data?.nodes ?? [])
   const activeEdges = edges.length ? edges : (data?.edges ?? [])
+  const nodeModels = (supplierId?: string) =>
+    (catalogModels.data?.items ?? []).filter((model) => !supplierId || model.supplierId === supplierId)
 
-  const addNode = (values: { kind: DagNode['kind']; label: string; subtitle: string }) => {
+  const addNode = (values: NodeFormValues) => {
     const id = `${values.kind}-${activeNodes.length + 1}-${values.label.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`
     const node: DagNode = {
       id,
@@ -88,16 +145,81 @@ export function RoutingPage() {
       subtitle: values.subtitle,
       status: 'active',
       metric: 'new',
+      modelId: values.kind === 'strategy' ? undefined : values.modelId || undefined,
+      supplierId: values.kind === 'supplier' ? values.supplierId || undefined : undefined,
+      strategy: values.kind === 'strategy' ? values.strategy : undefined,
     }
+    const source =
+      selected?.id ??
+      (values.kind === 'model' ? undefined : activeNodes.find((item) => item.kind === 'strategy')?.id ?? activeNodes.find((item) => item.kind === 'model')?.id)
     setNodes([...activeNodes, node])
-    setEdges([...activeEdges, { id: `edge-${id}`, source: selected?.id ?? 'gateway', target: id, weight: 50 }])
+    if (source) {
+      setEdges([...activeEdges, { id: `edge-${id}`, source, target: id, weight: 50 }])
+    } else {
+      setEdges(activeEdges)
+    }
     setAddOpen(false)
-    nodeForm.reset()
+    nodeForm.reset(emptyNode)
     showSnackbar(
       t('{kind} node added. Review and validate before publishing.', {
         kind: `${values.kind[0].toUpperCase()}${values.kind.slice(1)}`,
       }),
     )
+  }
+
+  const openEditNode = () => {
+    if (!selected) return
+    editForm.reset({
+      kind: selected.kind,
+      label: selected.label,
+      subtitle: selected.subtitle ?? '',
+      modelId: selected.modelId ?? '',
+      supplierId: selected.supplierId ?? '',
+      strategy: selected.strategy ?? 'priority',
+    })
+    setEditOpen(true)
+  }
+
+  const updateNode = (values: NodeFormValues) => {
+    if (!selected) return
+    setNodes(
+      activeNodes.map((node) =>
+        node.id === selected.id
+          ? {
+              ...node,
+              label: values.label,
+              subtitle: values.subtitle,
+              modelId: values.kind === 'strategy' ? undefined : values.modelId || undefined,
+              supplierId: values.kind === 'supplier' ? values.supplierId || undefined : undefined,
+              strategy: values.kind === 'strategy' ? values.strategy : undefined,
+            }
+          : node,
+      ),
+    )
+    setEditOpen(false)
+    showSnackbar(t('Route node updated. Save the draft to persist it.'))
+  }
+
+  const persistDraft = async () => {
+    if (!data) throw new Error(t('No route draft is available to save.'))
+    const saved = await save.mutateAsync(
+      routeDefinitionRequest({
+        name: data.name ?? 'enterprise-route',
+        version: Number(data.version.replace('v', '')) || 0,
+        nodes: activeNodes,
+        edges: activeEdges,
+        reliability: reliabilityForm.getValues(),
+      }),
+    )
+    const result = await validate.mutateAsync({ id: saved.id })
+    if (!result.valid) {
+      showSnackbar(result.issues.map((issue) => issue.message).join(' '), 'error')
+      return null
+    }
+    setNodes([])
+    setEdges([])
+    void refetch()
+    return saved
   }
 
   return (
@@ -118,9 +240,11 @@ export function RoutingPage() {
         }
         actions={
           <>
-            <AppButton variant="outlined" onClick={() => setAddOpen(true)}>
-              {t('Add node')}
-            </AppButton>
+            {canManage ? (
+              <AppButton variant="outlined" onClick={() => setAddOpen(true)}>
+                {t('Add node')}
+              </AppButton>
+            ) : null}
             <AppButton
               variant="outlined"
               onClick={() => {
@@ -130,21 +254,44 @@ export function RoutingPage() {
             >
               {t('Simulate request')}
             </AppButton>
-            <AppButton
-              variant="outlined"
-              onClick={() => {
-                const result = validateDag(activeNodes, activeEdges)
-                showSnackbar(
-                  result.length ? result[0].message : 'Route graph is valid and ready to publish.',
-                  result.length ? 'error' : 'success',
-                )
-              }}
-            >
-              {t('Validate')}
-            </AppButton>
-            <AppButton variant="contained" onClick={() => setPublishOpen(true)}>
-              {t('Publish')}
-            </AppButton>
+            {canManage ? (
+              <>
+                <AppButton
+                  variant="outlined"
+                  loading={save.isPending || validate.isPending}
+                  onClick={() =>
+                    void persistDraft()
+                      .then((saved) => {
+                        if (saved) showSnackbar(t('Route draft saved and validated.'))
+                      })
+                      .catch((error: unknown) => showSnackbar(error instanceof Error ? error.message : t('The route draft could not be saved.'), 'error'))
+                  }
+                >
+                  {t('Save draft')}
+                </AppButton>
+                <AppButton
+                  variant="outlined"
+                  loading={save.isPending || validate.isPending}
+                  onClick={() => {
+                    const result = validateDag(activeNodes, activeEdges)
+                    if (result.length) {
+                      showSnackbar(result[0].message, 'error')
+                      return
+                    }
+                    void persistDraft()
+                      .then((saved) => {
+                        if (saved) showSnackbar(t('Route graph is valid and ready to publish.'))
+                      })
+                      .catch((error: unknown) => showSnackbar(error instanceof Error ? error.message : t('The route graph could not be validated.'), 'error'))
+                  }}
+                >
+                  {t('Validate')}
+                </AppButton>
+                <AppButton variant="contained" onClick={() => setPublishOpen(true)}>
+                  {t('Publish')}
+                </AppButton>
+              </>
+            ) : null}
           </>
         }
       />
@@ -207,31 +354,71 @@ export function RoutingPage() {
                 <Typography variant="body2" fontWeight={600}>
                   {t('Reliability')}
                 </Typography>
-                <AppSelect
-                  label={t('Retries')}
-                  value={String(data.reliability.retries)}
-                  onChange={() => undefined}
-                  options={['0', '1', '2', '3'].map((value) => ({ value, label: value }))}
-                  sx={{ width: 90 }}
+                <Controller
+                  name="retries"
+                  control={reliabilityForm.control}
+                  render={({ field }) => (
+                    <AppSelect
+                      {...field}
+                      label={t('Retries')}
+                      disabled={!canManage}
+                      options={['0', '1', '2', '3'].map((value) => ({ value, label: value }))}
+                      sx={{ width: 90 }}
+                    />
+                  )}
                 />
-                <AppTextField
-                  label={t('Connect timeout (s)')}
-                  value={data.reliability.connectionTimeout}
-                  type="number"
-                  onChange={() => undefined}
-                  sx={{ width: 150 }}
+                <Controller
+                  name="connectionTimeout"
+                  control={reliabilityForm.control}
+                  render={({ field }) => (
+                    <AppTextField
+                      {...field}
+                      label={t('Connect timeout (s)')}
+                      disabled={!canManage}
+                      type="number"
+                      onChange={(event) => field.onChange(Number(event.target.value))}
+                      sx={{ width: 150 }}
+                    />
+                  )}
                 />
-                <AppTextField
-                  label={t('First token (s)')}
-                  value={data.reliability.firstTokenTimeout}
-                  type="number"
-                  onChange={() => undefined}
-                  sx={{ width: 140 }}
+                <Controller
+                  name="firstTokenTimeout"
+                  control={reliabilityForm.control}
+                  render={({ field }) => (
+                    <AppTextField
+                      {...field}
+                      label={t('First token (s)')}
+                      disabled={!canManage}
+                      type="number"
+                      onChange={(event) => field.onChange(Number(event.target.value))}
+                      sx={{ width: 140 }}
+                    />
+                  )}
                 />
-                <AppSwitch checked={autoHealthCheck} onChange={setAutoHealthCheck} label={t('Auto health checks')} />
+                <Controller
+                  name="healthCheckInterval"
+                  control={reliabilityForm.control}
+                  render={({ field }) => (
+                    <AppTextField
+                      {...field}
+                      label={t('Health check interval (s)')}
+                      disabled={!canManage}
+                      type="number"
+                      onChange={(event) => field.onChange(Number(event.target.value))}
+                      sx={{ width: 170 }}
+                    />
+                  )}
+                />
+                <Controller
+                  name="removeUnhealthyUpstreams"
+                  control={reliabilityForm.control}
+                  render={({ field }) => (
+                    <AppSwitch checked={field.value} onChange={field.onChange} disabled={!canManage} label={t('Auto health checks')} />
+                  )}
+                />
                 <Typography variant="caption" color="text.secondary">
                   {t('Circuit breaker')}
-                  {data.reliability.circuitBreaker}% · {data.reliability.degradation}
+                  {circuitBreaker}% · {degradation}
                 </Typography>
               </Box>
               {selected ? (
@@ -253,18 +440,10 @@ export function RoutingPage() {
                     {selected.subtitle}
                   </Typography>
                   <Divider sx={{ my: 1 }} />
+                  {canManage ? (
                   <Stack direction="row" spacing={1}>
-                    <AppButton
-                      size="small"
-                      onClick={() =>
-                        showSnackbar(
-                          t(
-                            'Node inspector opened. Weight, priority and conditions are editable in the configuration release draft.',
-                          ),
-                        )
-                      }
-                    >
-                      {t('Edit conditions')}
+                    <AppButton size="small" onClick={openEditNode}>
+                      {t('Edit node')}
                     </AppButton>
                     <AppButton
                       size="small"
@@ -281,6 +460,7 @@ export function RoutingPage() {
                       {t('Remove')}
                     </AppButton>
                   </Stack>
+                  ) : null}
                 </Box>
               ) : null}
             </Stack>
@@ -319,9 +499,68 @@ export function RoutingPage() {
               />
             )}
           />
+          {nodeKind === 'strategy' ? (
+            <Controller
+              name="strategy"
+              control={nodeForm.control}
+              rules={{ required: t('Select a routing strategy.') }}
+              render={({ field, fieldState }) => (
+                <AppSelect
+                  {...field}
+                  label={t('Routing strategy')}
+                  error={fieldState.invalid}
+                  helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                  options={['priority', 'weighted', 'lowest-cost', 'lowest-latency', 'affinity'].map((value) => ({
+                    value,
+                    label: t(value),
+                  }))}
+                />
+              )}
+            />
+          ) : (
+            <>
+              {nodeKind === 'supplier' ? (
+                <Controller
+                  name="supplierId"
+                  control={nodeForm.control}
+                  rules={{ required: t('Select a supplier.') }}
+                  render={({ field, fieldState }) => (
+                    <AppSelect
+                      {...field}
+                      label={t('Supplier')}
+                      error={fieldState.invalid}
+                      helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                      options={(catalogSuppliers.data?.items ?? []).map((supplier) => ({
+                        value: supplier.id,
+                        label: supplier.name,
+                      }))}
+                    />
+                  )}
+                />
+              ) : null}
+              <Controller
+                name="modelId"
+                control={nodeForm.control}
+                rules={{ required: t('Select a model.') }}
+                render={({ field, fieldState }) => (
+                  <AppSelect
+                    {...field}
+                    label={t('Referenced model')}
+                    error={fieldState.invalid}
+                    helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                    options={nodeModels(nodeKind === 'supplier' ? nodeSupplierId : undefined).map((model) => ({
+                      value: model.id,
+                      label: `${model.name} (${model.code})`,
+                    }))}
+                  />
+                )}
+              />
+            </>
+          )}
           <Controller
             name="label"
             control={nodeForm.control}
+            rules={{ required: t('Enter a node label.') }}
             render={({ field, fieldState }) => (
               <AppTextField
                 {...field}
@@ -337,6 +576,59 @@ export function RoutingPage() {
             control={nodeForm.control}
             render={({ field }) => <AppTextField {...field} label={t('Description')} />}
           />
+        </Stack>
+      </AppDialog>
+      <AppDialog
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title={t('Edit route node')}
+        maxWidth="sm"
+        actions={
+          <>
+            <AppButton color="inherit" onClick={() => setEditOpen(false)}>
+              {t('Cancel')}
+            </AppButton>
+            <AppButton variant="contained" onClick={editForm.handleSubmit(updateNode)}>
+              {t('Apply changes')}
+            </AppButton>
+          </>
+        }
+      >
+        <Stack spacing={2.5} sx={{ pt: 1 }}>
+          <Controller
+            name="label"
+            control={editForm.control}
+            rules={{ required: t('Enter a node label.') }}
+            render={({ field, fieldState }) => (
+              <AppTextField
+                {...field}
+                label={t('Node label')}
+                error={fieldState.invalid}
+                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+              />
+            )}
+          />
+          <Controller
+            name="subtitle"
+            control={editForm.control}
+            render={({ field }) => <AppTextField {...field} label={t('Description')} />}
+          />
+          {selected?.kind === 'strategy' ? (
+            <Controller
+              name="strategy"
+              control={editForm.control}
+              render={({ field }) => (
+                <AppSelect
+                  {...field}
+                  label={t('Routing strategy')}
+                  options={['priority', 'weighted', 'lowest-cost', 'lowest-latency', 'affinity'].map((value) => ({
+                    value,
+                    label: t(value),
+                  }))}
+                />
+              )}
+            />
+          ) : null}
         </Stack>
       </AppDialog>
       <AppDialog
@@ -443,18 +735,20 @@ export function RoutingPage() {
           { version: data?.version ?? t('Draft') },
         )}
         confirmLabel={t('Publish graph')}
-        loading={publish.isPending}
+        loading={publish.isPending || save.isPending || validate.isPending}
         onConfirm={async () => {
-          if (!data?.routeId) {
-            showSnackbar(t('No published route is available to version.'), 'error')
-            return
+          try {
+            const saved = await persistDraft()
+            if (!saved) return
+            await publish.mutateAsync({
+              id: saved.id,
+              ...routePublishRequest(saved.version),
+            })
+            setPublishOpen(false)
+            showSnackbar(t('Route graph published.'))
+          } catch (error: unknown) {
+            showSnackbar(error instanceof Error ? error.message : t('The route graph could not be published.'), 'error')
           }
-          await publish.mutateAsync({
-            id: data.routeId,
-            ...routePublishRequest(Number(data.version.replace('v', '')) || 0),
-          })
-          setPublishOpen(false)
-          showSnackbar(t('Route graph published.'))
         }}
       />
       {issues.length ? (

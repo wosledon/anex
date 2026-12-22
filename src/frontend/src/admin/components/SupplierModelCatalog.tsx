@@ -33,6 +33,8 @@ import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import { useAuth } from '../../shared/auth'
+import { can } from '../../shared/permissions'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { Panel } from '../../shared/components/Panel'
@@ -95,6 +97,9 @@ const protocolLabels = {
 export function SupplierModelCatalog() {
   const { t } = useI18n()
   const { showSnackbar } = useSnackbar()
+  const { user } = useAuth()
+  const canManageSuppliers = can(user, 'suppliers:manage')
+  const canManageModels = can(user, 'models:manage')
   const [search, setSearch] = useState('')
   const [health, setHealth] = useState('')
   const [status, setStatus] = useState('')
@@ -377,11 +382,14 @@ export function SupplierModelCatalog() {
           <IconButton
             size="small"
             aria-label={t('Supplier actions for {supplier}', { supplier: row.supplier.name })}
-            onClick={(event) => setRowMenu({ anchor: event.currentTarget, supplier: row.supplier })}
+            onClick={(event) => {
+              if (canManageSuppliers) setRowMenu({ anchor: event.currentTarget, supplier: row.supplier })
+              else setSelectedSupplier(row.supplier)
+            }}
           >
             <MoreVertOutlinedIcon fontSize="small" />
           </IconButton>
-        ) : (
+        ) : canManageModels ? (
           <Stack direction="row" spacing={0.5} alignItems="center">
             <AppSwitch
               checked={row.model.status === 'active'}
@@ -402,7 +410,7 @@ export function SupplierModelCatalog() {
               <MoreVertOutlinedIcon fontSize="small" />
             </IconButton>
           </Stack>
-        ),
+        ) : null,
     },
   ]
 
@@ -417,7 +425,9 @@ export function SupplierModelCatalog() {
           'Configure supplier connections and their models in one place. models.dev provides the initial catalog template; custom settings always take precedence.',
         )}
         actions={
+          canManageSuppliers || canManageModels ? (
           <>
+            {canManageModels ? (
             <AppButton
               variant="outlined"
               startIcon={<SyncOutlinedIcon />}
@@ -437,10 +447,14 @@ export function SupplierModelCatalog() {
             >
               {t('Sync models.dev')}
             </AppButton>
+            ) : null}
+            {canManageSuppliers && canManageModels ? (
             <AppButton variant="contained" onClick={openCreate}>
               {t('Add supplier & model')}
             </AppButton>
+            ) : null}
           </>
+          ) : null
         }
         meta={
           <Typography variant="caption" color="text.secondary">
@@ -837,25 +851,29 @@ export function SupplierModelCatalog() {
         title={selectedSupplier?.name ?? t('Supplier')}
         subtitle={selectedSupplier?.endpoint}
         actions={
-          selectedSupplier ? (
+          selectedSupplier && (canManageSuppliers || canManageModels) ? (
             <>
-              <AppButton
-                variant="outlined"
-                loading={testMutation.isPending}
-                onClick={async () => {
-                  try {
-                    await testMutation.mutateAsync({ id: selectedSupplier.id })
-                    showSnackbar(t('Connection test completed successfully.'))
-                  } catch (error) {
-                    showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
-                  }
-                }}
-              >
-                {t('Test connection')}
-              </AppButton>
-              <AppButton variant="contained" onClick={() => openModel(selectedSupplier)}>
-                {t('Add model')}
-              </AppButton>
+              {canManageSuppliers ? (
+                <AppButton
+                  variant="outlined"
+                  loading={testMutation.isPending}
+                  onClick={async () => {
+                    try {
+                      await testMutation.mutateAsync({ id: selectedSupplier.id })
+                      showSnackbar(t('Connection test completed successfully.'))
+                    } catch (error) {
+                      showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
+                    }
+                  }}
+                >
+                  {t('Test connection')}
+                </AppButton>
+              ) : null}
+              {canManageModels ? (
+                <AppButton variant="contained" onClick={() => openModel(selectedSupplier)}>
+                  {t('Add model')}
+                </AppButton>
+              ) : null}
             </>
           ) : null
         }

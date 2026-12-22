@@ -10,13 +10,14 @@
 // limitations under the License.
 
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AppButton } from './AppButton'
 import { AppTextField } from './AppTextField'
 import { AppSelect } from './AppSelect'
 import { AppSwitch } from './AppSwitch'
 import { StatusChip } from './StatusChip'
 import { LocaleProvider, useI18n } from '../../shared/i18n'
+import { SnackbarProvider } from './SnackbarProvider'
 
 function StatusLocaleProbe() {
   const { locale, setLocale } = useI18n()
@@ -65,6 +66,16 @@ describe('base UI controls', () => {
     )
     expect(screen.getByRole('button', { name: 'Saving' })).toBeDisabled()
     expect(screen.queryByText('Save')).not.toBeInTheDocument()
+  })
+
+  it('shows a snackbar when an asynchronous button action fails', async () => {
+    render(
+      <SnackbarProvider>
+        <AppButton onClick={async () => Promise.reject(new Error('Save failed.'))}>Save</AppButton>
+      </SnackbarProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByText('Save failed.')).toBeInTheDocument())
   })
 
   it('localizes status chips with the selected locale', () => {

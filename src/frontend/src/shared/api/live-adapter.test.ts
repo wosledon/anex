@@ -295,7 +295,13 @@ describe('live API adapters', () => {
               { id: 'supplier', kind: 'supplier', name: 'Northstar', supplierId: 'sup-1' },
             ],
             edges: [
-              { id: 'edge-1', fromNodeId: 'entry', toNodeId: 'strategy', weight: 1 },
+              {
+                id: 'edge-1',
+                fromNodeId: 'entry',
+                toNodeId: 'strategy',
+                weight: 1,
+                conditions: [{ kind: 'RequestTag', operator: 'equals', field: 'workload', value: 'core' }],
+              },
               { id: 'edge-2', fromNodeId: 'strategy', toNodeId: 'supplier', weight: 1 },
             ],
             reliability: {
@@ -313,6 +319,7 @@ describe('live API adapters', () => {
     expect(result.routeId).toBe('route-1')
     expect(result.nodes.map((node) => node.kind)).toEqual(['gateway', 'model', 'strategy', 'supplier'])
     expect(result.edges.find((edge) => edge.id === 'edge-1')?.weight).toBe(100)
+    expect(result.edges.find((edge) => edge.id === 'edge-1')?.conditions?.[0].kind).toBe('requestTag')
   })
 
   it('maps personal route details without organization conditions', async () => {

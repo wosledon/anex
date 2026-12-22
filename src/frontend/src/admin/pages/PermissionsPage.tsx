@@ -32,6 +32,15 @@ import type { components } from '../../shared/api-schema'
 type RoleRow = { role: string; scope: string; models: string; network: string; workloads: string }
 type ModelAccess = { id: string; model: string; scope: string; mode: string }
 type NetworkRule = { id: string; name: string; type: string; cidr: string; status: string }
+const rolePermissionTemplates: Record<string, string[]> = {
+  platform: ['platform:admin'],
+  organization: ['organization:read', 'user:read', 'supplier:read', 'model:read', 'route:read', 'resource:read', 'cost:read', 'quota:read', 'audit:read', 'alert:read', 'call:read'],
+  node: ['organization:read', 'user:read', 'user:manage', 'model:read', 'cost:read', 'quota:read'],
+  security: ['security:read', 'audit:read', 'alert:read', 'call:read'],
+  employee: ['model:invoke', 'model:read', 'quota:read', 'session:read'],
+  developer: ['model:invoke', 'model:read', 'quota:read', 'call:read'],
+}
+
 type PermissionResponse = {
   roles: string[]
   matrix: RoleRow[]
@@ -53,6 +62,8 @@ export function PermissionsPage() {
 
   const [open, setOpen] = useState(false)
   const [policyName, setPolicyName] = useState('')
+  const [policyRole, setPolicyRole] = useState('')
+  const [modelAccess, setModelAccess] = useState('read')
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<PermissionResponse>(
     queryKeys.admin('permissions'),
@@ -125,7 +136,7 @@ export function PermissionsPage() {
             )}
             bodySx={{ px: 0, py: 0 }}
           >
-            <AppDataGrid rows={data.matrix} columns={roleColumns} sx={{ border: 0, borderRadius: 0 }} />
+            <AppDataGrid rows={data.matrix} columns={roleColumns} getRowId={(row) => row.role} sx={{ border: 0, borderRadius: 0 }} />
           </Panel>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', xl: '1.2fr 1fr' }, gap: 2.5 }}>
             <Panel
@@ -176,14 +187,23 @@ export function PermissionsPage() {
               variant="contained"
               loading={createRole.isPending}
               onClick={async () => {
+                if (!policyName.trim() || !policyRole) {
+                  showSnackbar(t('Enter a policy name and choose a role template.'), 'error')
+                  return
+                }
+                const template = Object.entries(rolePermissionTemplates).find(([key]) =>
+                  policyRole.toLowerCase().includes(key),
+                )?.[1] ?? []
+                const modelPermissions = modelAccess === 'invoke' ? ['model:read', 'model:invoke'] : modelAccess === 'read' ? ['model:read'] : []
                 await createRole.mutateAsync({
                   name: policyName,
                   description: t('Created from Anex access console'),
-                  permissions: ['model:read'],
+                  permissions: [...new Set([...template, ...modelPermissions])],
                 })
                 showSnackbar(t('Access role created.'))
                 setOpen(false)
                 setPolicyName('')
+                setPolicyRole('')
               }}
             >
               {t('Save policy')}
@@ -200,28 +220,22 @@ export function PermissionsPage() {
           />
           <AppSelect
             label={t('Role')}
-            value=""
-            onChange={() => undefined}
+            value={policyRole}
+            onChange={(event) => setPolicyRole(event.target.value)}
             options={data?.roles.map((role) => ({ value: role, label: role })) ?? []}
           />
-          <AppSelect
-            label={t('Data scope')}
-            value=""
-            onChange={() => undefined}
-            options={[
-              'All organizations',
-              'Organization + descendants',
-              'Node + descendants',
-              'Self',
-              'Own workload',
-              'Custom',
-            ].map((value) => ({ value, label: value }))}
-          />
+          <Typography variant="caption" color="text.secondary">
+            {t('Data scope is assigned per user and is not inherited from a role.')}
+          </Typography>
           <AppSelect
             label={t('Model access')}
-            value=""
-            onChange={() => undefined}
-            options={['Invoke authorized', 'Read only', 'No access'].map((value) => ({ value, label: value }))}
+            value={modelAccess}
+            onChange={(event) => setModelAccess(event.target.value)}
+            options={[
+              { value: 'invoke', label: t('Invoke authorized') },
+              { value: 'read', label: t('Read only') },
+              { value: 'none', label: t('No access') },
+            ]}
           />
         </Stack>
       </AppDialog>
