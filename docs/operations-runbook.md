@@ -188,7 +188,7 @@ Hangfire 和 SignalR 与 Gateway 同进程运行，不单独部署 Worker。巡�
 | WSL Linux | .NET 全量测试 | 137 个通过，包含真实 PostgreSQL Testcontainers |
 | Windows/WSL | .NET 过滤聚合行覆盖率 | 51.83%，通过 50% 门禁；`coverlet.runsettings` 排除 DTO records 和生成迁移 |
 | Windows | 前端 lint、typecheck、build | 通过 |
-| Windows | Vitest | 108 个测试通过；本次未重新采集覆盖率 |
+| Windows | Vitest | 137 个测试通过；语句 82.62%、分支 67.02%、函数 76.03%、行 86.83% |
 | Windows | Playwright E2E | 25 个通过 |
 | Windows | Schemathesis GET examples/coverage | 103/103 GET 操作、2,748 个用例通过；仅有缺失 fixture 数据/限流警告 |
 | CI/发布 | 六个客户端 RID | cross-publish 与制品扫描通过 |

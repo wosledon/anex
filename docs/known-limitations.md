@@ -78,7 +78,7 @@ Gateway 已实现：
 | WSL Linux .NET 全量测试 | 137 个通过，包含真实 PostgreSQL Testcontainers |
 | .NET 过滤聚合行覆盖率 | 51.83%，通过 50% 门禁；排除 DTO records 和生成迁移 |
 | 前端 lint/typecheck/build | Windows 通过 |
-| 前端 Vitest | 108 个测试通过；本次未重新采集覆盖率 |
+| 前端 Vitest | 137 个测试通过；语句 82.62%、分支 67.02%、函数 76.03%、行 86.83% |
 | Playwright E2E | 25 个通过 |
 | Schemathesis | 103/103 GET 操作、2,748 个用例通过；仅有缺失 fixture 数据/限流警告 |
 | 客户端发布 | 六个 RID 全部 cross-publish 并通过制品扫描 |
