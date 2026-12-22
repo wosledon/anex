@@ -181,9 +181,9 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
         const string secret = "acceptance-write-only-secret";
         using var response = await client.PostAsJsonAsync("/api/v1/admin/suppliers", new CreateSupplierRequest(
             "Acceptance Supplier", CatalogModelProtocol.OpenAiChatCompletions,
-            "https://supplier.example/v1", "cn-east", SupplierAuthenticationMethod.ApiKeyHeader,
+            "https://93.184.216.34/v1", "cn-east", SupplierAuthenticationMethod.ApiKeyHeader,
             CredentialSecret: secret));
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         using var supplier = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.Equal("cn-east", supplier.RootElement.GetProperty("region").GetString());
         Assert.Equal(1, supplier.RootElement.GetProperty("credentialCount").GetInt32());
