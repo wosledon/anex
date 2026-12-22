@@ -23,9 +23,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
-using ModelProtocol = Anex.Domain.ModelProtocol;
 using ContractsModelProtocol = Anex.Contracts.Catalog.ModelProtocol;
 using ModelCapabilities = Anex.Domain.Catalog.ModelCapabilities;
+using ModelProtocol = Anex.Domain.ModelProtocol;
 
 namespace Anex.Infrastructure.Tests;
 

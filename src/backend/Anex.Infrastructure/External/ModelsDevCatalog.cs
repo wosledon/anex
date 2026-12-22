@@ -23,10 +23,10 @@ using Anex.Domain.Catalog;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using ApplicationException = Anex.Application.Common.ApplicationException;
-using ModelCapabilities = Anex.Domain.Catalog.ModelCapabilities;
-using ModelProtocol = Anex.Domain.ModelProtocol;
 using ContractsModelProtocol = Anex.Contracts.Catalog.ModelProtocol;
 using EntityStatus = Anex.Domain.EntityStatus;
+using ModelCapabilities = Anex.Domain.Catalog.ModelCapabilities;
+using ModelProtocol = Anex.Domain.ModelProtocol;
 
 namespace Anex.Infrastructure.External;
 
