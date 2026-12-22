@@ -17,6 +17,7 @@ import { AppRouter } from './AppRouter'
 import theme from './theme/theme'
 import { AuthProvider } from './shared/auth'
 import { RealtimeProvider } from './shared/realtime'
+import { AppErrorBoundary } from './shared/components/AppErrorBoundary'
 import { SnackbarProvider } from './components/ui/SnackbarProvider'
 import { LocaleProvider } from './shared/i18n'
 
@@ -36,7 +37,9 @@ export default function App() {
             <BrowserRouter>
               <AuthProvider>
                 <RealtimeProvider>
-                  <AppRouter />
+                  <AppErrorBoundary>
+                    <AppRouter />
+                  </AppErrorBoundary>
                 </RealtimeProvider>
               </AuthProvider>
             </BrowserRouter>

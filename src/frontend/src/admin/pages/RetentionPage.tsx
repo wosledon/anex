@@ -11,6 +11,7 @@
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
+import { useForm, Controller } from 'react-hook-form'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
@@ -33,17 +34,41 @@ type RetentionResponse = {
   legalHolds: { id: string }[]
 }
 
+type RetentionFormValues = {
+  prompts: 'Not retained by default' | 'Security events only'
+  securityContextDays: number
+  auditDays: number
+  zeroRetention: boolean
+}
+
+const emptyRetention: RetentionFormValues = {
+  prompts: 'Not retained by default',
+  securityContextDays: 30,
+  auditDays: 365,
+  zeroRetention: true,
+}
+
 export function RetentionPage() {
   const { t } = useI18n()
 
   const [open, setOpen] = useState(false)
-  const [zeroRetention, setZeroRetention] = useState(true)
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<RetentionResponse>(
     queryKeys.admin('retention'),
     '/api/v1/admin/security/retention',
   )
   const settings = useApiQuery<SettingsView>(queryKeys.admin('settings'), '/api/v1/admin/settings')
+  const form = useForm<RetentionFormValues>({
+    defaultValues: emptyRetention,
+    values: data
+      ? {
+          prompts: data.retention.prompts as RetentionFormValues['prompts'],
+          securityContextDays: data.retention.securityContextDays,
+          auditDays: data.retention.auditDays,
+          zeroRetention: data.retention.zeroRetention,
+        }
+      : undefined,
+  })
   const save = useApiMutation<ReturnType<typeof settingsRequest>>({
     path: '/api/v1/admin/settings',
     method: 'PUT',
@@ -69,17 +94,22 @@ export function RetentionPage() {
             disabled={!settings.data}
             onClick={() => {
               if (!settings.data) return
+              const retention = form.getValues()
               void save
                 .mutateAsync(
-                  settingsRequest({
-                    ...settings.data,
-                    logLevel: settings.data.logLevel as SettingsFormValues['logLevel'],
-                    promptRetention: data?.retention.prompts === 'Not retained by default' ? 'none' : 'security-events',
-                    securityRetentionDays: data?.retention.securityContextDays ?? 30,
-                    auditRetentionDays: data?.retention.auditDays ?? 365,
-                  }),
+                  settingsRequest(
+                    {
+                      ...settings.data,
+                      logLevel: settings.data.logLevel as SettingsFormValues['logLevel'],
+                      promptRetention: retention.prompts === 'Not retained by default' ? 'none' : 'security-events',
+                      securityRetentionDays: retention.securityContextDays,
+                      auditRetentionDays: retention.auditDays,
+                    },
+                    { zeroDataRetentionPrecedence: retention.zeroRetention },
+                  ),
                 )
                 .then(() => showSnackbar(t('Retention policy saved.')))
+                .catch((error: unknown) => showSnackbar(error instanceof Error ? error.message : t('The retention policy could not be saved.'), 'error'))
             }}
           >
             {t('Save policy')}
@@ -94,25 +124,54 @@ export function RetentionPage() {
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2.5 }}>
           <Panel title={t('Content retention')} bodySx={{ p: 2.5 }}>
             <Stack spacing={2.5}>
-              <AppSelect
-                label={t('Prompt and response retention')}
-                value={data.retention.prompts}
-                onChange={() => undefined}
-                options={[
-                  { value: 'Not retained by default', label: t('Not retained by default') },
-                  { value: 'Security events only', label: t('Security events only') },
-                ]}
+              <Controller
+                name="prompts"
+                control={form.control}
+                render={({ field }) => (
+                  <AppSelect
+                    {...field}
+                    label={t('Prompt and response retention')}
+                    options={[
+                      { value: 'Not retained by default', label: t('Not retained by default') },
+                      { value: 'Security events only', label: t('Security events only') },
+                    ]}
+                  />
+                )}
               />
-              <AppTextField
-                label={t('Security context retention (days)')}
-                type="number"
-                defaultValue={data.retention.securityContextDays}
+              <Controller
+                name="securityContextDays"
+                control={form.control}
+                render={({ field }) => (
+                  <AppTextField
+                    {...field}
+                    label={t('Security context retention (days)')}
+                    type="number"
+                    onChange={(event) => field.onChange(Number(event.target.value))}
+                  />
+                )}
               />
-              <AppTextField label={t('Audit retention (days)')} type="number" defaultValue={data.retention.auditDays} />
-              <AppSwitch
-                checked={zeroRetention}
-                onChange={setZeroRetention}
-                label={t('Zero data retention for supported suppliers')}
+              <Controller
+                name="auditDays"
+                control={form.control}
+                render={({ field }) => (
+                  <AppTextField
+                    {...field}
+                    label={t('Audit retention (days)')}
+                    type="number"
+                    onChange={(event) => field.onChange(Number(event.target.value))}
+                  />
+                )}
+              />
+              <Controller
+                name="zeroRetention"
+                control={form.control}
+                render={({ field }) => (
+                  <AppSwitch
+                    checked={field.value}
+                    onChange={field.onChange}
+                    label={t('Zero data retention takes precedence')}
+                  />
+                )}
               />
               <Typography variant="body2" color="text.secondary">
                 {t(

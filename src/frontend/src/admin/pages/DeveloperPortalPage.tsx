@@ -29,6 +29,7 @@ import { CodeBlock } from '../../shared/components/CodeBlock'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { apiRequest } from '../../shared/api/client'
+import { portalTestRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { formatDate } from '../../shared/format'
 import type { CallView, EmployeeModelView } from '../../shared/api/view-models'
@@ -47,6 +48,7 @@ export function DeveloperPortalPage() {
 
   const [tab, setTab] = useState('start')
   const [model, setModel] = useState('aurora-4.1')
+  const [protocol, setProtocol] = useState('openai')
   const [prompt, setPrompt] = useState('Summarize the current incident and list the next three actions.')
   const [response, setResponse] = useState('')
   const [testing, setTesting] = useState(false)
@@ -201,8 +203,8 @@ export function DeveloperPortalPage() {
               />
               <AppSelect
                 label={t('Protocol')}
-                value="openai"
-                onChange={() => undefined}
+                value={protocol}
+                onChange={(event) => setProtocol(event.target.value)}
                 options={[
                   { value: 'openai', label: t('OpenAI Chat Completions') },
                   { value: 'responses', label: t('OpenAI Responses') },
@@ -223,28 +225,42 @@ export function DeveloperPortalPage() {
                   setTesting(true)
                   try {
                     if (import.meta.env.VITE_API_MODE === 'live') {
-                      const result = await apiRequest<unknown>('/v1/chat/completions', {
+                      const request = portalTestRequest(protocol, model, prompt)
+                      const result = await apiRequest<unknown>(request.path, {
                         method: 'POST',
-                        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], stream: false }),
+                        body: JSON.stringify(request.body),
                       })
                       setResponse(JSON.stringify(result, null, 2))
                       showSnackbar(t('Test request completed.'))
                     } else {
-                      setResponse(
-                        JSON.stringify(
-                          {
-                            id: 'resp_demo_01',
-                            model,
-                            status: 'completed',
-                            output_text:
-                              'Demo response: review the incident timeline, assign an owner, and verify recovery.',
-                            usage: { input_tokens: 18, output_tokens: 24 },
-                            trace_id: '01K8XTEST00001',
-                          },
-                          null,
-                          2,
-                        ),
-                      )
+                      const demoResponse =
+                        protocol === 'anthropic'
+                          ? {
+                              id: 'msg_demo_01',
+                              type: 'message',
+                              role: 'assistant',
+                              model,
+                              content: [{ type: 'text', text: 'Demo response: review the incident timeline, assign an owner, and verify recovery.' }],
+                              stop_reason: 'end_turn',
+                              usage: { input_tokens: 18, output_tokens: 24 },
+                            }
+                          : protocol === 'responses'
+                            ? {
+                                id: 'resp_demo_01',
+                                object: 'response',
+                                model,
+                                status: 'completed',
+                                output_text: 'Demo response: review the incident timeline, assign an owner, and verify recovery.',
+                                usage: { input_tokens: 18, output_tokens: 24 },
+                              }
+                            : {
+                                id: 'chatcmpl-demo-01',
+                                object: 'chat.completion',
+                                model,
+                                choices: [{ index: 0, message: { role: 'assistant', content: 'Demo response: review the incident timeline, assign an owner, and verify recovery.' }, finish_reason: 'stop' }],
+                                usage: { prompt_tokens: 18, completion_tokens: 24, total_tokens: 42 },
+                              }
+                      setResponse(JSON.stringify(demoResponse, null, 2))
                       showSnackbar(t('Demo test request completed.'))
                     }
                   } catch (error) {

@@ -36,11 +36,28 @@ describe('permission mapping', () => {
     expect(can(demoEmployee, 'security:read')).toBe(false)
   })
 
-  it('does not grant global settings to organization administrators', () => {
+  it('does not grant global settings or enterprise writes to organization administrators', () => {
     const permissions = permissionsForRoles(['org-admin'])
     expect(can({ permissions }, 'users:manage')).toBe(true)
+    expect(can({ permissions }, 'suppliers:read')).toBe(true)
+    expect(can({ permissions }, 'routing:read')).toBe(true)
+    expect(can({ permissions }, 'models:manage')).toBe(false)
+    expect(can({ permissions }, 'routing:manage')).toBe(false)
     expect(can({ permissions }, 'settings:manage')).toBe(false)
     expect(can({ permissions }, 'releases:manage')).toBe(false)
+  })
+
+  it('maps backend read permissions without granting management access', () => {
+    const permissions = permissionsFromBackend(['supplier:read', 'model:read', 'route:read', 'call:read'])
+    expect(can({ permissions }, 'admin:access')).toBe(true)
+    expect(can({ permissions }, 'suppliers:read')).toBe(true)
+    expect(can({ permissions }, 'routing:read')).toBe(true)
+    expect(can({ permissions }, 'models:manage')).toBe(false)
+    expect(can({ permissions }, 'routing:manage')).toBe(false)
+
+    const modelManager = permissionsFromBackend(['model:manage', 'call:read'])
+    expect(can({ permissions: modelManager }, 'models:manage')).toBe(true)
+    expect(can({ permissions: modelManager }, 'suppliers:manage')).toBe(false)
   })
 
   it('supports any-of checks and role deduplication', () => {

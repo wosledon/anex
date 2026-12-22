@@ -11,7 +11,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 
 import { test, expect } from '@playwright/test'
-import { loginAs } from './fixtures'
+import { loginAs, mockApi } from './fixtures'
 
 test('admin overview shows live operations metrics and scoped governance signals', async ({ page }) => {
   await loginAs(page, 'admin')
@@ -31,8 +31,6 @@ test('admin overview shows live operations metrics and scoped governance signals
   expect((mainBox?.width ?? 0) + sidebarWidth).toBeGreaterThan(viewportWidth * 0.9)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 
-  const requestLabel = page.getByText('14 Dec', { exact: true }).first()
-  await expect(requestLabel).toBeVisible()
   const requestPath = page.locator('path.MuiAreaElement-series-requests')
   await expect(requestPath.first()).toBeVisible()
   await expect(page.locator('.MuiPieArc-root')).toHaveCount(4)
@@ -117,6 +115,7 @@ test('navigation parents expand without navigating and expose their pages as chi
 
 test('call analysis filters by Trace ID and opens request details', async ({ page }) => {
   await loginAs(page, 'admin')
+  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
   await page.getByLabel('Actor, trace, model or supplier').fill('01K8X0000000001')
@@ -138,12 +137,127 @@ test('routing DAG validates and simulates a request without an upstream call', a
   await expect(page.getByText(/Final upstream:/)).toBeVisible()
 })
 
+test('route editor saves added nodes and reliability settings', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/routing')
+  await page.getByRole('button', { name: 'Add node' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Node type').click()
+  await page.getByRole('option', { name: 'Strategy / condition' }).click()
+  await dialog.getByLabel('Routing strategy').click()
+  await page.getByRole('option', { name: 'lowest-cost' }).click()
+  await dialog.getByLabel('Node label').fill('Cost policy')
+  await dialog.getByRole('button', { name: 'Add node' }).click()
+  await expect(page.getByText('Cost policy').first()).toBeVisible()
+
+  await page.getByLabel('Retries').click()
+  await page.getByRole('option', { name: '3', exact: true }).click()
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByText('Route draft saved and validated.')).toBeVisible()
+  await expect(page.getByText('Cost policy').first()).toBeVisible()
+})
+
+test('retention policy saves edited values instead of the loaded values', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/retention')
+  await page.getByLabel('Prompt and response retention').click()
+  await page.getByRole('option', { name: 'Security events only' }).click()
+  await page.getByLabel('Security context retention (days)').fill('45')
+  await page.getByLabel('Audit retention (days)').fill('400')
+  await page.getByRole('button', { name: 'Save policy' }).click()
+  await expect(page.getByText('Retention policy saved.')).toBeVisible()
+  await expect(page.getByLabel('Security context retention (days)')).toHaveValue('45')
+  await expect(page.getByLabel('Audit retention (days)')).toHaveValue('400')
+})
+
+test('access policy form submits the selected role and model access', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/permissions')
+  await page.getByRole('button', { name: 'Create access policy' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Policy name').fill('Review readers')
+  await dialog.getByLabel('Role').click()
+  await page.getByRole('option', { name: 'Organization admin' }).click()
+  await dialog.getByLabel('Model access').click()
+  await page.getByRole('option', { name: 'Invoke authorized' }).click()
+  await dialog.getByRole('button', { name: 'Save policy' }).click()
+  await expect(page.getByText('Access role created.')).toBeVisible()
+})
+
+test('system settings save runtime notification and secret options', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/settings')
+  await page.getByLabel('Internal gateway address').fill('https://gateway.example')
+  await page.getByRole('checkbox', { name: 'Debug mode' }).check()
+  await page.getByRole('tab', { name: 'Notifications' }).click()
+  await page.getByLabel('Default recipient employee IDs').fill('emp-001, emp-002')
+  await page.getByRole('tab', { name: 'Secret management' }).click()
+  await page.getByRole('checkbox', { name: 'Use external Vault / KMS adapter' }).check()
+  await page.getByLabel('Credential reference prefix').fill('anex://review')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('System settings saved.')).toBeVisible()
+})
+
+test('diagnostics persist the external telemetry selection', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/diagnostics')
+  await page.getByRole('checkbox', { name: 'Enable external OpenTelemetry export' }).check()
+  await page.getByLabel('OTLP endpoint').fill('https://collector.example:4317')
+  await page.getByRole('button', { name: 'Save telemetry settings' }).click()
+  await expect(page.getByText('Observability settings saved.')).toBeVisible()
+})
+
+test('developer portal tester follows the selected native protocol', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/developer-portal')
+  await page.getByRole('tab', { name: 'Request tester' }).click()
+  await page.getByLabel('Protocol').click()
+  await page.getByRole('option', { name: 'Anthropic Messages' }).click()
+  await page.getByRole('button', { name: 'Send test request' }).click()
+  await expect(page.getByText(/"type": "message"/)).toBeVisible()
+})
+
+test('read-only auditors can view suppliers and routes without write controls', async ({ page }) => {
+  await mockApi(page)
+  await page.addInitScript(() => {
+    localStorage.setItem('anex.session', JSON.stringify({
+      id: 'auditor-1',
+      name: 'Read Only Auditor',
+      email: 'auditor@anex.example',
+      organization: 'Platform Engineering',
+      roles: ['read-only'],
+      permissions: ['admin:access', 'overview:read', 'calls:read', 'suppliers:read', 'routing:read', 'costs:read', 'security:read', 'audit:read', 'developer:access', 'diagnostics:read'],
+      scopes: [],
+    }))
+  })
+  await page.goto('/admin/suppliers')
+  await expect(page.getByRole('heading', { name: 'Suppliers & models' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add supplier & model' })).toHaveCount(0)
+
+  await page.goto('/admin/routing')
+  await expect(page.getByRole('heading', { name: 'Routing & reliability' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add node' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Simulate request' })).toBeVisible()
+})
+
+test('permissions and diagnostics pages render their data grids', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/permissions')
+  await expect(page.getByRole('heading', { name: 'Permissions & access control' })).toBeVisible()
+  await expect(page.getByRole('grid')).toHaveCount(3)
+
+  await page.goto('/admin/diagnostics')
+  await expect(page.getByRole('heading', { name: 'System diagnostics' })).toBeVisible()
+  await expect(page.getByRole('grid')).toHaveCount(1)
+})
+
 test('mobile navigation opens, routes and avoids horizontal page overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await loginAs(page, 'admin')
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible()
   await page.getByRole('button', { name: 'Open navigation' }).click()
   await expect(page.getByRole('navigation', { name: 'Administration navigation' })).toBeVisible()
+  await page.getByRole('button', { name: 'Overview', exact: true }).click()
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

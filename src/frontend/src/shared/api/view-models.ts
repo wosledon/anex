@@ -85,6 +85,16 @@ export type DagNode = {
   modelId?: string
   supplierId?: string
   strategy?: string
+  priority?: number
+  configuration?: Record<string, string>
+}
+
+export type RouteConditionView = {
+  kind: 'organization' | 'requestTag' | 'modelVersion' | 'sessionAffinity'
+  operator: string
+  field: string
+  value: string
+  description?: string
 }
 
 export type DagEdge = {
@@ -92,13 +102,17 @@ export type DagEdge = {
   source: string
   target: string
   weight?: number
+  storedWeight?: number
   priority?: number
   condition?: string
+  conditions?: RouteConditionView[]
   failover?: boolean
+  failoverOrder?: number
 }
 
 export type RouteGraphView = {
   routeId?: string
+  name?: string
   nodes: DagNode[]
   edges: DagEdge[]
   version: string
@@ -109,7 +123,15 @@ export type RouteGraphView = {
     connectionTimeout: number
     firstTokenTimeout: number
     circuitBreaker: number
+    circuitBreakerMinimumSamples: number
+    idleTimeout: number
+    totalTimeout: number
+    healthCheckInterval: number
+    removeUnhealthyUpstreams: boolean
+    maxConcurrentRequests: number
+    queueCapacity: number
     degradation: string
+    degradationOrder: string[]
   }
 }
 
@@ -341,6 +363,8 @@ export type EmployeeOverviewView = {
 
 export type SettingsView = {
   environment: string
+  operatingMode: string
+  internalBaseUrl: string
   logLevel: string
   debugMode: boolean
   syncSource: string
@@ -352,7 +376,11 @@ export type SettingsView = {
   accessTokenMinutes: number
   refreshTokenHours: number
   vaultEnabled: boolean
+  credentialReferencePrefix: string
   notificationChannels: string[]
+  defaultRecipientEmployeeIds: string[]
+  observabilityEnabled: boolean
+  otlpEndpoint: string | null
 }
 
 export type ConfigReleaseView = {

@@ -17,8 +17,10 @@ export type Permission =
   | 'overview:read'
   | 'calls:read'
   | 'suppliers:manage'
+  | 'suppliers:read'
   | 'models:manage'
   | 'routing:manage'
+  | 'routing:read'
   | 'organizations:manage'
   | 'users:manage'
   | 'permissions:manage'
@@ -102,8 +104,8 @@ export const rolePermissions: Record<Role, Permission[]> = {
     'admin:access',
     'overview:read',
     'calls:read',
-    'models:manage',
-    'routing:manage',
+    'suppliers:read',
+    'routing:read',
     'organizations:manage',
     'users:manage',
     'devices:manage',
@@ -146,6 +148,8 @@ export const rolePermissions: Record<Role, Permission[]> = {
     'admin:access',
     'overview:read',
     'calls:read',
+    'suppliers:read',
+    'routing:read',
     'costs:read',
     'security:read',
     'audit:read',
@@ -195,11 +199,11 @@ export function permissionsFromBackend(values: string[]): Permission[] {
     permissions.add('overview:read')
     permissions.add('calls:read')
   }
+  if (has('supplier:read') || has('route:read')) permissions.add('admin:access')
+  if (has('supplier:read')) permissions.add('suppliers:read')
+  if (has('route:read')) permissions.add('routing:read')
   if (has('supplier:manage')) permissions.add('suppliers:manage')
-  if (has('model:manage')) {
-    permissions.add('models:manage')
-    permissions.add('suppliers:manage')
-  }
+  if (has('model:manage')) permissions.add('models:manage')
   if (has('route:manage')) permissions.add('routing:manage')
   if (has('organization:manage')) permissions.add('organizations:manage')
   if (has('user:manage')) permissions.add('users:manage')

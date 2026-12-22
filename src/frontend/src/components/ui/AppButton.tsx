@@ -9,10 +9,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { forwardRef, type ReactNode } from 'react'
+import { forwardRef, type MouseEvent, type ReactNode } from 'react'
 import Button, { type ButtonProps } from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 import { useI18n } from '../../shared/i18n'
+import { useOptionalSnackbar } from './SnackbarProvider'
 
 export type AppButtonProps = ButtonProps & {
   loading?: boolean
@@ -23,13 +24,26 @@ export type AppButtonProps = ButtonProps & {
 }
 
 export const AppButton = forwardRef<HTMLButtonElement, AppButtonProps>(function AppButton(
-  { loading = false, loadingLabel = 'Working…', disabled, children, startIcon, ...props },
+  { loading = false, loadingLabel = 'Working…', disabled, children, startIcon, onClick, ...props },
   ref,
 ) {
   const { t } = useI18n()
+  const snackbar = useOptionalSnackbar()
+  const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
+    try {
+      await onClick?.(event)
+    } catch (error) {
+      if (!snackbar) throw error
+      snackbar.showSnackbar(
+        error instanceof Error ? error.message : t('The action could not be completed. Please try again.'),
+        'error',
+      )
+    }
+  }
   return (
     <Button
       {...props}
+      onClick={handleClick}
       ref={ref}
       disabled={disabled || loading}
       aria-busy={loading || undefined}

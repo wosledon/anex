@@ -290,8 +290,9 @@ const calls: CallView[] = Array.from({ length: 24 }, (_, index) => ({
   retries: index % 11 === 0 ? 2 : index % 7 === 0 ? 1 : 0,
 }))
 
-const routeGraph: RouteGraphView = {
+let routeGraph: RouteGraphView = {
   routeId: 'route-aurora',
+  name: 'enterprise-route',
   version: 'v42',
   published: true,
   nodes: [
@@ -389,7 +390,13 @@ const routeGraph: RouteGraphView = {
     { id: 'e1', source: 'gateway', target: 'aurora', weight: 61 },
     { id: 'e2', source: 'gateway', target: 'atlas', weight: 27 },
     { id: 'e3', source: 'gateway', target: 'reason', weight: 12 },
-    { id: 'e4', source: 'aurora', target: 'priority', condition: 'core workload' },
+    {
+      id: 'e4',
+      source: 'aurora',
+      target: 'priority',
+      condition: 'core workload',
+      conditions: [{ kind: 'requestTag', operator: 'equals', field: 'workload', value: 'core', description: 'core workload' }],
+    },
     { id: 'e5', source: 'aurora', target: 'cost', weight: 58 },
     { id: 'e6', source: 'atlas', target: 'latency', weight: 44 },
     { id: 'e7', source: 'reason', target: 'priority', weight: 56 },
@@ -405,7 +412,15 @@ const routeGraph: RouteGraphView = {
     connectionTimeout: 8,
     firstTokenTimeout: 20,
     circuitBreaker: 5,
+    circuitBreakerMinimumSamples: 20,
+    idleTimeout: 30,
+    totalTimeout: 120,
+    healthCheckInterval: 30,
+    removeUnhealthyUpstreams: true,
+    maxConcurrentRequests: 100,
+    queueCapacity: 100,
     degradation: 'backup → cache → explicit error',
+    degradationOrder: ['backup', 'cache', 'explicit error'],
   },
 }
 
@@ -1130,6 +1145,8 @@ const overview: OverviewView = {
 
 const settings: SettingsView = {
   environment: 'Production',
+  operatingMode: 'normal',
+  internalBaseUrl: 'https://anex.corp.example',
   logLevel: 'Information',
   debugMode: false,
   syncSource: 'HR Directory API',
@@ -1141,7 +1158,11 @@ const settings: SettingsView = {
   accessTokenMinutes: 15,
   refreshTokenHours: 8,
   vaultEnabled: false,
+  credentialReferencePrefix: 'anex://production',
   notificationChannels: ['Email', 'Webhook', 'Feishu'],
+  defaultRecipientEmployeeIds: ['emp-001'],
+  observabilityEnabled: false,
+  otlpEndpoint: null,
 }
 
 const releases: ConfigReleaseView[] = [
@@ -1222,6 +1243,118 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       finalSupplierId: 'sup-1',
       explanation: 'Matched the lowest-latency healthy candidate for the selected organization and tags.',
     } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/routing') {
+    const request = JSON.parse(String(init.body ?? '{}')) as {
+      name: string
+      nodes: Array<{
+        id: string
+        kind: string
+        name: string
+        modelId?: string | null
+        supplierId?: string | null
+        strategy?: string | null
+        priority?: number | null
+      }>
+      edges: Array<{
+        id: string
+        fromNodeId: string
+        toNodeId: string
+        weight?: number | null
+        priority?: number | null
+        failoverOrder?: number | null
+        conditions?: Array<{ kind: string; operator: string; field: string; value: string; description?: string | null }>
+      }>
+      reliability: {
+        maxRetries: number
+        connectTimeoutMilliseconds: number
+        firstTokenTimeoutMilliseconds: number
+        idleTimeoutMilliseconds: number
+        totalTimeoutMilliseconds: number
+        circuitBreakerErrorRate: number
+        circuitBreakerMinimumSamples: number
+        healthCheckIntervalSeconds: number
+        removeUnhealthyUpstreams: boolean
+        maxConcurrentRequests: number
+        queueCapacity: number
+        degradationOrder: string[]
+      }
+    }
+    const version = Number(routeGraph.version.replace('v', '')) + 1
+    const nodes: RouteGraphView['nodes'] = [
+      { id: 'gateway', kind: 'gateway', label: 'Anex Gateway', subtitle: 'Production edge', status: 'healthy' },
+      ...request.nodes.map((node) => ({
+        id: node.id,
+        kind: node.kind === 'modelEntry' ? ('model' as const) : node.kind === 'strategy' ? ('strategy' as const) : ('supplier' as const),
+        label: node.name,
+        subtitle: node.modelId ?? node.strategy ?? undefined,
+        status: 'healthy' as const,
+        modelId: node.modelId ?? undefined,
+        supplierId: node.supplierId ?? undefined,
+        strategy: node.strategy ?? undefined,
+        priority: node.priority ?? undefined,
+      })),
+    ]
+    const edges: RouteGraphView['edges'] = request.edges.map((edge) => ({
+      id: edge.id,
+      source: edge.fromNodeId,
+      target: edge.toNodeId,
+      weight: edge.weight == null ? undefined : edge.weight <= 1 ? edge.weight * 100 : edge.weight,
+      storedWeight: edge.weight ?? undefined,
+      priority: edge.priority ?? undefined,
+      failover: Boolean(edge.failoverOrder),
+      failoverOrder: edge.failoverOrder ?? undefined,
+      condition: edge.conditions?.[0]?.description ?? undefined,
+      conditions: edge.conditions?.map((condition) => ({
+        kind: condition.kind as NonNullable<RouteGraphView['edges'][number]['conditions']>[number]['kind'],
+        operator: condition.operator,
+        field: condition.field,
+        value: condition.value,
+        description: condition.description ?? undefined,
+      })),
+    }))
+    const entry = request.nodes.find((node) => node.kind === 'modelEntry')
+    if (entry) edges.push({ id: `gateway-${version}`, source: 'gateway', target: entry.id, weight: 100 })
+    routeGraph = {
+      ...routeGraph,
+      routeId: `route-draft-${version}`,
+      name: request.name,
+      version: `v${version}`,
+      published: false,
+      nodes,
+      edges,
+      reliability: {
+        retries: request.reliability.maxRetries,
+        connectionTimeout: request.reliability.connectTimeoutMilliseconds / 1000,
+        firstTokenTimeout: request.reliability.firstTokenTimeoutMilliseconds / 1000,
+        circuitBreaker: request.reliability.circuitBreakerErrorRate * 100,
+        circuitBreakerMinimumSamples: request.reliability.circuitBreakerMinimumSamples,
+        idleTimeout: request.reliability.idleTimeoutMilliseconds / 1000,
+        totalTimeout: request.reliability.totalTimeoutMilliseconds / 1000,
+        healthCheckInterval: request.reliability.healthCheckIntervalSeconds,
+        removeUnhealthyUpstreams: request.reliability.removeUnhealthyUpstreams,
+        maxConcurrentRequests: request.reliability.maxConcurrentRequests,
+        queueCapacity: request.reliability.queueCapacity,
+        degradation: request.reliability.degradationOrder.join(' → '),
+        degradationOrder: request.reliability.degradationOrder,
+      },
+    }
+    return {
+      id: routeGraph.routeId,
+      name: request.name,
+      version,
+      status: 'draft',
+      nodes: request.nodes,
+      edges: request.edges,
+      reliability: request.reliability,
+    } as T
+  }
+  if (method === 'POST' && /\/admin\/routing\/[^/]+\/validate$/.test(url.pathname)) {
+    return { valid: true, issues: [] } as T
+  }
+  if (method === 'POST' && /\/admin\/routing\/[^/]+\/publish$/.test(url.pathname)) {
+    routeGraph = { ...routeGraph, published: true }
+    return { id: routeGraph.routeId, version: Number(routeGraph.version.replace('v', '')), status: 'published' } as T
   }
   if (method !== 'GET' && method !== 'HEAD') {
     return { ok: true, id: `created-${Date.now()}` } as T

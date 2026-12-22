@@ -52,7 +52,10 @@ export function SecurityPage() {
   const [zeroRetention, setZeroRetention] = useState(true)
   const [injectionGuard, setInjectionGuard] = useState(true)
   const [policyName, setPolicyName] = useState('')
+  const [policyType, setPolicyType] = useState('content')
   const [classification, setClassification] = useState('internal')
+  const [allowedSuppliers, setAllowedSuppliers] = useState('')
+  const [blockedSuppliers, setBlockedSuppliers] = useState('')
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<SecurityResponse>(
     queryKeys.admin('security'),
@@ -302,7 +305,14 @@ export function SecurityPage() {
               loading={createPolicy.isPending}
               onClick={async () => {
                 await createPolicy.mutateAsync(
-                  securityPolicyRequest({ name: policyName, classification, zeroDataRetention: zeroRetention }),
+                  securityPolicyRequest({
+                    name: policyName,
+                    type: policyType,
+                    classification,
+                    zeroDataRetention: zeroRetention,
+                    allowedSupplierIds: allowedSuppliers.split(',').map((value) => value.trim()).filter(Boolean),
+                    blockedSupplierIds: blockedSuppliers.split(',').map((value) => value.trim()).filter(Boolean),
+                  }),
                 )
                 showSnackbar(t('Security policy saved.'))
                 setOpen(false)
@@ -323,13 +333,29 @@ export function SecurityPage() {
           />
           <AppSelect
             label={t('Policy type')}
-            value="egress"
-            onChange={() => undefined}
+            value={policyType}
+            onChange={(event) => setPolicyType(event.target.value)}
             options={['egress', 'content', 'injection', 'tool-control', 'output-compliance'].map((value) => ({
               value,
               label: value.replaceAll('-', ' '),
             }))}
           />
+          {policyType === 'egress' ? (
+            <>
+              <AppTextField
+                label={t('Allowed supplier IDs')}
+                value={allowedSuppliers}
+                onChange={(event) => setAllowedSuppliers(event.target.value)}
+                helperText={t('Comma-separated supplier IDs. Leave blank to allow all authorized suppliers.')}
+              />
+              <AppTextField
+                label={t('Blocked supplier IDs')}
+                value={blockedSuppliers}
+                onChange={(event) => setBlockedSuppliers(event.target.value)}
+                helperText={t('Comma-separated supplier IDs.')}
+              />
+            </>
+          ) : null}
           <AppSelect
             label={t('Applies to')}
             value={classification}
