@@ -182,7 +182,7 @@ pwsh -NoLogo -NoProfile -File tests/contract/run-contract-tests.ps1 -BaseUrl htt
 
 ### 当前验证快照
 
-| 检查 | 2026-12-20 结果 |
+| 检查 | 2026-12-22 结果 |
 | --- | --- |
 | .NET Release `--warnaserror` build + format | Windows 通过 |
 | Windows .NET 测试 | 171 个通过、1 个 PostgreSQL Testcontainers 跳过 |
@@ -190,8 +190,8 @@ pwsh -NoLogo -NoProfile -File tests/contract/run-contract-tests.ps1 -BaseUrl htt
 | .NET 过滤聚合行覆盖率 | 54.87%，通过 50% 门禁；`coverlet.runsettings` 排除 DTO records 和生成的迁移 |
 | 客户端测试 | 40/40 通过 |
 | 前端 lint/typecheck/build | Windows 通过 |
-| 前端 Vitest | 89 个测试通过；语句 86.58%、分支 65.15%、函数 81.17%、行 91.02% |
-| Playwright E2E | 12 个通过 |
+| 前端 Vitest | 108 个测试通过；本次未重新采集覆盖率 |
+| Playwright E2E | 25 个通过 |
 | Schemathesis | 103/103 GET 操作、2,749 个用例通过；仅有缺失 fixture 数据/限流警告 |
 | 客户端发布 | 六个 RID 全部重新发布，2,236 个文件扫描干净 |
 | NuGet/npm 审计 | 干净；安全发现已完成整改 |
