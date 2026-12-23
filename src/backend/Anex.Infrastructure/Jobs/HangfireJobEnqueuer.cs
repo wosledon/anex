@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to stop automatic models.dev catalog sync (2026-12-23).
 
 using Anex.Application.Common;
 using Hangfire;
@@ -21,12 +22,6 @@ public sealed class HangfireJobEnqueuer : IJobEnqueuer
     public Task EnqueueOrganizationSyncAsync(Guid runId)
     {
         BackgroundJob.Enqueue<IOrganizationSyncJob>(job => job.ExecuteAsync(runId));
-        return Task.CompletedTask;
-    }
-
-    public Task EnqueueModelsDevSyncAsync()
-    {
-        BackgroundJob.Enqueue<IModelsDevSyncJob>(job => job.ExecuteAsync());
         return Task.CompletedTask;
     }
 

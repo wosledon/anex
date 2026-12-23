@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to stop automatic models.dev catalog sync (2026-12-23).
 
 using Anex.Application.Catalog;
 using Anex.Application.Common;
@@ -109,7 +110,6 @@ public static class DependencyInjection
 
         services.AddScoped<IOrganizationSyncJob, OrganizationSyncJob>();
         services.AddScoped<IOrganizationSyncSchedulerJob, OrganizationSyncSchedulerJob>();
-        services.AddScoped<IModelsDevSyncJob, ModelsDevSyncJob>();
         services.AddScoped<IHealthCheckJob, HealthCheckJob>();
         services.AddScoped<IOutboxDispatcher, OutboxDispatcher>();
         services.AddScoped<IRetentionCleanupJob, RetentionCleanupJob>();

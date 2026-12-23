@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to stop automatic models.dev catalog sync (2026-12-23).
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -353,7 +354,7 @@ RecurringJob.AddOrUpdate<IOutboxDispatcher>("anex-outbox", job => job.ExecuteAsy
 RecurringJob.AddOrUpdate<IOrganizationSyncSchedulerJob>("anex-organization-sync", job => job.ExecuteAsync(), Cron.Daily);
 RecurringJob.AddOrUpdate<ICostCalibrationJob>("anex-cost-calibration", job => job.ExecuteAsync(), Cron.Hourly);
 RecurringJob.AddOrUpdate<IQuotaRefreshJob>("anex-quota-refresh", job => job.ExecuteAsync(), Cron.Daily);
-RecurringJob.AddOrUpdate<IModelsDevSyncJob>("anex-models-dev-sync", job => job.ExecuteAsync(), Cron.Daily);
+RecurringJob.RemoveIfExists("anex-models-dev-sync");
 RecurringJob.AddOrUpdate<IHealthCheckJob>("anex-health-checks", job => job.ExecuteAsync(), "*/5 * * * *");
 RecurringJob.AddOrUpdate<IRetentionCleanupJob>("anex-retention", job => job.ExecuteAsync(), Cron.Daily);
 RecurringJob.AddOrUpdate<IAlertEscalationJob>("anex-alert-escalation", job => job.ExecuteAsync(), Cron.Minutely);

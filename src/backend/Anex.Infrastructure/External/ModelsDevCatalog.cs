@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified to ignore unconfigured synced catalog rows (2026-12-23).
 
 using System.Collections.Concurrent;
 using System.Text.Json;
@@ -61,7 +62,9 @@ public sealed class ModelsDevCatalog(IUnitOfWork unitOfWork, IHttpClientFactory 
         var document = await FetchAsync(request.SourceUrl, cancellationToken);
         var selected = SelectSuppliers(document.RootElement, request.SupplierNames).ToArray();
         var supported = selected.Where(supplier => ResolveEndpoint(supplier.Value) is not null).ToArray();
-        var existingSuppliers = unitOfWork.Repository<Supplier>().Query()
+        var existingSuppliers = unitOfWork.Repository<Supplier>().Query(supplier => supplier.Credentials, supplier => supplier.Models)
+            .ToArray()
+            .Where(supplier => supplier.Credentials.Count > 0 || supplier.Models.Any(model => model.ConfigurationSource != "ModelsDev"))
             .Select(supplier => new { supplier.Id, supplier.Name }).ToArray()
             .GroupBy(supplier => supplier.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key!, group => group.First().Id, StringComparer.OrdinalIgnoreCase);
@@ -210,6 +213,7 @@ public sealed class ModelsDevCatalog(IUnitOfWork unitOfWork, IHttpClientFactory 
     }
 
     private HashSet<string> ExistingModelKeys() => unitOfWork.Repository<ModelDefinition>().Query()
+        .Where(model => model.ConfigurationSource != "ModelsDev" || model.IsCustomOverride)
         .Select(model => new { model.SupplierId, model.Code }).ToArray()
         .Select(model => $"{model.SupplierId}:{model.Code}").ToHashSet(StringComparer.OrdinalIgnoreCase);
 

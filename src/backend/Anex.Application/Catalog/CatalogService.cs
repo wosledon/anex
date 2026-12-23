@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified to list only configured catalog entries (2026-12-23).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -46,7 +47,9 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
         {
             Permissions.Current.Require(Anex.Domain.Permissions.SupplierRead);
             return PageAsync(UnitOfWork.Repository<Supplier>().Query(s => s.Credentials, s => s.Models)
-                .OrderBy(s => s.Name).ToArray().Select(s => ToSupplierSummary(s)).AsQueryable(), page, pageSize);
+                .OrderBy(s => s.Name).ToArray()
+                .Where(s => s.Credentials.Count > 0 || s.Models.Any(m => m.ConfigurationSource != "ModelsDev"))
+                .Select(s => ToSupplierSummary(s)).AsQueryable(), page, pageSize);
         }, Anex.Domain.Permissions.SupplierRead);
 
     public Task<Result<SupplierDetail>> GetSupplierAsync(string id) =>
@@ -58,7 +61,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
             return new SupplierDetail(ToSupplierSummary(full), full.Endpoint.ToString(), ParseAuthentication(full.AuthenticationMode),
                 full.Credentials.Select(c => c.Id.ToString()).ToArray(),
                 UnitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
-                    .Where(m => m.SupplierId == full.Id).ToArray().Select(m => ToModelSummary(m, true)).ToArray(),
+                    .Where(m => m.SupplierId == full.Id && (m.ConfigurationSource != "ModelsDev" || m.IsCustomOverride))
+                    .ToArray().Select(m => ToModelSummary(m, true)).ToArray(),
                 new SupplierDataPolicy(false, false, false, full.ZeroDataRetention, 0, full.DataPolicySummary),
                 "Custom", full.Models.Select(m => m.Code).ToArray());
         }, Anex.Domain.Permissions.SupplierRead);
@@ -177,7 +181,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                 query = query.Where(m => m.SupplierId == id);
             }
 
-            var models = query.OrderBy(m => m.Code).ToArray();
+            var models = query.OrderBy(m => m.Code).ToArray()
+                .Where(m => m.ConfigurationSource != "ModelsDev" || m.IsCustomOverride).ToArray();
             if (!string.IsNullOrWhiteSpace(search))
             {
                 models = models.Where(m => m.Code.Contains(search, StringComparison.OrdinalIgnoreCase) ||
@@ -201,7 +206,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                  context.IsPlatformAdmin))
                 .Select(g => g.ModelId).ToHashSet();
             var models = UnitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
-                .Where(m => m.Status == EntityStatus.Enabled).OrderBy(m => m.Code).ToArray()
+                .Where(m => m.Status == EntityStatus.Enabled && (m.ConfigurationSource != "ModelsDev" || m.IsCustomOverride))
+                .OrderBy(m => m.Code).ToArray()
                 .Where(m => grants.Contains(m.Id) || grants.Count == 0)
                 .Where(m => string.IsNullOrWhiteSpace(search) || m.DisplayName.Contains(search, StringComparison.OrdinalIgnoreCase))
                 .Where(m => capability is null || capability.ToLowerInvariant() switch

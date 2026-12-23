@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to stop automatic models.dev catalog sync (2026-12-23).
 
 using System.Collections.Concurrent;
 using ApplicationException = Anex.Application.Common.ApplicationException;
@@ -22,7 +23,6 @@ namespace Anex.Application.Common;
 public interface IJobEnqueuer
 {
     Task EnqueueOrganizationSyncAsync(Guid runId);
-    Task EnqueueModelsDevSyncAsync();
     Task EnqueueHealthChecksAsync();
     Task EnqueueRetentionCleanupAsync();
     Task EnqueueAlertEscalationAsync();

@@ -12,6 +12,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified to verify configured-only catalog entries (2026-12-23).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -127,15 +128,13 @@ test('models.dev selection auto-fills supplier and model metadata before saving'
   await expect(page.getByRole('row', { name: /^GPT-4\.1/ })).toBeVisible()
 })
 
-test('models.dev preview opens and applies without crashing the catalog', async ({ page }) => {
+test('supplier catalog shows configured entries without bulk models.dev sync', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.goto('/admin/suppliers')
-  await page.getByRole('button', { name: 'Sync models.dev' }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await expect(page.getByText('5 new models')).toBeVisible()
-  await page.getByRole('button', { name: 'Apply updates' }).click()
-  await expect(page.getByText('models.dev catalog synchronized.')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Suppliers & models' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sync models.dev' })).toHaveCount(0)
+  await expect(page.getByText('Only configured suppliers and models appear in the catalog.')).toBeVisible()
+  await expect(page.getByRole('row', { name: /^N Northstar Inference/ })).toBeVisible()
 })
 
 test('navigation parents expand without navigating and expose their pages as children', async ({ page }) => {

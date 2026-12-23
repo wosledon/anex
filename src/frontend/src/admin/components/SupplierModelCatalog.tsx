@@ -9,12 +9,12 @@
 // See the License for the specific language governing permissions and
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified to show only configured catalog entries (2026-12-23).
 // Modified for the soot and lime console redesign (2026-12-23).
 
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined'
 import MoreVertOutlinedIcon from '@mui/icons-material/MoreVertOutlined'
 import Avatar from '@mui/material/Avatar'
 import Box from '@mui/material/Box'
@@ -45,7 +45,7 @@ import { useApiMutation, useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { modelRequest, modelStatusRequest, supplierRequest } from '../../shared/api/payloads'
 import type { ModelView, QueryPage, SupplierView } from '../../shared/api/view-models'
-import { compact, formatDate, money, number } from '../../shared/format'
+import { compact, money, number } from '../../shared/format'
 import { supplierModelSchema, type SupplierModelFormValues } from '../../shared/forms/schemas'
 import { useI18n } from '../../shared/i18n'
 import type { components } from '../../shared/api-schema'
@@ -113,7 +113,6 @@ export function SupplierModelCatalog() {
   const [grouped, setGrouped] = useState(true)
   const [dialog, setDialog] = useState<CatalogDialog | null>(null)
   const [selectedSupplier, setSelectedSupplier] = useState<SupplierView | null>(null)
-  const [preview, setPreview] = useState<ModelsDevPreview | null>(null)
   const [createSource, setCreateSource] = useState<'catalog' | 'custom'>('catalog')
   const [catalogSuppliers, setCatalogSuppliers] = useState<ModelsDevSupplier[]>([])
   const [catalogPreview, setCatalogPreview] = useState<ModelsDevPreview | null>(null)
@@ -122,7 +121,6 @@ export function SupplierModelCatalog() {
   const [catalogModelId, setCatalogModelId] = useState('')
   const [catalogSearch, setCatalogSearch] = useState('')
   const [catalogError, setCatalogError] = useState<string | null>(null)
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
   const [rowMenu, setRowMenu] = useState<{ anchor: HTMLElement; supplier: SupplierView } | null>(null)
 
   const suppliers = useApiQuery<QueryPage<SupplierView>>(
@@ -153,10 +151,6 @@ export function SupplierModelCatalog() {
     method: 'POST',
     invalidate: [queryKeys.admin('models'), queryKeys.admin('suppliers')],
   })
-  const previewMutation = useApiMutation<Schema['ModelsDevImportPreviewRequest'], ModelsDevPreview>({
-    path: '/api/v1/admin/models/models-dev/preview',
-    method: 'POST',
-  })
   const catalogMutation = useApiMutation<Schema['ModelsDevImportPreviewRequest'], ModelsDevPreview>({
     path: '/api/v1/admin/models/models-dev/preview',
     method: 'POST',
@@ -164,14 +158,6 @@ export function SupplierModelCatalog() {
   const credentialMutation = useApiMutation<Schema['CreateSupplierCredentialRequest']>({
     path: (body) => `/api/v1/admin/suppliers/${body.supplierId}/credentials`,
     method: 'POST',
-  })
-  const importMutation = useApiMutation<{
-    previewId: string
-    preserveCustomOverrides: boolean
-  }>({
-    path: '/api/v1/admin/models/models-dev/import',
-    method: 'POST',
-    invalidate: [queryKeys.admin('models'), queryKeys.admin('suppliers')],
   })
   const testMutation = useApiMutation<{ id: string }>({
     path: (body) => `/api/v1/admin/suppliers/${body.id}/test`,
@@ -576,48 +562,14 @@ export function SupplierModelCatalog() {
       <PageHeader
         title={t('Suppliers & models')}
         description={t(
-          'Configure supplier connections and their models in one place. models.dev provides the initial catalog template; custom settings always take precedence.',
+          'Configure supplier connections and their models in one place. Only configured suppliers and models appear in the catalog.',
         )}
         actions={
-          canManageSuppliers || canManageModels ? (
-          <>
-            {canManageModels ? (
-            <AppButton
-              variant="outlined"
-              startIcon={<SyncOutlinedIcon />}
-              loading={previewMutation.isPending}
-              onClick={async () => {
-                try {
-                  setPreview(
-                    await previewMutation.mutateAsync({
-                      sourceUrl: null,
-                      supplierNames: null,
-                      page: 1,
-                      pageSize: 50,
-                    }),
-                  )
-                } catch (error) {
-                  showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
-                }
-              }}
-            >
-              {t('Sync models.dev')}
-            </AppButton>
-            ) : null}
-            {canManageSuppliers && canManageModels ? (
+          canManageSuppliers && canManageModels ? (
             <AppButton variant="contained" onClick={openCreate}>
               {t('Add supplier & model')}
             </AppButton>
-            ) : null}
-          </>
           ) : null
-        }
-        meta={
-          <Typography variant="caption" color="text.secondary">
-            {lastSyncedAt
-              ? t('Last synced: {time}').replace('{time}', formatDate(lastSyncedAt))
-              : t('Last synced: not yet in this session')}
-          </Typography>
         }
       />
       <Panel
@@ -1072,66 +1024,6 @@ export function SupplierModelCatalog() {
             </>
           ) : null}
         </Stack>
-      </AppDialog>
-
-      <AppDialog
-        open={Boolean(preview)}
-        onClose={() => setPreview(null)}
-        title={t('models.dev import preview')}
-        description={t(
-          'Review the catalog changes before applying them. Custom endpoint, credential, mapping, price and status overrides will be preserved.',
-        )}
-        actions={
-          <>
-            <AppButton color="inherit" onClick={() => setPreview(null)}>
-              {t('Cancel')}
-            </AppButton>
-            <AppButton
-              variant="contained"
-              loading={importMutation.isPending}
-              onClick={async () => {
-                if (!preview) return
-                try {
-                  await importMutation.mutateAsync({
-                    previewId: preview.previewId,
-                    preserveCustomOverrides: true,
-                  })
-                  setLastSyncedAt(new Date().toISOString())
-                  setPreview(null)
-                  showSnackbar(t('models.dev catalog synchronized.'))
-                } catch (error) {
-                  showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
-                }
-              }}
-            >
-              {t('Apply updates')}
-            </AppButton>
-          </>
-        }
-      >
-        {preview ? (
-          <Stack spacing={2} sx={{ pt: 1 }}>
-            <Stack direction="row" spacing={2} flexWrap="wrap">
-              <StatusChip
-                label={t('{count} new suppliers').replace('{count}', number(Number(preview.newSupplierCount)))}
-                tone="info"
-              />
-              <StatusChip
-                label={t('{count} new models').replace('{count}', number(Number(preview.newModelCount)))}
-                tone="info"
-              />
-              <StatusChip
-                label={t('{count} price updates').replace('{count}', number(Number(preview.updatedPriceCount)))}
-                tone="warning"
-              />
-            </Stack>
-            {(preview.warnings ?? []).map((warning) => (
-              <Typography key={warning} variant="body2" color="text.secondary">
-                {catalogWarningLabel(warning)}
-              </Typography>
-            ))}
-          </Stack>
-        ) : null}
       </AppDialog>
 
       <DetailDrawer

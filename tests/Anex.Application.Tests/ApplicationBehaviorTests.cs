@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified to stop automatic models.dev catalog sync (2026-12-23).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -516,7 +517,6 @@ public sealed class ApplicationBehaviorTests
     private sealed class FakeJobEnqueuer : IJobEnqueuer
     {
         public Task EnqueueOrganizationSyncAsync(Guid runId) => Task.CompletedTask;
-        public Task EnqueueModelsDevSyncAsync() => Task.CompletedTask;
         public Task EnqueueHealthChecksAsync() => Task.CompletedTask;
         public Task EnqueueRetentionCleanupAsync() => Task.CompletedTask;
         public Task EnqueueAlertEscalationAsync() => Task.CompletedTask;

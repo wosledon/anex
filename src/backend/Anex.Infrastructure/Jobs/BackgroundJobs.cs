@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified to stop automatic models.dev catalog sync (2026-12-23).
 
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -205,22 +206,6 @@ public sealed class OrganizationSyncSchedulerJob(IUnitOfWork unitOfWork, IApplic
 }
 
 public interface IOrganizationSyncSchedulerJob
-{
-    Task ExecuteAsync(CancellationToken cancellationToken = default);
-}
-
-public sealed class ModelsDevSyncJob(IModelsDevCatalog catalog, IAuditWriter auditWriter) : IModelsDevSyncJob
-{
-    public async Task ExecuteAsync(CancellationToken cancellationToken = default)
-    {
-        var preview = await catalog.PreviewAsync(new Anex.Contracts.Catalog.ModelsDevImportPreviewRequest(), cancellationToken);
-        var result = await catalog.ImportAsync(new Anex.Contracts.Catalog.ModelsDevImportRequest(preview.PreviewId, true), cancellationToken);
-        await auditWriter.WriteAsync("models-dev.sync", "ModelCatalog", preview.PreviewId, result.Status, Guid.NewGuid().ToString(),
-            category: "Configuration");
-    }
-}
-
-public interface IModelsDevSyncJob
 {
     Task ExecuteAsync(CancellationToken cancellationToken = default);
 }

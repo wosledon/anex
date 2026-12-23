@@ -12,6 +12,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the full-canvas routing DAG (2026-12-23).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified to show only configured catalog entries (2026-12-23).
 
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
@@ -1360,4 +1361,6 @@ export const zhExtra: Record<string, string> = {
   'The enterprise route graph will be validated, audited and published for every employee and workload that uses these models. Personal routes are not changed. You can roll back from Config releases.':
     '企业路由图将通过校验和审计，并发布给使用这些模型的所有员工和工作负载。个人路由不会改变。您可以在配置发布中回滚。',
   'Public model name': '公开模型名称',
+  'Configure supplier connections and their models in one place. Only configured suppliers and models appear in the catalog.':
+    '在一个入口配置供应商连接及其模型。目录仅显示已配置的供应商与模型。',
 }
