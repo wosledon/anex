@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the mind-map routing hierarchy (2026-12-23).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -268,6 +269,7 @@ const references = {
   suppliers: new Map<string, string>(),
   supplierHealth: new Map<string, boolean | null>(),
   models: new Map<string, string>(),
+  modelCodes: new Map<string, string>(),
   organizations: new Map<string, string>(),
   users: new Map<string, string>(),
   loaded: false as boolean,
@@ -371,6 +373,7 @@ function mapSupplier(value: SupplierWire): SupplierView {
 
 function mapModel(value: ModelWire, detail?: ModelDetailWire | null): ModelView {
   references.models.set(value.id, value.logicalName)
+  if (value.upstreamModelId) references.modelCodes.set(value.id, value.upstreamModelId)
   const price = detail?.prices[0]
   return {
     id: value.id,
@@ -398,6 +401,7 @@ function mapModel(value: ModelWire, detail?: ModelDetailWire | null): ModelView 
 
 function mapEmployeeModel(value: ModelWire): EmployeeModelView {
   references.models.set(value.id, value.logicalName)
+  if (value.upstreamModelId) references.modelCodes.set(value.id, value.upstreamModelId)
   return {
     id: value.id,
     name: value.logicalName,
@@ -552,12 +556,26 @@ function routeStrategy(value?: string | null) {
   return 'priority'
 }
 
-function mapRouteGraph(payload: unknown, calls: CallWire[], selectedRouteId?: string | null): RouteGraphView {
-  const routes = items<RouteWire>(payload)
-  const route = routes.find((item) => item.id === selectedRouteId) ?? routes[0]
-  const selectedRoutes = route ? [route] : []
-  const routeModel = route?.nodes.find((node) => String(node.kind) === 'modelEntry')?.name
-  const routeCalls = calls.filter((call) => call.logicalModel === routeModel)
+function mapRouteGraph(payload: unknown, calls: CallWire[], _selectedRouteId?: string | null): RouteGraphView {
+  const allRoutes = items<RouteWire>(payload)
+  const latestByName = new Map<string, RouteWire>()
+  for (const route of allRoutes) {
+    const key = route.name || route.id
+    const existing = latestByName.get(key)
+    if (!existing || numeric(route.version) > numeric(existing.version)) latestByName.set(key, route)
+  }
+  const routes = [...latestByName.values()].sort((left, right) => left.name.localeCompare(right.name))
+  const routeModels = routes
+    .map((route) => ({ route, entry: route.nodes.find((node) => String(node.kind) === 'modelEntry') }))
+    .filter((item): item is { route: RouteWire; entry: Schema['RouteNode'] } => Boolean(item.entry))
+  const modelLabels = new Set(routeModels.map((item) => item.entry.name))
+  const routeCalls = calls.filter((call) => modelLabels.has(call.logicalModel))
+  const routeMeta = (route: RouteWire) => ({
+    routeId: route.id,
+    routeName: route.name,
+    routeVersion: numeric(route.version),
+    routePublished: route.status.toLowerCase() === 'published',
+  })
   const nodes: RouteGraphView['nodes'] = [
     {
       id: 'gateway',
@@ -569,40 +587,71 @@ function mapRouteGraph(payload: unknown, calls: CallWire[], selectedRouteId?: st
     },
   ]
   const edges: RouteGraphView['edges'] = []
-  for (const route of selectedRoutes) {
+  const seenModels = new Set<string>()
+  for (const { route, entry } of routeModels) {
+    const modelKey = (entry.name ?? '').trim().toLowerCase()
+    if (seenModels.has(modelKey)) continue
+    seenModels.add(modelKey)
+    const entryConfiguration = record(entry.configuration)
+    const modelId = text(entry.modelId, text(entryConfiguration.modelId, '')) || undefined
+    const modelCalls = calls.filter((call) => call.logicalModel === entry.name)
+    nodes.push({
+      id: entry.id,
+      kind: 'model',
+      label: entry.name,
+      subtitle: l('Public model'),
+      status: 'healthy',
+      metric: l('{count} calls').replace('{count}', String(modelCalls.length)),
+      modelId,
+      configuration: entry.configuration ?? undefined,
+      ...routeMeta(route),
+    })
+    edges.push({ id: `gateway-${route.id}`, source: 'gateway', target: entry.id })
+    const routeNodeIds = new Set(route.nodes.map((node) => node.id))
     for (const node of route.nodes) {
-      const kind =
-        String(node.kind) === 'modelEntry' ? 'model' : String(node.kind) === 'strategy' ? 'strategy' : 'supplier'
+      if (node.id === entry.id) continue
+      const kind = String(node.kind) === 'strategy' ? 'strategy' : 'supplier'
       const configuration = record(node.configuration)
       const supplierId = text(configuration.supplierId, node.supplierId ?? '') || undefined
-      nodes.push({
-        id: node.id,
-        kind,
-        label: node.name,
-        subtitle:
-          kind === 'model'
-            ? route.name
-            : kind === 'strategy'
-              ? routeStrategy(node.strategy)
-              : name(references.suppliers, supplierId) || undefined,
-        status: kind === 'supplier' ? health(references.supplierHealth.get(supplierId ?? '')) : 'healthy',
-        metric:
-          kind === 'supplier'
-            ? health(references.supplierHealth.get(supplierId ?? ''))
-            : kind === 'model'
-              ? l('{count} calls').replace(
-                  '{count}',
-                  String(calls.filter((call) => call.logicalModel === node.name).length),
-                )
-              : undefined,
-        modelId: node.modelId ?? undefined,
-        supplierId,
-        strategy: node.strategy == null ? undefined : routeStrategy(node.strategy),
-        priority: node.priority == null ? undefined : numeric(node.priority),
-        configuration: node.configuration ?? undefined,
-      })
+      const targetModelId = text(configuration.modelId, node.modelId ?? '') || undefined
+      if (kind === 'strategy') {
+        nodes.push({
+          id: node.id,
+          kind,
+          label: node.name,
+          subtitle: routeStrategy(node.strategy),
+          status: 'active',
+          strategy: node.strategy == null ? undefined : routeStrategy(node.strategy),
+          priority: node.priority == null ? undefined : numeric(node.priority),
+          configuration: node.configuration ?? undefined,
+          ...routeMeta(route),
+        })
+      } else {
+        const supplierName =
+          references.suppliers.get(supplierId ?? '') ||
+          (node.name.includes(' · ') ? node.name.split(' · ')[0] : node.name)
+        const savedTarget = node.name.includes(' · ') ? node.name.split(' · ').slice(1).join(' · ') : ''
+        const modelFromReferences =
+          references.modelCodes.get(targetModelId ?? '') || references.models.get(targetModelId ?? '')
+        const modelCode =
+          modelFromReferences || (targetModelId && targetModelId === modelId ? entry.name : '') || savedTarget
+        const supplierHealth = health(references.supplierHealth.get(supplierId ?? ''))
+        nodes.push({
+          id: node.id,
+          kind,
+          label: modelCode ? `${supplierName} · ${modelCode}` : supplierName,
+          subtitle: modelCode || l('Supplier + model'),
+          status: supplierHealth,
+          metric: supplierHealth,
+          supplierId,
+          modelId: targetModelId,
+          configuration: node.configuration ?? undefined,
+          ...routeMeta(route),
+        })
+      }
     }
     for (const edge of route.edges) {
+      if (!routeNodeIds.has(edge.fromNodeId) || !routeNodeIds.has(edge.toNodeId)) continue
       const rawWeight = edge.weight == null ? undefined : numeric(edge.weight)
       const sourceNode = route.nodes.find((node) => node.id === edge.fromNodeId)
       const weighted = routeStrategy(sourceNode?.strategy) === 'weighted'
@@ -633,21 +682,47 @@ function mapRouteGraph(payload: unknown, calls: CallWire[], selectedRouteId?: st
         })),
       })
     }
-    const entry = route.nodes.find((node) => String(node.kind) === 'modelEntry')
-    if (entry) edges.push({ id: `gateway-${route.id}`, source: 'gateway', target: entry.id })
+    const hasEdge = (source: string, target: string) =>
+      edges.some((edge) => edge.source === source && edge.target === target)
+    const strategies = route.nodes.filter((node) => String(node.kind) === 'strategy')
+    for (const strategy of strategies) {
+      if (!hasEdge(entry.id, strategy.id)) {
+        edges.push({ id: `fallback-${entry.id}-${strategy.id}`, source: entry.id, target: strategy.id })
+      }
+    }
+    const suppliers = route.nodes.filter((node) => String(node.kind) === 'supplier')
+    for (const supplier of suppliers) {
+      const attached = strategies.some((strategy) => hasEdge(strategy.id, supplier.id))
+      if (!attached && strategies[0]) {
+        edges.push({
+          id: `fallback-${strategies[0].id}-${supplier.id}`,
+          source: strategies[0].id,
+          target: supplier.id,
+          priority: 1,
+          failover: true,
+          failoverOrder: 1,
+        })
+      }
+    }
   }
-  const reliability = route?.reliability
+  const reliability = routes[0]?.reliability
   const failed = routeCalls.filter((call) => call.status.toLowerCase() !== 'succeeded').length
+  const latestVersion = Math.max(0, ...routes.map((route) => numeric(route.version)))
   return {
-    routeId: route?.id,
-    name: route?.name,
-    routes: routes.map((item) => ({ id: item.id, name: item.name, status: item.status, version: numeric(item.version) })),
+    routeId: routes[0]?.id,
+    name: l('Enterprise route graph'),
+    routes: routes.map((item) => ({
+      id: item.id,
+      name: item.name,
+      status: item.status,
+      version: numeric(item.version),
+    })),
     nodes,
     edges,
-    version: `v${numeric(route?.version)}`,
-    published: route?.status.toLowerCase() === 'published',
+    version: `v${latestVersion}`,
+    published: routes.length > 0 && routes.every((route) => route.status.toLowerCase() === 'published'),
     metrics: {
-      models: route ? 1 : 0,
+      models: nodes.filter((node) => node.kind === 'model').length,
       strategies: nodes.filter((node) => node.kind === 'strategy').length,
       healthyUpstreams: nodes.filter((node) => node.kind === 'supplier' && node.status === 'healthy').length,
       successRate: routeCalls.length ? Number((100 - (failed / routeCalls.length) * 100).toFixed(1)) : 100,
@@ -676,18 +751,32 @@ function mapRouteGraph(payload: unknown, calls: CallWire[], selectedRouteId?: st
 async function ensureReferences(request: RawRequest) {
   if (references.loaded) return
   if (!referencePromise) {
+    const fetchAllPages = async <T>(path: string) => {
+      const collected: T[] = []
+      for (let page = 1; page <= 25; page += 1) {
+        const response = await request<Page<T>>(`${path}?page=${page}&pageSize=500`)
+        const batch = items<T>(response)
+        collected.push(...batch)
+        const total = numeric(record(response).totalCount, collected.length)
+        if (batch.length === 0 || collected.length >= total) break
+      }
+      return collected
+    }
     referencePromise = Promise.all([
-      request<Page<SupplierWire>>('/api/v1/admin/suppliers'),
-      request<Page<ModelWire>>('/api/v1/admin/models'),
+      fetchAllPages<SupplierWire>('/api/v1/admin/suppliers'),
+      request<Page<ModelWire>>('/api/v1/admin/models?page=1&pageSize=500'),
       request<Page<OrganizationWire>>('/api/v1/admin/organizations'),
       request<Page<UserWire>>('/api/v1/admin/users'),
     ])
       .then(([suppliers, models, organizations, users]) => {
-        items<SupplierWire>(suppliers).forEach((value) => {
+        suppliers.forEach((value) => {
           references.suppliers.set(value.id, value.name)
           references.supplierHealth.set(value.id, value.healthy)
         })
-        items<ModelWire>(models).forEach((value) => references.models.set(value.id, value.logicalName))
+        items<ModelWire>(models).forEach((value) => {
+          references.models.set(value.id, value.logicalName)
+          if (value.upstreamModelId) references.modelCodes.set(value.id, value.upstreamModelId)
+        })
         items<OrganizationWire>(organizations).forEach((value) => references.organizations.set(value.id, value.name))
         items<UserWire>(users).forEach((value) => references.users.set(value.id, value.displayName))
         references.loaded = true

@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the mind-map routing hierarchy (2026-12-23).
 
 export type Protocol = 'openai' | 'openai-responses' | 'anthropic'
 export type Health = 'healthy' | 'degraded' | 'unhealthy'
@@ -88,6 +89,11 @@ export type DagNode = {
   strategy?: string
   priority?: number
   configuration?: Record<string, string>
+  routeId?: string
+  routeName?: string
+  routeVersion?: number
+  routePublished?: boolean
+  modelSource?: 'configured' | 'custom'
 }
 
 export type RouteConditionView = {

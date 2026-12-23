@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the mind-map routing hierarchy (2026-12-23).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -40,7 +41,8 @@ const capabilities = {
 }
 
 const request = async <T>(path: string): Promise<T> => {
-  if (path === '/api/v1/admin/suppliers')
+  const pathname = path.split('?')[0]
+  if (pathname === '/api/v1/admin/suppliers')
     return {
       items: [
         {
@@ -55,8 +57,8 @@ const request = async <T>(path: string): Promise<T> => {
         },
       ],
     } as T
-  if (path === '/api/v1/admin/models') return { items: [] } as T
-  if (path === '/api/v1/admin/models/model-1')
+  if (pathname === '/api/v1/admin/models') return { items: [] } as T
+  if (pathname === '/api/v1/admin/models/model-1')
     return {
       model: {},
       prices: [
@@ -71,11 +73,11 @@ const request = async <T>(path: string): Promise<T> => {
         },
       ],
     } as T
-  if (path === '/api/v1/admin/organizations')
+  if (pathname === '/api/v1/admin/organizations')
     return {
       items: [{ id: 'org-1', name: 'Engineering', status: 'active', memberCount: 10, descendantMemberCount: 10 }],
     } as T
-  if (path === '/api/v1/admin/users')
+  if (pathname === '/api/v1/admin/users')
     return {
       items: [
         {
@@ -324,7 +326,7 @@ describe('live API adapters', () => {
     expect(result.reliability.degradationOrder).toEqual(['explicit error'])
   })
 
-  it('selects one enterprise route and normalizes only weighted branches', async () => {
+  it('builds one mind-map graph from latest routes and normalizes only weighted branches', async () => {
     const reliability = { maxRetries: 1, circuitBreakerErrorRate: 0.05, degradationOrder: ['error'] }
     const selectedRouteRequest = async <T>(path: string): Promise<T> => {
       if (path === '/api/v1/admin/calls') return {
@@ -370,16 +372,28 @@ describe('live API adapters', () => {
       },
       selectedRouteRequest,
     )
-    expect(result.routeId).toBe('route-2')
-    expect(result.name).toBe('second-model')
+    expect(result.routeId).toBe('route-1')
+    expect(result.name).toBe('Enterprise route graph')
     expect(result.routes).toHaveLength(2)
-    expect(result.nodes.map((node) => node.id)).toEqual(['gateway', 'second-entry', 'weighted', 'primary', 'backup'])
+    expect(result.nodes.map((node) => node.id)).toEqual([
+      'gateway',
+      'first-entry',
+      'second-entry',
+      'weighted',
+      'primary',
+      'backup',
+    ])
+    expect(result.edges.find((edge) => edge.source === 'gateway' && edge.target === 'second-entry')).toBeTruthy()
     expect(result.edges.find((edge) => edge.id === 'entry-edge')?.weight).toBeUndefined()
     expect(result.edges.find((edge) => edge.id === 'primary-edge')?.weight).toBe(25)
     expect(result.edges.find((edge) => edge.id === 'backup-edge')?.weight).toBe(75)
-    expect(result.nodes.find((node) => node.id === 'primary')?.subtitle).toBe('Northstar')
-    expect(result.nodes[0].metric).toBe('1 calls')
+    expect(result.nodes.find((node) => node.id === 'primary')?.label).toBe('Northstar')
+    expect(result.nodes.find((node) => node.id === 'second-entry')?.routeName).toBe('second-model')
+    expect(result.nodes.find((node) => node.id === 'second-entry')?.subtitle).toBe('Public model')
+    expect(result.nodes[0].metric).toBe('2 calls')
+    expect(result.metrics.models).toBe(2)
     expect(result.metrics.failovers).toBe(1)
+    expect(result.published).toBe(false)
   })
 
   it('never requests administrator references for employee quota and device views', async () => {

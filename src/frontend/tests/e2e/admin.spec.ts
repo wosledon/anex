@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified for the mind-map routing hierarchy (2026-12-23).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -190,6 +191,59 @@ test('route editor saves added nodes and reliability settings', async ({ page })
   await page.getByRole('button', { name: 'Save draft' }).click()
   await expect(page.getByText('Route draft saved and validated.')).toBeVisible()
   await expect(page.getByText('Cost policy').first()).toBeVisible()
+})
+
+test('route editor builds the gateway mind map and rejects duplicate public model names', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/routing')
+  await expect(page.getByRole('button', { name: /Public model aurora-4\.1/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Routing Priority \+ failover/ }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: /Supplier \+ model Northstar Inference · aurora-4\.1, Aurora 4\.1/ })).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Add node' }).click()
+  let dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Model source').click()
+  await page.getByRole('option', { name: 'Custom model name' }).click()
+  await dialog.getByLabel('Public model name').fill('team-summary')
+  await dialog.getByLabel('Base configured model').click()
+  await page.getByRole('option', { name: 'Aurora 4.1 (aurora-4.1)' }).click()
+  await dialog.getByRole('button', { name: 'Add node' }).click()
+  await expect(page.getByRole('button', { name: /Public model team-summary/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add node' }).click()
+  dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Model source').click()
+  await page.getByRole('option', { name: 'Custom model name' }).click()
+  await dialog.getByLabel('Public model name').fill('Team-Summary')
+  await dialog.getByLabel('Base configured model').click()
+  await page.getByRole('option', { name: 'Aurora 4.1 (aurora-4.1)' }).click()
+  await dialog.getByRole('button', { name: 'Add node' }).click()
+  await expect(page.getByText('A public model with this name already exists.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  await page.getByRole('button', { name: /Public model team-summary/ }).click()
+  await page.getByRole('button', { name: 'Add child node' }).click()
+  dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Routing strategy').click()
+  await page.getByRole('option', { name: 'lowest-cost' }).click()
+  await dialog.getByLabel('Node label').fill('Team fallback')
+  await dialog.getByRole('button', { name: 'Add node' }).click()
+  await expect(page.getByRole('button', { name: /Routing Team fallback/ })).toBeVisible()
+
+  await page.getByRole('button', { name: /Routing Team fallback/ }).click()
+  await page.getByRole('button', { name: 'Add child node' }).click()
+  dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Supplier', { exact: true }).click()
+  await page.getByRole('option', { name: 'Northstar Inference' }).click()
+  await dialog.getByLabel('Upstream model', { exact: true }).click()
+  await page.getByRole('option', { name: 'Aurora 4.1 (aurora-4.1)' }).click()
+  await dialog.getByRole('button', { name: 'Add node' }).click()
+  await expect(page.getByRole('button', { name: /Supplier \+ model Northstar Inference · aurora-4\.1, Aurora 4\.1/ })).toHaveCount(2)
+
+  await page.getByRole('button', { name: 'Save draft' }).click()
+  await expect(page.getByText('Route draft saved and validated.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Public model team-summary/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Supplier \+ model Northstar Inference · aurora-4\.1, Aurora 4\.1/ })).toHaveCount(2)
 })
 
 test('retention policy saves edited values instead of the loaded values', async ({ page }) => {

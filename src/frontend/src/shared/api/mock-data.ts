@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified for the mind-map routing hierarchy (2026-12-23).
 
 import type { components } from '../api-schema'
 import type {
@@ -296,7 +297,7 @@ const calls: CallView[] = Array.from({ length: 24 }, (_, index) => ({
 
 let routeGraph: RouteGraphView = {
   routeId: 'route-aurora',
-  name: 'enterprise-route',
+  name: 'Enterprise route graph',
   version: 'v42',
   published: true,
   nodes: [
@@ -316,6 +317,10 @@ let routeGraph: RouteGraphView = {
       status: 'healthy',
       metric: '61% traffic',
       modelId: 'model-1',
+      routeId: 'route-aurora',
+      routeName: 'enterprise-aurora',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
       id: 'atlas',
@@ -325,6 +330,10 @@ let routeGraph: RouteGraphView = {
       status: 'healthy',
       metric: '27% traffic',
       modelId: 'model-3',
+      routeId: 'route-atlas',
+      routeName: 'enterprise-atlas',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
       id: 'reason',
@@ -334,60 +343,132 @@ let routeGraph: RouteGraphView = {
       status: 'degraded',
       metric: '12% traffic',
       modelId: 'model-4',
+      routeId: 'route-reason',
+      routeName: 'enterprise-reason',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
-      id: 'priority',
+      id: 'aurora-priority',
       kind: 'strategy',
       label: 'Priority + failover',
-      subtitle: 'org.region = cn-east',
+      subtitle: 'priority',
       status: 'active',
       metric: 'p95 1.18s',
       strategy: 'priority',
+      routeId: 'route-aurora',
+      routeName: 'enterprise-aurora',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
-      id: 'cost',
+      id: 'aurora-cost',
       kind: 'strategy',
       label: 'Lowest cost',
-      subtitle: 'price configured',
+      subtitle: 'lowest-cost',
       status: 'active',
       metric: '¥0.42 saved',
       strategy: 'lowest-cost',
+      routeId: 'route-aurora',
+      routeName: 'enterprise-aurora',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
-      id: 'latency',
+      id: 'atlas-latency',
       kind: 'strategy',
       label: 'Lowest latency',
-      subtitle: 'live health window',
+      subtitle: 'lowest-latency',
       status: 'active',
       metric: 'p95 820ms',
       strategy: 'lowest-latency',
+      routeId: 'route-atlas',
+      routeName: 'enterprise-atlas',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
-      id: 'northstar',
+      id: 'reason-priority',
+      kind: 'strategy',
+      label: 'Priority + failover',
+      subtitle: 'priority',
+      status: 'active',
+      metric: 'p95 1.46s',
+      strategy: 'priority',
+      routeId: 'route-reason',
+      routeName: 'enterprise-reason',
+      routeVersion: 42,
+      routePublished: true,
+    },
+    {
+      id: 'northstar-aurora',
       kind: 'supplier',
-      label: 'Northstar',
-      subtitle: 'aurora-4.1',
+      label: 'Northstar Inference · aurora-4.1',
+      subtitle: 'Aurora 4.1',
       status: 'healthy',
       metric: '99.6% success',
       supplierId: 'sup-1',
+      modelId: 'model-1',
+      routeId: 'route-aurora',
+      routeName: 'enterprise-aurora',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
-      id: 'atlas-upstream',
+      id: 'atlas-aurora-failover',
       kind: 'supplier',
-      label: 'Atlas Compute',
-      subtitle: 'atlas-code-70b',
+      label: 'Atlas Compute · atlas-code-70b',
+      subtitle: 'Atlas Code 70B',
       status: 'healthy',
       metric: '99.1% success',
       supplierId: 'sup-2',
+      modelId: 'model-3',
+      routeId: 'route-aurora',
+      routeName: 'enterprise-aurora',
+      routeVersion: 42,
+      routePublished: true,
     },
     {
-      id: 'meridian',
+      id: 'northstar-aurora-mini',
       kind: 'supplier',
-      label: 'Meridian',
-      subtitle: 'meridian-reason',
+      label: 'Northstar Inference · aurora-4.1-mini',
+      subtitle: 'Aurora 4.1 Mini',
+      status: 'healthy',
+      metric: '99.7% success',
+      supplierId: 'sup-1',
+      modelId: 'model-2',
+      routeId: 'route-aurora',
+      routeName: 'enterprise-aurora',
+      routeVersion: 42,
+      routePublished: true,
+    },
+    {
+      id: 'atlas-atlas',
+      kind: 'supplier',
+      label: 'Atlas Compute · atlas-code-70b',
+      subtitle: 'Atlas Code 70B',
+      status: 'healthy',
+      metric: '99.1% success',
+      supplierId: 'sup-2',
+      modelId: 'model-3',
+      routeId: 'route-atlas',
+      routeName: 'enterprise-atlas',
+      routeVersion: 42,
+      routePublished: true,
+    },
+    {
+      id: 'meridian-reason',
+      kind: 'supplier',
+      label: 'Meridian Research · meridian-reason',
+      subtitle: 'Meridian Reason',
       status: 'degraded',
       metric: '97.4% success',
       supplierId: 'sup-3',
+      modelId: 'model-4',
+      routeId: 'route-reason',
+      routeName: 'enterprise-reason',
+      routeVersion: 42,
+      routePublished: true,
     },
   ],
   edges: [
@@ -397,20 +478,20 @@ let routeGraph: RouteGraphView = {
     {
       id: 'e4',
       source: 'aurora',
-      target: 'priority',
+      target: 'aurora-priority',
       condition: 'core workload',
       conditions: [{ kind: 'requestTag', operator: 'equals', field: 'workload', value: 'core', description: 'core workload' }],
     },
-    { id: 'e5', source: 'aurora', target: 'cost', weight: 58 },
-    { id: 'e6', source: 'atlas', target: 'latency', weight: 44 },
-    { id: 'e7', source: 'reason', target: 'priority', weight: 56 },
-    { id: 'e8', source: 'priority', target: 'northstar', priority: 1, failover: true },
-    { id: 'e9', source: 'priority', target: 'atlas-upstream', priority: 2, failover: true },
-    { id: 'e10', source: 'cost', target: 'northstar', weight: 72 },
-    { id: 'e11', source: 'latency', target: 'atlas-upstream', weight: 81 },
-    { id: 'e12', source: 'priority', target: 'meridian', priority: 3, failover: true },
+    { id: 'e5', source: 'aurora', target: 'aurora-cost', weight: 58 },
+    { id: 'e6', source: 'atlas', target: 'atlas-latency', weight: 44 },
+    { id: 'e7', source: 'reason', target: 'reason-priority', weight: 56 },
+    { id: 'e8', source: 'aurora-priority', target: 'northstar-aurora', priority: 1, failover: true },
+    { id: 'e9', source: 'aurora-priority', target: 'atlas-aurora-failover', priority: 2, failover: true },
+    { id: 'e10', source: 'aurora-cost', target: 'northstar-aurora-mini', weight: 72 },
+    { id: 'e11', source: 'atlas-latency', target: 'atlas-atlas', weight: 81 },
+    { id: 'e12', source: 'reason-priority', target: 'meridian-reason', priority: 1, failover: true },
   ],
-  metrics: { models: 3, strategies: 3, healthyUpstreams: 2, successRate: 99.2, failovers: 18 },
+  metrics: { models: 3, strategies: 4, healthyUpstreams: 4, successRate: 99.2, failovers: 18 },
   reliability: {
     retries: 2,
     connectionTimeout: 8,
@@ -1425,17 +1506,37 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     if (supplier) supplier.models += 1
     return model as T
   }
+  const mockRouteStrategy = (value?: string | null) => {
+    const normalized = String(value ?? '').toLowerCase().replaceAll(/[^a-z]/g, '')
+    if (normalized === 'lowestcost') return 'lowest-cost'
+    if (normalized === 'lowestlatency') return 'lowest-latency'
+    if (normalized === 'weighted') return 'weighted'
+    if (normalized === 'affinity') return 'affinity'
+    return 'priority'
+  }
   if (path.startsWith('/api/v1/admin/routing/simulate')) {
+    const body = JSON.parse(String(init.body ?? '{}')) as { modelId?: string | null }
+    const model = routeGraph.nodes.find((node) => node.kind === 'model' && node.modelId === body.modelId)
+      ?? routeGraph.nodes.find((node) => node.kind === 'model')
+    const strategyEdge = routeGraph.edges.find(
+      (edge) => edge.source === model?.id && routeGraph.nodes.find((node) => node.id === edge.target)?.kind === 'strategy',
+    )
+    const strategy = routeGraph.nodes.find((node) => node.id === strategyEdge?.target)
+    const targetEdge = routeGraph.edges.find(
+      (edge) => edge.source === strategy?.id && routeGraph.nodes.find((node) => node.id === edge.target)?.kind === 'supplier',
+    )
+    const target = routeGraph.nodes.find((node) => node.id === targetEdge?.target)
     return {
-      pathNodeIds: ['gateway', 'aurora', 'latency', 'northstar'],
-      finalModelId: 'model-1',
-      finalSupplierId: 'sup-1',
-      explanation: 'Matched the lowest-latency healthy candidate for the selected organization and tags.',
+      pathNodeIds: ['gateway', model?.id, strategy?.id, target?.id].filter(Boolean),
+      finalModelId: target?.modelId ?? model?.modelId ?? 'model-1',
+      finalSupplierId: target?.supplierId ?? 'sup-1',
+      explanation: `Matched ${strategy?.strategy ?? 'priority'} for the selected organization and tags.`,
     } as T
   }
   if (method === 'POST' && url.pathname === '/api/v1/admin/routing') {
     const request = JSON.parse(String(init.body ?? '{}')) as {
       name: string
+      expectedVersion?: number
       nodes: Array<{
         id: string
         kind: string
@@ -1469,22 +1570,84 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
         degradationOrder: string[]
       }
     }
-    const version = Number(routeGraph.version.replace('v', '')) + 1
-    const nodes: RouteGraphView['nodes'] = [
-      { id: 'gateway', kind: 'gateway', label: 'Anex Gateway', subtitle: 'Production edge', status: 'healthy' },
-      ...request.nodes.map((node) => ({
+    const entry = request.nodes.find((node) => node.kind === 'modelEntry')
+    const entryName = entry?.name ?? request.name
+    const existingModel = routeGraph.nodes.find(
+      (node) =>
+        node.kind === 'model' &&
+        (node.routeName === request.name || node.label.toLowerCase() === entryName.toLowerCase()),
+    )
+    const removed = new Set<string>()
+    if (existingModel) {
+      const queue = [existingModel.id]
+      while (queue.length) {
+        const id = queue.shift()
+        if (!id || removed.has(id)) continue
+        removed.add(id)
+        for (const edge of routeGraph.edges) {
+          if (edge.source === id && !removed.has(edge.target)) queue.push(edge.target)
+        }
+      }
+    }
+    const remainingNodes = routeGraph.nodes.filter((node) => !removed.has(node.id))
+    const remainingEdges = routeGraph.edges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target))
+    const version = (Number(request.expectedVersion) || existingModel?.routeVersion || 0) + 1
+    const routeId =
+      existingModel?.routeId ??
+      `route-${String(request.name).toLowerCase().replaceAll(/[^a-z0-9]+/g, '-').replaceAll(/^-|-$/g, '') || Date.now()}`
+    const newNodes: RouteGraphView['nodes'] = request.nodes.map((node) => {
+      const kind =
+        node.kind === 'modelEntry' ? ('model' as const) : node.kind === 'strategy' ? ('strategy' as const) : ('supplier' as const)
+      const model = node.modelId ? models.find((item) => item.id === node.modelId) : undefined
+      const supplier = node.supplierId ? suppliers.find((item) => item.id === node.supplierId) : undefined
+      const strategy = mockRouteStrategy(node.strategy)
+      if (kind === 'model') {
+        return {
+          id: node.id,
+          kind,
+          label: node.name,
+          subtitle: 'Public model',
+          status: 'healthy' as const,
+          metric: 'new',
+          modelId: node.modelId ?? undefined,
+          routeId,
+          routeName: request.name,
+          routeVersion: version,
+          routePublished: false,
+          modelSource: node.modelId ? ('configured' as const) : ('custom' as const),
+        }
+      }
+      if (kind === 'strategy') {
+        return {
+          id: node.id,
+          kind,
+          label: node.name,
+          subtitle: strategy,
+          status: 'active' as const,
+          metric: 'new',
+          strategy,
+          routeId,
+          routeName: request.name,
+          routeVersion: version,
+          routePublished: false,
+        }
+      }
+      return {
         id: node.id,
-        kind: node.kind === 'modelEntry' ? ('model' as const) : node.kind === 'strategy' ? ('strategy' as const) : ('supplier' as const),
-        label: node.name,
-        subtitle: node.modelId ?? node.strategy ?? undefined,
-        status: 'healthy' as const,
-        modelId: node.modelId ?? undefined,
+        kind,
+        label: node.name || `${supplier?.name ?? 'Supplier'} · ${model?.code ?? model?.name ?? ''}`,
+        subtitle: model?.name ?? 'Supplier + model',
+        status: supplier?.health ?? ('healthy' as const),
+        metric: 'new',
         supplierId: node.supplierId ?? undefined,
-        strategy: node.strategy ?? undefined,
-        priority: node.priority ?? undefined,
-      })),
-    ]
-    const edges: RouteGraphView['edges'] = request.edges.map((edge) => ({
+        modelId: node.modelId ?? undefined,
+        routeId,
+        routeName: request.name,
+        routeVersion: version,
+        routePublished: false,
+      }
+    })
+    const newEdges: RouteGraphView['edges'] = request.edges.map((edge) => ({
       id: edge.id,
       source: edge.fromNodeId,
       target: edge.toNodeId,
@@ -1502,16 +1665,26 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
         description: condition.description ?? undefined,
       })),
     }))
-    const entry = request.nodes.find((node) => node.kind === 'modelEntry')
-    if (entry) edges.push({ id: `gateway-${version}`, source: 'gateway', target: entry.id, weight: 100 })
+    if (entry) newEdges.push({ id: `gateway-${routeId}`, source: 'gateway', target: entry.id, weight: 100 })
+    const gateway = remainingNodes.find((node) => node.kind === 'gateway') ?? routeGraph.nodes.find((node) => node.kind === 'gateway')
+    const otherRemaining = remainingNodes.filter((node) => node.kind !== 'gateway')
+    const nodes = gateway ? [gateway, ...otherRemaining, ...newNodes] : [...otherRemaining, ...newNodes]
+    const edges = [...remainingEdges, ...newEdges]
+    const currentVersion = Number(routeGraph.version.replace('v', '')) || 0
     routeGraph = {
       ...routeGraph,
-      routeId: `route-draft-${version}`,
-      name: request.name,
-      version: `v${version}`,
+      routeId,
+      name: 'Enterprise route graph',
+      version: `v${Math.max(version, currentVersion)}`,
       published: false,
       nodes,
       edges,
+      metrics: {
+        ...routeGraph.metrics,
+        models: nodes.filter((node) => node.kind === 'model').length,
+        strategies: nodes.filter((node) => node.kind === 'strategy').length,
+        healthyUpstreams: nodes.filter((node) => node.kind === 'supplier' && node.status === 'healthy').length,
+      },
       reliability: {
         retries: request.reliability.maxRetries,
         connectionTimeout: request.reliability.connectTimeoutMilliseconds / 1000,
@@ -1529,7 +1702,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       },
     }
     return {
-      id: routeGraph.routeId,
+      id: routeId,
       name: request.name,
       version,
       status: 'draft',
@@ -1542,8 +1715,22 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     return { valid: true, issues: [] } as T
   }
   if (method === 'POST' && /\/admin\/routing\/[^/]+\/publish$/.test(url.pathname)) {
-    routeGraph = { ...routeGraph, published: true }
-    return { id: routeGraph.routeId, version: Number(routeGraph.version.replace('v', '')), status: 'published' } as T
+    const id = decodeURIComponent(url.pathname.split('/').slice(-2)[0] ?? '')
+    let version = Number(routeGraph.version.replace('v', '')) || 0
+    const nodes = routeGraph.nodes.map((node) => {
+      if (node.kind !== 'gateway' && node.routeId === id) {
+        if (node.kind === 'model' && node.routeVersion) version = node.routeVersion
+        return { ...node, routePublished: true }
+      }
+      return node
+    })
+    const models = nodes.filter((node) => node.kind === 'model')
+    routeGraph = {
+      ...routeGraph,
+      nodes,
+      published: models.length > 0 && models.every((node) => node.routePublished),
+    }
+    return { id, version, status: 'published' } as T
   }
   if (method !== 'GET' && method !== 'HEAD') {
     return { ok: true, id: `created-${Date.now()}` } as T
