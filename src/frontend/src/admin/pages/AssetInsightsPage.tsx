@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the responsive dialog system (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -201,7 +202,7 @@ export function AssetInsightsPage() {
           '{name} will reference resource {resource} at version {version}. Original usage records remain traceable.',
           { name: selected?.name ?? '', resource: selected?.resourceId ?? '', version: selected?.version ?? '' },
         )}
-        maxWidth="sm"
+        size="md"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setSelected(null)}>

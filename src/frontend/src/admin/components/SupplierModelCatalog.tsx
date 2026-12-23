@@ -12,6 +12,7 @@
 // Modified to show only configured catalog entries (2026-12-23).
 // Modified for the soot and lime console redesign (2026-12-23).
 
+// Modified for the responsive dialog system (2026-12-23).
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -689,7 +690,7 @@ export function SupplierModelCatalog() {
             ? t('Select a models.dev supplier and model to auto-fill the connection, or enter a custom supplier manually.')
             : undefined
         }
-        maxWidth="md"
+        size="xl"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setDialog(null)}>

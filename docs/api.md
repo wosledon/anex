@@ -77,7 +77,7 @@ Gateway 必须以 Development、临时 SQLite 数据库和 `Auth:DevelopmentIden
 
 ### 工作负载
 
-`POST /api/v1/auth/workload/token` 校验工作负载身份、证书指纹或 Development proof，只签发 `model:invoke` 范围。生产服务间调用使用工作负载身份或 mTLS，不使用长期静态 API Key。
+`POST /api/v1/auth/workload/token` 校验工作负载身份、证书指纹或 Development proof，只签发 `model:invoke` 范围。生产服务间调用优先使用工作负载身份或 mTLS；同时支持为 API 客户端和受限服务场景签发受限 API Key，作为现有 OIDC/JWT 认证之外的补充方式。
 
 员工 Token 至少包含：
 
@@ -94,9 +94,15 @@ aud, exp, iat, jti, auth_time, amr
 - `tool:report`
 - `mcp:report`
 
-### 服务间调用
+### 服务间调用与 API Key
 
-使用工作负载身份、短期令牌、签名请求或 mTLS。不得向员工或服务下发长期静态 Anex 身份 API Key。
+使用工作负载身份、短期令牌、签名请求或 mTLS。除现有 OIDC/JWT 认证外，Anex 同时支持受限 API Key：
+
+- 通过 `X-API-Key: <key>` 或 `Authorization: Bearer <key>` 认证；密钥前缀为 `anx_sk_`。
+- 服务端仅保存密钥哈希和展示前缀，明文只在创建时返回一次；默认 90 天到期，最长 365 天，可随时撤销。
+- 默认授权范围为 `model:invoke`、`model:read`、`quota:read`、`call:read`（按账号实际权限取交集）；仅允许 `model:invoke`、`model:read`、`quota:read`、`call:read`、`workspace:report`、`telemetry:write`、`tool:report`、`mcp:report`，不能访问管理 API。
+- API Key 可绑定到员工本人或已启用的工作负载身份；账号或工作负载被禁用时，相关 API Key 自动撤销。
+- CLI 和 Desktop 继续使用短期 OIDC 凭据，不保存长期 Anex API Key。
 
 ### 数据范围
 
@@ -162,7 +168,7 @@ aud, exp, iat, jti, auth_time, amr
 | 方法 | 路径 |
 | --- | --- |
 | GET, POST | `/api/v1/admin/organizations` |
-| GET, PUT | `/api/v1/admin/organizations/{id}` |
+| GET, PUT, DELETE | `/api/v1/admin/organizations/{id}` |
 | POST | `/api/v1/admin/organizations/{id}/move` |
 | POST | `/api/v1/admin/organizations/migration/preview` |
 | POST | `/api/v1/admin/organizations/migration/execute` |
@@ -172,7 +178,7 @@ aud, exp, iat, jti, auth_time, amr
 | POST | `/api/v1/admin/organizations/sync-conflicts/resolve` |
 | GET, POST | `/api/v1/admin/users` |
 | GET | `/api/v1/admin/users/export` |
-| GET, PUT | `/api/v1/admin/users/{id}` |
+| GET, PUT, DELETE | `/api/v1/admin/users/{id}` |
 | POST | `/api/v1/admin/users/{id}/status` |
 | GET | `/api/v1/admin/permissions` |
 | GET | `/api/v1/admin/permissions/export` |
@@ -334,6 +340,9 @@ workspace_id, trace_id, payload
 | POST | `/v1/sessions/{id}/revoke` |
 | POST | `/api/v1/auth/development/login`（OpenAPI 隐藏） |
 | POST | `/api/v1/auth/workload/token` |
+| GET | `/api/v1/me/api-keys` |
+| POST | `/api/v1/me/api-keys` |
+| POST | `/api/v1/me/api-keys/{id}/revoke` |
 | GET | `/api/v1/me/permissions` |
 | POST | `/api/v1/me/sessions/heartbeat` |
 | GET | `/.well-known/openid-configuration` |

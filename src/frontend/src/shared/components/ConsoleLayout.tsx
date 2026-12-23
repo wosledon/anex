@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to keep parent and child navigation items at equal width (2026-12-23).
 
 import { useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
@@ -158,6 +159,7 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
         aria-expanded={item.children ? open : undefined}
         sx={{
           mx: 1,
+          width: 'calc(100% - 16px)',
           mb: 0.25,
           pl: depth ? 4 : 1.5,
           pr: 1,

@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to center the upstream distribution chart and balance its panel layout (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -416,25 +417,56 @@ export function OverviewPage() {
                 title={t('Upstream distribution')}
                 description={t('Share of successful calls by final supplier.')}
                 sx={{ height: '100%' }}
+                bodySx={{ p: { xs: 2, sm: 2.5, md: 3 }, display: 'flex', flexDirection: 'column' }}
                 actions={<AppButton component={Link} to="/admin/suppliers" size="small" endIcon={<ArrowOutwardIcon />}>{t('Manage suppliers')}</AppButton>}
               >
                 {activeSuppliers.length ? (
                   <>
-                    <Box sx={{ maxWidth: 250, mx: 'auto', mt: -2 }}>
-                      <PieChart
-                        height={180}
-                        series={[{
-                          data: activeSuppliers.map((supplier, index) => ({ id: index, value: supplier.value, label: supplier.name, color: chartColors[index % chartColors.length] })),
-                          innerRadius: 58,
-                          outerRadius: 82,
-                          paddingAngle: 2,
-                          cornerRadius: 3,
-                          valueFormatter: (item) => percent(item.value, 0),
-                        }]}
-                        slotProps={{ legend: { hidden: true } }}
-                      />
+                    <Box
+                      sx={{
+                        flex: 1,
+                        minHeight: 190,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Box sx={{ position: 'relative', width: 240, maxWidth: '100%' }}>
+                        <PieChart
+                          height={200}
+                          margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
+                          series={[{
+                            data: activeSuppliers.map((supplier, index) => ({ id: index, value: supplier.value, label: supplier.name, color: chartColors[index % chartColors.length] })),
+                            innerRadius: 62,
+                            outerRadius: 92,
+                            paddingAngle: activeSuppliers.length > 1 ? 2 : 0,
+                            cornerRadius: activeSuppliers.length > 1 ? 3 : 0,
+                            valueFormatter: (item) => percent(item.value, 0),
+                          }]}
+                          slotProps={{ legend: { hidden: true } }}
+                        />
+                        <Box
+                          aria-hidden="true"
+                          sx={{
+                            position: 'absolute',
+                            inset: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <Typography variant="h5" component="span" sx={{ fontWeight: 600, lineHeight: 1.1 }}>
+                            {activeSuppliers.length}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" component="span">
+                            {t(activeSuppliers.length === 1 ? 'Supplier' : 'Suppliers')}
+                          </Typography>
+                        </Box>
+                      </Box>
                     </Box>
-                    <Stack spacing={1.5} sx={{ mt: 1 }}>
+                    <Stack spacing={1.25} sx={{ mt: 1.5, maxHeight: 160, overflowY: 'auto', pr: 0.5 }}>
                       {activeSuppliers.map((supplier, index) => (
                         <Stack key={supplier.name} direction="row" alignItems="center" spacing={1.25}>
                           <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: chartColors[index % chartColors.length], flexShrink: 0 }} aria-hidden="true" />

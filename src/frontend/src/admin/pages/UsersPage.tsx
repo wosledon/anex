@@ -8,12 +8,24 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for organization and user CRUD (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useForm, Controller } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import Box from '@mui/material/Box'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
 import { AppDataGrid, type GridColDef } from '../../components/ui/AppDataGrid'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { AppButton } from '../../components/ui/AppButton'
+import { AppTextField } from '../../components/ui/AppTextField'
+import { AppSelect } from '../../components/ui/AppSelect'
+import { AppSwitch } from '../../components/ui/AppSwitch'
+import { AppCheckboxGroup } from '../../components/ui/AppCheckboxGroup'
+import { AppDialog } from '../../components/ui/AppDialog'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState, EmptyState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
@@ -24,59 +36,227 @@ import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { downloadCsv, formatDate } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
-import type { QueryPage, UserView } from '../../shared/api/view-models'
-import { userStatusRequest } from '../../shared/api/payloads'
+import { userCreateRequest, userStatusRequest, userUpdateRequest } from '../../shared/api/payloads'
+import { userSchema, type UserFormValues } from '../../shared/forms/schemas'
+import type { OrganizationView, QueryPage, RoleOptionView, UserView } from '../../shared/api/view-models'
+import type { components } from '../../shared/api-schema'
+
+type Schema = components['schemas']
+type PermissionResponse = {
+  roles: string[]
+  roleOptions?: RoleOptionView[]
+}
+type UserDialog = { kind: 'create' } | { kind: 'edit'; user: UserView }
 
 export function UsersPage() {
   const { t } = useI18n()
+  const { showSnackbar } = useSnackbar()
+  const [searchParams] = useSearchParams()
 
   const [search, setSearch] = useState('')
-  const [organization, setOrganization] = useState('')
+  const [organizationFilter, setOrganizationFilter] = useState<string | null>(null)
+  const organization = organizationFilter ?? searchParams.get('organization') ?? ''
   const [role, setRole] = useState('')
   const [status, setStatus] = useState('')
-  const [selected, setSelected] = useState<UserView | null>(null)
-  const [confirm, setConfirm] = useState(false)
-  const { showSnackbar } = useSnackbar()
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<UserDialog | null>(null)
+  const [statusTarget, setStatusTarget] = useState<UserView | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<UserView | null>(null)
+
   const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<UserView>>(
     queryKeys.admin('users'),
     '/api/v1/admin/users',
   )
-  const update = useApiMutation<ReturnType<typeof userStatusRequest> & { id: string }>({
-    path: (body) => `/api/v1/admin/users/${body.id}/status`,
+  const organizationsQuery = useApiQuery<QueryPage<OrganizationView>>(
+    queryKeys.admin('organizations'),
+    '/api/v1/admin/organizations',
+  )
+  const permissionsQuery = useApiQuery<PermissionResponse>(
+    queryKeys.admin('permissions'),
+    '/api/v1/admin/permissions',
+  )
+
+  const createMutation = useApiMutation<Schema['CreateUserRequest'], UserView>({
+    path: '/api/v1/admin/users',
+    method: 'POST',
+    invalidate: [queryKeys.admin('users'), queryKeys.admin('organizations')],
+  })
+  const updateMutation = useApiMutation<Schema['UpdateUserRequest'] & { id: string }, UserView>({
+    path: ({ id }) => `/api/v1/admin/users/${id}`,
+    method: 'PUT',
+    invalidate: [queryKeys.admin('users'), queryKeys.admin('organizations')],
+  })
+  const statusMutation = useApiMutation<ReturnType<typeof userStatusRequest> & { id: string }, UserView>({
+    path: ({ id }) => `/api/v1/admin/users/${id}/status`,
     method: 'POST',
     invalidate: [queryKeys.admin('users')],
   })
+  const deleteMutation = useApiMutation<{ id: string }>({
+    path: ({ id }) => `/api/v1/admin/users/${id}`,
+    method: 'DELETE',
+    invalidate: [queryKeys.admin('users'), queryKeys.admin('organizations')],
+  })
+
+  const userForm = useForm<UserFormValues>({
+    resolver: zodResolver(userSchema),
+    defaultValues: {
+      displayName: '',
+      email: '',
+      orgNodeId: '',
+      roleIds: [],
+      active: true,
+    },
+  })
+
+  const users = useMemo(() => data?.items ?? [], [data])
+  const organizations = useMemo(() => organizationsQuery.data?.items ?? [], [organizationsQuery.data])
+  const roleOptions = useMemo(() => {
+    if (permissionsQuery.data?.roleOptions?.length) return permissionsQuery.data.roleOptions
+    return (permissionsQuery.data?.roles ?? []).map((name) => ({ id: name, name }))
+  }, [permissionsQuery.data])
+  const selected = users.find((user) => user.id === selectedId) ?? null
+
   const rows = useMemo(
     () =>
-      data?.items.filter(
+      users.filter(
         (user) =>
           (!search || `${user.name} ${user.email}`.toLowerCase().includes(search.toLowerCase())) &&
-          (!organization || user.organization === organization) &&
-          (!role || user.role === role) &&
+          (!organization ||
+            user.organizationId === organization ||
+            user.organization === organization) &&
+          (!role || user.roles.includes(role) || user.role === role) &&
           (!status || user.status === status),
-      ) ?? [],
-    [data, search, organization, role, status],
+      ),
+    [users, search, organization, role, status],
   )
+
+  const organizationOptions = useMemo(
+    () =>
+      organizations
+        .slice()
+        .sort((left, right) => left.name.localeCompare(right.name))
+        .map((item) => ({
+          value: item.id,
+          label: item.code ? `${item.name} · ${item.code}` : item.name,
+        })),
+    [organizations],
+  )
+  const filterOrganizationOptions = useMemo(() => {
+    if (organizationOptions.length > 0) return organizationOptions
+    return [...new Set(users.map((user) => user.organization))].map((name) => ({ value: name, label: name }))
+  }, [organizationOptions, users])
+  const filterRoleOptions = useMemo(
+    () =>
+      [...new Set(users.flatMap((user) => (user.roles.length ? user.roles : [user.role])))].map((name) => ({
+        value: name,
+        label: name,
+      })),
+    [users],
+  )
+
+  const openCreate = () => {
+    const defaultOrganization =
+      (organization && organizations.some((item) => item.id === organization) ? organization : undefined) ??
+      organizations[0]?.id ??
+      ''
+    const defaultRole = roleOptions.find((item) => item.name.toLowerCase() === 'employee')?.id
+    userForm.reset({
+      displayName: '',
+      email: '',
+      orgNodeId: defaultOrganization,
+      roleIds: defaultRole ? [defaultRole] : [],
+      active: true,
+    })
+    setDialog({ kind: 'create' })
+  }
+
+  const openEdit = (user: UserView) => {
+    const roleIds = user.roleIds.length
+      ? user.roleIds
+      : roleOptions.filter((item) => user.roles.includes(item.name)).map((item) => item.id)
+    userForm.reset({
+      displayName: user.name,
+      email: user.email,
+      orgNodeId:
+        user.organizationId ?? organizations.find((item) => item.name === user.organization)?.id ?? '',
+      roleIds,
+      active: user.status !== 'disabled',
+    })
+    setDialog({ kind: 'edit', user })
+  }
+
+  const submitUser = async (values: UserFormValues) => {
+    if (!dialog) return
+    try {
+      if (dialog.kind === 'edit') {
+        await updateMutation.mutateAsync({ id: dialog.user.id, ...userUpdateRequest(values) })
+        showSnackbar(t('User updated.'))
+      } else {
+        await createMutation.mutateAsync(userCreateRequest(values))
+        showSnackbar(t('User created.'))
+      }
+      setDialog(null)
+    } catch (error) {
+      showSnackbar(error instanceof Error ? error.message : t('The user could not be saved. Please try again.'), 'error')
+    }
+  }
+
+  const toggleStatus = async (user: UserView) => {
+    if (user.status !== 'disabled') {
+      setStatusTarget(user)
+      return
+    }
+    try {
+      await statusMutation.mutateAsync({ id: user.id, ...userStatusRequest(true) })
+      showSnackbar(t('Account enabled.'))
+    } catch (error) {
+      showSnackbar(error instanceof Error ? error.message : t('The account could not be updated.'), 'error')
+    }
+  }
 
   const columns: GridColDef<UserView>[] = [
     {
       field: 'name',
       headerName: t('User'),
-      width: 190,
+      width: 230,
       renderCell: ({ row }) => (
-        <>
-          <span>{row.name}</span>
-          <br />
-          <small>{row.email}</small>
-        </>
+        <Box sx={{ minWidth: 0, lineHeight: 1.35 }}>
+          <Typography variant="body2" noWrap>
+            {row.name}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+            {row.email || '—'}
+          </Typography>
+        </Box>
       ),
     },
-    { field: 'organization', headerName: t('Organization'), width: 210 },
-    { field: 'role', headerName: t('Role'), width: 200 },
+    {
+      field: 'organization',
+      headerName: t('Organization'),
+      width: 210,
+      renderCell: ({ value }) => (
+        <Typography variant="body2" noWrap>
+          {String(value)}
+        </Typography>
+      ),
+    },
+    {
+      field: 'role',
+      headerName: t('Roles'),
+      width: 240,
+      valueGetter: (_value, row) => (row.roles?.length ? row.roles.join(', ') : row.role),
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ py: 0.5 }}>
+          {(row.roles?.length ? row.roles : [row.role]).map((item) => (
+            <StatusChip key={item} label={item} tone="info" />
+          ))}
+        </Stack>
+      ),
+    },
     {
       field: 'status',
       headerName: t('Status'),
-      width: 130,
+      width: 120,
       renderCell: ({ value }) => <StatusChip label={t(String(value))} />,
     },
     {
@@ -88,7 +268,7 @@ export function UsersPage() {
     {
       field: 'actions',
       headerName: '',
-      width: 130,
+      width: 110,
       sortable: false,
       filterable: false,
       renderCell: ({ row }) => (
@@ -96,10 +276,10 @@ export function UsersPage() {
           size="small"
           onClick={(event) => {
             event.stopPropagation()
-            setSelected(row)
+            openEdit(row)
           }}
         >
-          {t('Manage')}
+          {t('Edit')}
         </AppButton>
       ),
     },
@@ -113,15 +293,20 @@ export function UsersPage() {
           'Search identities, adjust organization and role assignments, and enforce offboarding. Disabling an account immediately stops personal routes and supplier credentials.',
         )}
         actions={
-          <AppButton
-            variant="outlined"
-            onClick={() => {
-              downloadCsv('anex-users.csv', rows)
-              showSnackbar(t('User list exported.'))
-            }}
-          >
-            {t('Export users')}
-          </AppButton>
+          <>
+            <AppButton
+              variant="outlined"
+              onClick={() => {
+                downloadCsv('anex-users.csv', rows)
+                showSnackbar(t('User list exported.'))
+              }}
+            >
+              {t('Export users')}
+            </AppButton>
+            <AppButton variant="contained" onClick={openCreate} disabled={organizationsQuery.isLoading || organizations.length === 0}>
+              {t('Add user')}
+            </AppButton>
+          </>
         }
       />
       <Panel title={t('Directory users')} bodySx={{ p: 2.5 }}>
@@ -134,21 +319,15 @@ export function UsersPage() {
               name: 'organization',
               label: t('Organization'),
               value: organization,
-              onChange: setOrganization,
-              options: [...new Set(data?.items.map((user) => user.organization) ?? [])].map((value) => ({
-                value,
-                label: value,
-              })),
+              onChange: setOrganizationFilter,
+              options: filterOrganizationOptions,
             },
             {
               name: 'role',
               label: t('Role'),
               value: role,
               onChange: setRole,
-              options: [...new Set(data?.items.map((user) => user.role) ?? [])].map((value) => ({
-                value,
-                label: value,
-              })),
+              options: filterRoleOptions,
             },
             {
               name: 'status',
@@ -163,73 +342,274 @@ export function UsersPage() {
             },
           ]}
         />
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 2, mb: 1 }}>
+          <Typography variant="caption" color="text.secondary">
+            {t('Showing {shown} of {total} users', { shown: rows.length, total: users.length })}
+          </Typography>
+        </Stack>
         {isLoading ? (
           <LoadingState />
         ) : isError || !data ? (
           <ErrorState onRetry={() => void refetch()} />
         ) : rows.length === 0 ? (
-          <EmptyState title={t('No users found')} detail={t('Try another name, organization or role.')} />
+          <EmptyState
+            title={t('No users found')}
+            detail={t('Try another name, organization or role.')}
+            action={
+              <AppButton variant="outlined" onClick={openCreate} disabled={organizations.length === 0}>
+                {t('Add user')}
+              </AppButton>
+            }
+          />
         ) : (
-          <AppDataGrid rows={rows} columns={columns} onRowClick={({ row }) => setSelected(row)} sx={{ mt: 2 }} />
+          <AppDataGrid
+            rows={rows}
+            columns={columns}
+            density="standard"
+            rowHeight={68}
+            onRowClick={({ row }) => setSelectedId(row.id)}
+            sx={{ mt: 1 }}
+          />
         )}
       </Panel>
       <DetailDrawer
         open={Boolean(selected)}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelectedId(null)}
         title={selected?.name ?? t('User')}
         subtitle={selected?.email}
         actions={
+          selected ? (
+            <>
+              <AppButton variant="outlined" onClick={() => setSelectedId(null)}>
+                {t('Close')}
+              </AppButton>
+              <AppButton variant="contained" onClick={() => openEdit(selected)}>
+                {t('Edit user')}
+              </AppButton>
+              <AppButton
+                variant="outlined"
+                color={selected.status === 'disabled' ? 'primary' : 'error'}
+                loading={statusMutation.isPending}
+                onClick={() => void toggleStatus(selected)}
+              >
+                {selected.status === 'disabled' ? t('Enable account') : t('Disable account')}
+              </AppButton>
+              <AppButton color="error" variant="outlined" onClick={() => setDeleteTarget(selected)}>
+                {t('Delete user')}
+              </AppButton>
+            </>
+          ) : null
+        }
+      >
+        {selected ? (
+          <Stack spacing={2.5}>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+              <StatusChip label={t(selected.status)} />
+              <Typography variant="caption" color="text.secondary">
+                {selected.id}
+              </Typography>
+            </Stack>
+            <Box>
+              <Typography variant="caption" color="text.secondary">
+                {t('Organization')}
+              </Typography>
+              <Typography variant="body2">{selected.organization}</Typography>
+            </Box>
+            <Box>
+              <Typography variant="caption" color="text.secondary">
+                {t('Roles')}
+              </Typography>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                {(selected.roles.length ? selected.roles : [selected.role]).map((item) => (
+                  <StatusChip key={item} label={item} tone="info" />
+                ))}
+              </Stack>
+            </Box>
+            <Box>
+              <Typography variant="caption" color="text.secondary">
+                {t('Last login')}
+              </Typography>
+              <Typography variant="body2">{formatDate(selected.lastLogin)}</Typography>
+            </Box>
+            <Typography variant="body2" color="text.secondary">
+              {t(
+                'Disabling this account stops all active sessions, personal routes, personal supplier credentials and API keys.',
+              )}
+            </Typography>
+          </Stack>
+        ) : null}
+      </DetailDrawer>
+      <AppDialog
+        open={dialog !== null}
+        onClose={() => setDialog(null)}
+        title={dialog?.kind === 'edit' ? t('Edit user') : t('Create user')}
+        description={
+          dialog?.kind === 'edit'
+            ? t('Update profile, organization, roles and account status.')
+            : t('Add an employee account and assign its organization and roles.')
+        }
+        size="lg"
+        actions={
           <>
-            <AppButton variant="outlined" onClick={() => setSelected(null)}>
-              {t('Close')}
+            <AppButton color="inherit" onClick={() => setDialog(null)}>
+              {t('Cancel')}
             </AppButton>
-            <AppButton color="error" variant="contained" onClick={() => setConfirm(true)}>
-              {selected?.status === 'disabled' ? 'Enable account' : 'Disable account'}
+            <AppButton
+              variant="contained"
+              loading={createMutation.isPending || updateMutation.isPending}
+              onClick={userForm.handleSubmit(submitUser)}
+            >
+              {dialog?.kind === 'edit' ? t('Save changes') : t('Create user')}
             </AppButton>
           </>
         }
       >
-        {selected ? (
-          <>
-            <StatusChip label={t(String(selected.status))} />
-            <p>
-              {t('Organization:')}
-              {selected.organization}
-            </p>
-            <p>
-              {t('Role:')}
-              {selected.role}
-            </p>
-            <p>
-              {t('Last login:')}
-              {formatDate(selected.lastLogin)}
-            </p>
-            <p>
-              {t(
-                'Disabling this account stops all active sessions, personal routes and personal supplier credentials.',
+        <Stack spacing={3}>
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
+              gap: 2.5,
+            }}
+          >
+            <Typography
+              variant="overline"
+              color="text.secondary"
+              sx={{ gridColumn: { sm: '1 / -1' }, lineHeight: 1 }}
+            >
+              {t('Profile')}
+            </Typography>
+            <Controller
+              name="displayName"
+              control={userForm.control}
+              render={({ field, fieldState }) => (
+                <AppTextField
+                  {...field}
+                  label={t('Display name')}
+                  autoFocus
+                  error={fieldState.invalid}
+                  helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                />
               )}
-            </p>
-          </>
-        ) : null}
-      </DetailDrawer>
+            />
+            <Controller
+              name="email"
+              control={userForm.control}
+              render={({ field, fieldState }) => (
+                <AppTextField
+                  {...field}
+                  label={t('Email')}
+                  type="email"
+                  error={fieldState.invalid}
+                  helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                />
+              )}
+            />
+            <Typography
+              variant="overline"
+              color="text.secondary"
+              sx={{ gridColumn: { sm: '1 / -1' }, lineHeight: 1, mt: 0.5 }}
+            >
+              {t('Organization & access')}
+            </Typography>
+            <Controller
+              name="orgNodeId"
+              control={userForm.control}
+              render={({ field, fieldState }) => (
+                <AppSelect
+                  {...field}
+                  label={t('Organization')}
+                  options={organizationOptions}
+                  error={fieldState.invalid}
+                  helperText={
+                    fieldState.error?.message
+                      ? t(fieldState.error.message)
+                      : t('The user inherits access from this organization node.')
+                  }
+                />
+              )}
+            />
+            <Controller
+              name="active"
+              control={userForm.control}
+              render={({ field }) => (
+                <Stack spacing={0.5} sx={{ alignSelf: 'start' }}>
+                  <AppSwitch checked={field.value} onChange={field.onChange} label={t('Account enabled')} />
+                  <Typography variant="caption" color="text.secondary">
+                    {t('Disabling the account stops sessions, personal routes and API keys immediately.')}
+                  </Typography>
+                </Stack>
+              )}
+            />
+            <Controller
+              name="roleIds"
+              control={userForm.control}
+              render={({ field, fieldState }) => (
+                <Box sx={{ gridColumn: { sm: '1 / -1' } }}>
+                  <AppCheckboxGroup
+                    label={t('Roles')}
+                    value={field.value}
+                    onChange={field.onChange}
+                    options={roleOptions.map((item) => ({ value: item.id, label: item.name }))}
+                    error={fieldState.invalid}
+                    helperText={
+                      fieldState.error?.message
+                        ? t(fieldState.error.message)
+                        : t('Choose one or more roles. Data scope is assigned separately.')
+                    }
+                  />
+                </Box>
+              )}
+            />
+          </Box>
+        </Stack>
+      </AppDialog>
       <ConfirmDialog
-        open={confirm}
-        onClose={() => setConfirm(false)}
-        title={selected?.status === 'disabled' ? 'Enable account?' : 'Disable account?'}
-        description={
-          selected?.status === 'disabled'
-            ? 'The user will be able to sign in again with existing role assignments.'
-            : 'All sessions and personal resources will be stopped immediately. This action is audited.'
-        }
-        confirmLabel={selected?.status === 'disabled' ? 'Enable account' : 'Disable account'}
-        tone={selected?.status === 'disabled' ? 'primary' : 'error'}
-        loading={update.isPending}
+        open={statusTarget !== null}
+        onClose={() => setStatusTarget(null)}
+        title={t('Disable account?')}
+        description={t(
+          'All sessions, personal routes, personal supplier credentials and API keys will be stopped immediately. This action is audited.',
+        )}
+        confirmLabel={t('Disable account')}
+        tone="error"
+        loading={statusMutation.isPending}
         onConfirm={async () => {
-          if (!selected) return
-          await update.mutateAsync({ id: selected.id, ...userStatusRequest(selected.status === 'disabled') })
-          showSnackbar(t(selected.status === 'disabled' ? 'Account enabled.' : 'Account disabled.'))
-          setConfirm(false)
-          setSelected(null)
+          if (!statusTarget) return
+          try {
+            await statusMutation.mutateAsync({ id: statusTarget.id, ...userStatusRequest(false) })
+            showSnackbar(t('Account disabled.'))
+            setStatusTarget(null)
+          } catch (error) {
+            showSnackbar(error instanceof Error ? error.message : t('The account could not be updated.'), 'error')
+          }
+        }}
+      />
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        title={t('Delete user?')}
+        description={
+          deleteTarget
+            ? t(
+                '{name} will be permanently removed from the directory. Sessions, personal routes, suppliers and API keys are removed. This action is audited.',
+                { name: deleteTarget.name },
+              )
+            : ''
+        }
+        confirmLabel={t('Delete user')}
+        tone="error"
+        loading={deleteMutation.isPending}
+        onConfirm={async () => {
+          if (!deleteTarget) return
+          try {
+            await deleteMutation.mutateAsync({ id: deleteTarget.id })
+            showSnackbar(t('User deleted.'))
+            if (selectedId === deleteTarget.id) setSelectedId(null)
+            setDeleteTarget(null)
+          } catch (error) {
+            showSnackbar(error instanceof Error ? error.message : t('The user could not be deleted.'), 'error')
+          }
         }}
       />
     </>

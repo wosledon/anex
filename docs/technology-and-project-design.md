@@ -38,7 +38,7 @@ Anex 第一阶段采用 **模块化单体 + 双数据库 Provider** 架构，先
 - 多租户运营和计费系统。
 - 独立应用注册中心、项目/应用资源归属体系。
 - 工具审批引擎；Anex 只采集工具自身上报的审批事件。
-- 向员工下发长期 Anex 身份 API Key。
+- 默认向员工、CLI 或桌面端下发长期 Anex 身份 API Key；受限 API Key 仅作为按需创建的补充认证方式。
 - 任意私有协议适配和 OpenAI/Anthropic 协议互转。
 
 ## 2. 技术选型
@@ -71,7 +71,7 @@ Anex 第一阶段采用 **模块化单体 + 双数据库 Provider** 架构，先
 | 生产数据库 | PostgreSQL | `Npgsql`，切换时只改 Provider、连接字符串和迁移 |
 | 授权 | OpenIddict | 作为令牌签发和 OIDC 适配层，对接企业 IdP |
 | 令牌 | JWT Bearer + Refresh Token | Access Token 短期有效，Refresh Token 使用后轮转 |
-| 服务间认证 | 工作负载身份 / mTLS | 不向服务下发长期静态 API Key |
+| 服务间认证 | 工作负载身份 / mTLS / 受限 API Key | 默认使用工作负载身份或 mTLS；API Key 仅作为受限补充认证方式 |
 | 校验 | FluentValidation | API 请求和命令校验 |
 | 弹性调用 | Polly | 超时、重试、熔断和异常隔离 |
 | 后台任务 | Hangfire | 组织同步、models.dev 同步、健康检查、通知、成本校准和保留清理 |
@@ -636,8 +636,8 @@ sequenceDiagram
 
 ### 8.3 服务间调用
 
-- 使用工作负载身份、签名请求或 mTLS。
-- 不使用长期静态 API Key。
+- 使用工作负载身份、签名请求或 mTLS；也可使用绑定工作负载或员工的受限 API Key。
+- API Key 仅保存哈希、创建时显示一次、限制授权范围和有效期，并支持撤销；不能访问管理 API。
 - 工作负载身份绑定负责人、组织和费用归集节点。
 - 工作负载调用使用独立服务日志和指标，不套用员工事件信封。
 
@@ -1127,7 +1127,7 @@ SQLite (单文件)
 | 桌面端 | Avalonia 11 + Material.Avalonia | 面向不习惯命令行的员工，跨平台提供登录、状态和客户端配置 |
 | 共享层 | Core + Contracts + Protocol | 后端、CLI、桌面端复用基础原语、API 契约和协议适配，避免重复实现 |
 | 客户端共享核心 | Anex.Client.Core | CLI 与桌面端复用认证、Token、配置和本地连接器，避免行为分叉 |
-| 服务认证 | 工作负载身份 / mTLS | 避免长期静态 API Key |
+| 服务认证 | 工作负载身份 / mTLS / 受限 API Key | 默认避免长期静态密钥，API Key 作为受限补充认证方式 |
 | 后台任务 | Hangfire | 同步、健康检查、通知、清理和校准 |
 | 实时 | SignalR | 指标、告警、DAG 和使用事件推送 |
 | 事件一致性 | 事务 Outbox | 单库条件下保证业务与事件最终一致 |

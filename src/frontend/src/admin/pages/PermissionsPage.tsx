@@ -8,6 +8,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
+// Modified for the responsive dialog system (2026-12-23).
+// Modified for built-in role localization (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -75,7 +78,7 @@ export function PermissionsPage() {
     invalidate: [queryKeys.admin('permissions')],
   })
   const roleColumns: GridColDef<RoleRow>[] = [
-    { field: 'role', headerName: t('Role'), width: 230 },
+    { field: 'role', headerName: t('Role'), width: 230, renderCell: ({ value }) => t(String(value)) },
     { field: 'scope', headerName: t('Data scope'), width: 300 },
     { field: 'models', headerName: t('Model access'), width: 170 },
     { field: 'network', headerName: t('Network control'), width: 170 },
@@ -157,11 +160,11 @@ export function PermissionsPage() {
           <Panel
             title={t('Service authentication')}
             description={t(
-              'Use workload identity, signed requests or mTLS. Employees never receive long-term Anex identity API keys.',
+              'Use workload identity, signed requests or mTLS. Scoped API keys are available for API clients with model invocation and read scopes; administrative access still requires interactive sign-in.',
             )}
           >
             <Stack direction="row" spacing={2} flexWrap="wrap">
-              {['Workload identity', 'mTLS certificate', 'Signed request', 'Short-lived token'].map((method) => (
+              {['Workload identity', 'mTLS certificate', 'Signed request', 'Short-lived token', 'Scoped API key'].map((method) => (
                 <StatusChip key={method} label={method} tone="info" variant="outlined" />
               ))}
             </Stack>
@@ -177,7 +180,7 @@ export function PermissionsPage() {
         open={open}
         onClose={() => setOpen(false)}
         title={t('Create access policy')}
-        maxWidth="sm"
+        size="md"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setOpen(false)}>

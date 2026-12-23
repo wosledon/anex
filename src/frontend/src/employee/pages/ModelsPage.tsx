@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified for the responsive dialog system (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -204,7 +205,7 @@ export function ModelsPage() {
         description={t(
           'The test request counts toward your personal token quota and estimated cost. It does not expose company routing.',
         )}
-        maxWidth="sm"
+        size="lg"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setTesting(null)}>

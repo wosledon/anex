@@ -9,6 +9,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified to add scoped API key authentication (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
 
 import type { components } from '../api-schema'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
@@ -23,6 +25,7 @@ import type {
   SettingsFormValues,
   SimulateRouteFormValues,
   SupplierFormValues,
+  UserFormValues,
 } from '../forms/schemas'
 
 type Schema = components['schemas']
@@ -98,10 +101,55 @@ export function organizationRequest(values: OrganizationFormValues): Schema['Cre
   return {
     parentId: values.parentId || null,
     name: values.name,
-    code: null,
-    managerEmployeeId: values.owner || null,
-    sortOrder: 0,
+    code: values.code?.trim() ? values.code.trim() : null,
+    managerEmployeeId: values.managerEmployeeId || null,
+    sortOrder: values.sortOrder,
     inheritancePolicy: null,
+  }
+}
+
+export function organizationUpdateRequest(
+  values: OrganizationFormValues,
+): Schema['UpdateOrganizationNodeRequest'] {
+  return {
+    name: values.name,
+    code: values.code?.trim() ? values.code.trim() : null,
+    managerEmployeeId: values.managerEmployeeId || null,
+    sortOrder: values.sortOrder,
+    status: enumString<Schema['EntityStatus']>(values.active ? 'active' : 'disabled'),
+    inheritancePolicy: null,
+  }
+}
+
+export function organizationMoveRequest(values: {
+  parentId: string
+  sortOrder: number
+}): Schema['MoveOrganizationNodeRequest'] {
+  return {
+    parentId: values.parentId || null,
+    sortOrder: values.sortOrder,
+    expectedVersion: 0,
+  }
+}
+
+export function userCreateRequest(values: UserFormValues): Schema['CreateUserRequest'] {
+  return {
+    employeeNumber: null,
+    displayName: values.displayName,
+    email: values.email,
+    orgNodeId: values.orgNodeId,
+    roleIds: values.roleIds,
+    status: enumString<Schema['UserStatus']>(values.active ? 'active' : 'disabled'),
+  }
+}
+
+export function userUpdateRequest(values: UserFormValues): Schema['UpdateUserRequest'] {
+  return {
+    displayName: values.displayName,
+    email: values.email,
+    orgNodeId: values.orgNodeId,
+    roleIds: values.roleIds,
+    status: enumString<Schema['UserStatus']>(values.active ? 'active' : 'disabled'),
   }
 }
 
@@ -461,6 +509,20 @@ export function complianceRequest(standard: string, period: string): Schema['Com
     periodStart: new Date(Date.UTC(Number(year), startMonth, 1)).toISOString(),
     periodEnd: new Date(Date.UTC(Number(year), startMonth + 3, 0)).toISOString(),
     orgNodeIds: [],
+  }
+}
+
+export function apiKeyCreateRequest(input: {
+  name: string
+  scopes: string[]
+  expiresAt?: string | null
+  workloadIdentityId?: string | null
+}): Schema['CreateApiKeyRequest'] {
+  return {
+    name: input.name,
+    scopes: input.scopes,
+    expiresAt: input.expiresAt ?? null,
+    workloadIdentityId: input.workloadIdentityId ?? null,
   }
 }
 

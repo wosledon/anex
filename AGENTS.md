@@ -310,7 +310,7 @@ Desktop:
 These rules come from confirmed design decisions and must not be changed accidentally:
 
 - Anex is an AI management gateway, not a tool approval engine. Anex only records approval events reported by tools.
-- Employees do not receive long-term Anex identity API Keys. Service-to-service calls use workload identity or mTLS.
+- Employees do not receive long-term Anex identity API Keys by default. Scoped API Keys may be issued for API clients and service scenarios as an additional auth method: shown once, stored only as hashes, revocable, expiry-bounded, and limited to model invocation and related read scopes. CLI and Desktop continue to use short-lived OIDC tokens and do not store long-term Anex API Keys. Service-to-service calls can use workload identity, mTLS, or workload-bound API Keys.
 - Personal supplier credentials are not Anex identity credentials. They may be long-lived upstream credentials, but must be encrypted, write-only, and scoped to the employee's personal routes.
 - Employees do not see company route mappings, upstream supplier details, organization routing strategy, company call volume, or company cost.
 - The enterprise default supplier shown to employees is a logical personal-route dependency. It must not expose the real Endpoint or credentials and does not represent the hidden upstream of company models.

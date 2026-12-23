@@ -8,6 +8,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified to add scoped API key authentication (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -26,6 +28,7 @@ import { MetricRail } from '../../components/ui/MetricRail'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { CodeBlock } from '../../shared/components/CodeBlock'
+import { ApiKeysPanel } from '../../shared/components/ApiKeysPanel'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { apiRequest } from '../../shared/api/client'
@@ -108,13 +111,16 @@ export function DeveloperPortalPage() {
         <Tab label={t('Get started')} value="start" />
         <Tab label={t('Models')} value="models" />
         <Tab label={t('Request tester')} value="test" />
+        <Tab label={t('API keys')} value="keys" />
         <Tab label={t('My workload calls')} value="calls" />
       </Tabs>
       {tab === 'start' ? (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.1fr 1fr' }, gap: 2.5 }}>
           <Panel
             title={t('Connect a client')}
-            description={t('Use company SSO for interactive clients and workload identity or mTLS for services.')}
+            description={t(
+              'Use company SSO for interactive clients and workload identity, mTLS or scoped API keys for services.',
+            )}
           >
             <Stack spacing={2.5}>
               <CodeBlock
@@ -151,7 +157,7 @@ export function DeveloperPortalPage() {
               <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
                 {t('Owner:')}
                 {data.workload.owner}
-                {t('. Long-term static API keys are not issued.')}
+                {t('. Workload identity, mTLS, short-lived tokens and scoped API keys are supported.')}
               </Typography>
             </Panel>
           </Stack>
@@ -289,6 +295,7 @@ export function DeveloperPortalPage() {
           </Panel>
         </Box>
       ) : null}
+      {tab === 'keys' ? <ApiKeysPanel /> : null}
       {tab === 'calls' ? (
         <Panel
           title={t('My workload calls')}

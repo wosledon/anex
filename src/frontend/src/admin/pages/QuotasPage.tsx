@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the responsive dialog system (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -185,7 +186,7 @@ export function QuotasPage() {
         open={open}
         onClose={() => setOpen(false)}
         title={t('Create quota policy')}
-        maxWidth="sm"
+        size="md"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setOpen(false)}>

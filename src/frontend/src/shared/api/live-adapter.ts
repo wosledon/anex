@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -28,6 +29,7 @@ import type {
   EmployeeModelView,
   EmployeeOverviewView,
   ModelView,
+  OrganizationDetailView,
   OrganizationView,
   OverviewView,
   PersonalRouteView,
@@ -103,6 +105,9 @@ type CallWire = {
 }
 type OrganizationWire = Pick<Schema['CreateOrganizationNodeRequest'], 'parentId' | 'name'> & {
   id: string
+  code?: string | null
+  managerEmployeeId?: string | null
+  sortOrder?: number | null
   status: string
   memberCount: number
   descendantMemberCount: number
@@ -110,6 +115,7 @@ type OrganizationWire = Pick<Schema['CreateOrganizationNodeRequest'], 'parentId'
 type UserWire = Omit<Pick<Schema['CreateUserRequest'], 'displayName' | 'email' | 'orgNodeId'>, never> & {
   id: string
   roles: string[]
+  roleIds?: string[] | null
   status: string
   lastLoginAt?: string | null
 }
@@ -452,7 +458,11 @@ function mapOrganization(value: OrganizationWire): OrganizationView {
     id: value.id,
     name: value.name,
     parentId: value.parentId ?? undefined,
+    code: value.code ?? undefined,
+    managerEmployeeId: value.managerEmployeeId ?? undefined,
+    sortOrder: numeric(value.sortOrder),
     members: numeric(value.memberCount),
+    descendantMembers: numeric(value.descendantMemberCount),
     tokensToday: 0,
     costToday: 0,
     budgetUsage: 0,
@@ -462,12 +472,17 @@ function mapOrganization(value: OrganizationWire): OrganizationView {
 
 function mapUser(value: UserWire): UserView {
   references.users.set(value.id, value.displayName)
+  const roles = value.roles.filter(Boolean)
+  const roleIds = (value.roleIds ?? []).filter(Boolean)
   return {
     id: value.id,
     name: value.displayName,
     email: value.email ?? '',
-    organization: name(references.organizations, value.orgNodeId),
-    role: value.roles.filter(Boolean).join(', ') || l('Employee'),
+    organizationId: value.orgNodeId,
+    organization: references.organizations.get(value.orgNodeId) ?? l('My organization'),
+    roles,
+    roleIds,
+    role: roles.join(', ') || l('Employee'),
     status:
       value.status.toLowerCase() === 'active'
         ? 'active'
@@ -775,9 +790,16 @@ async function ensureReferences(request: RawRequest) {
         })
         items<ModelWire>(models).forEach((value) => {
           references.models.set(value.id, value.logicalName)
-          if (value.upstreamModelId) references.modelCodes.set(value.id, value.upstreamModelId)
+          references.models.set(value.id.toLowerCase(), value.logicalName)
+          if (value.upstreamModelId) {
+            references.modelCodes.set(value.id, value.upstreamModelId)
+            references.modelCodes.set(value.id.toLowerCase(), value.upstreamModelId)
+          }
         })
-        items<OrganizationWire>(organizations).forEach((value) => references.organizations.set(value.id, value.name))
+        items<OrganizationWire>(organizations).forEach((value) => {
+          references.organizations.set(value.id, value.name)
+          references.organizations.set(value.id.toLowerCase(), value.name)
+        })
         items<UserWire>(users).forEach((value) => references.users.set(value.id, value.displayName))
         references.loaded = true
       })
@@ -1409,6 +1431,25 @@ function mapDiagnostics(payload: unknown) {
 export async function adaptLiveResponse<T>(path: string, payload: unknown, request: RawRequest): Promise<T> {
   const url = new URL(path, 'https://anex.internal')
   let adapted: unknown = payload
+  const organizationDetailMatch = /^\/api\/v1\/admin\/organizations\/([^/]+)$/.exec(url.pathname)
+  if (organizationDetailMatch && !['sync-jobs', 'sync-conflicts'].includes(organizationDetailMatch[1])) {
+    await ensureReferences(request)
+    const detail = record(payload)
+    const organizationDetail: OrganizationDetailView = {
+      todayTokens: numeric(detail.todayTokenUsage),
+      todayCost: numeric(detail.todayEstimatedCost),
+      currency: text(detail.currency, 'CNY'),
+      monthlyBudget: numeric(detail.monthlyBudget),
+      budgetUsage: numeric(detail.monthlyBudgetUsagePercent),
+      availableModels: list<string>(detail.availableModels).map(
+        (id) => references.modelCodes.get(id) ?? references.modelCodes.get(id.toLowerCase()) ?? references.models.get(id) ?? references.models.get(id.toLowerCase()) ?? id,
+      ),
+      resourceScopes: list<string>(detail.resourceOwnershipScopes).map(
+        (id) => references.organizations.get(id) ?? references.organizations.get(id.toLowerCase()) ?? id,
+      ),
+    }
+    return organizationDetail as T
+  }
   switch (url.pathname) {
     case '/api/v1/admin/overview':
       adapted = await adaptOverview(payload, request, path)
@@ -1443,7 +1484,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       )
       break
     case '/api/v1/admin/organizations':
-      references.organizations.clear()
+      await ensureReferences(request)
       adapted = {
         items: items<OrganizationWire>(payload).map(mapOrganization),
         syncHistory: items<{
@@ -1499,6 +1540,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       }
       break
     case '/api/v1/admin/users':
+      await ensureReferences(request)
       adapted = { items: items<UserWire>(payload).map(mapUser), total: numeric(record(payload).totalCount) }
       break
     case '/api/v1/admin/permissions': {
@@ -1519,6 +1561,13 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       ])
       adapted = {
         roles: list<{ name: string }>(record(payload).roles).map((role) => role.name),
+        roleOptions: list<{ id?: string; name: string; description?: string | null }>(record(payload).roles).map(
+          (role) => ({
+            id: role.id ?? role.name,
+            name: role.name,
+            description: role.description ?? '',
+          }),
+        ),
         matrix: list<{ name: string; permissions: string[] }>(record(payload).roles).map((role) => ({
           role: role.name,
           scope: role.name === 'PlatformAdmin' ? l('All organizations') : l('Assigned scope'),

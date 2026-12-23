@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
 
 import { type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
@@ -54,6 +55,7 @@ import { ApprovalEventsPage } from './employee/pages/ApprovalEventsPage'
 import { QuotasPage as EmployeeQuotasPage } from './employee/pages/QuotasPage'
 import { CostsPage as EmployeeCostsPage } from './employee/pages/CostsPage'
 import { DevicesPage as EmployeeDevicesPage } from './employee/pages/DevicesPage'
+import { ApiKeysPage } from './employee/pages/ApiKeysPage'
 import { HelpPage } from './employee/pages/HelpPage'
 
 function RequireAuth({ children }: { children?: ReactNode }) {
@@ -439,6 +441,14 @@ export function AppRouter() {
           element={
             <PermissionRoute permission="devices:manage-self">
               <EmployeeDevicesPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/employee/api-keys"
+          element={
+            <PermissionRoute permission="devices:manage-self">
+              <ApiKeysPage />
             </PermissionRoute>
           }
         />

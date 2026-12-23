@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -124,7 +125,7 @@ export function DevicesPage() {
             { label: t('Active sessions'), value: data.items.filter((item) => item.status === 'active').length },
             { label: t('Current device'), value: data.items.find((item) => item.current)?.client ?? 'Web' },
             { label: t('Credential policy'), value: '15 min access', detail: t('8 hour rotating refresh') },
-            { label: t('Long-term API key'), value: 'Not issued', tone: 'positive' },
+            { label: t('API key authentication'), value: t('Optional · scoped'), tone: 'positive' },
           ]}
         />
       ) : null}

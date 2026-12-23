@@ -95,7 +95,7 @@ export function HelpPage() {
   const faqs = [
     [
       'Do I need an API key?',
-      'No. Calling Anex uses short-lived company credentials. Only a personal supplier that you add requires that supplier’s credential, which Anex encrypts and never displays.',
+      'No for interactive tools and Anex CLI: they use short-lived company credentials. If you call Anex from an API client or script, you can create a scoped API key in API keys. It is shown once, stored as a hash and can be revoked at any time.',
     ],
     [
       'Will my token expire?',

@@ -8,6 +8,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
+// Modified for the responsive dialog system (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -100,7 +102,7 @@ export function WorkloadsPage() {
       <PageHeader
         title={t('Workload identities')}
         description={t(
-          'Bind service callers to an owner, organization, quota and cost attribution node without issuing long-term static API keys.',
+          'Bind service callers to an owner, organization, quota and cost attribution node. Services can use workload identity, mTLS, signed requests, short-lived tokens or scoped API keys.',
         )}
         actions={
           <AppButton variant="contained" onClick={() => setOpen(true)}>
@@ -127,7 +129,7 @@ export function WorkloadsPage() {
         open={open}
         onClose={() => setOpen(false)}
         title={t('Create workload identity')}
-        maxWidth="sm"
+        size="md"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setOpen(false)}>

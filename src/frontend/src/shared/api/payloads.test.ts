@@ -9,10 +9,26 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified to add scoped API key authentication (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
 
 import { describe, expect, it } from 'vitest'
-import { portalTestRequest, resourceRequest, routeDefinitionRequest, securityPolicyRequest, settingsRequest, supplierRequest, workloadRequest } from './payloads'
-import type { SettingsFormValues, SupplierFormValues } from '../forms/schemas'
+import {
+  apiKeyCreateRequest,
+  organizationMoveRequest,
+  organizationRequest,
+  organizationUpdateRequest,
+  portalTestRequest,
+  resourceRequest,
+  routeDefinitionRequest,
+  securityPolicyRequest,
+  settingsRequest,
+  supplierRequest,
+  userCreateRequest,
+  userUpdateRequest,
+  workloadRequest,
+} from './payloads'
+import type { OrganizationFormValues, SettingsFormValues, SupplierFormValues, UserFormValues } from '../forms/schemas'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
 
 const reliability: RouteGraphView['reliability'] = {
@@ -43,6 +59,86 @@ describe('supplierRequest', () => {
     const request = supplierRequest(values)
     expect(request.credentialSecret).toBe('write-only-secret')
     expect(request.credentialReference).toBeNull()
+  })
+})
+
+describe('apiKeyCreateRequest', () => {
+  it('sends scoped API key metadata without a plaintext secret', () => {
+    const request = apiKeyCreateRequest({
+      name: 'CI key',
+      scopes: ['model:invoke', 'model:read'],
+      expiresAt: '2027-03-23T23:59:59Z',
+    })
+    expect(request).toEqual({
+      name: 'CI key',
+      scopes: ['model:invoke', 'model:read'],
+      expiresAt: '2027-03-23T23:59:59Z',
+      workloadIdentityId: null,
+    })
+  })
+})
+
+describe('organization and user requests', () => {
+  const organization: OrganizationFormValues = {
+    name: 'AI Platform',
+    code: 'AIPLAT',
+    parentId: 'org-root',
+    managerEmployeeId: 'user-1',
+    sortOrder: 20,
+    active: true,
+  }
+  const user: UserFormValues = {
+    displayName: 'Ada Lovelace',
+    email: 'ada@anex.invalid',
+    orgNodeId: 'org-root',
+    roleIds: ['role-employee'],
+    active: true,
+  }
+
+  it('maps organization create, update and move payloads', () => {
+    expect(organizationRequest(organization)).toEqual({
+      parentId: 'org-root',
+      name: 'AI Platform',
+      code: 'AIPLAT',
+      managerEmployeeId: 'user-1',
+      sortOrder: 20,
+      inheritancePolicy: null,
+    })
+    expect(organizationRequest({ ...organization, code: '  ', managerEmployeeId: '' })).toMatchObject({
+      code: null,
+      managerEmployeeId: null,
+    })
+    expect(organizationUpdateRequest({ ...organization, active: false })).toEqual({
+      name: 'AI Platform',
+      code: 'AIPLAT',
+      managerEmployeeId: 'user-1',
+      sortOrder: 20,
+      status: 'disabled',
+      inheritancePolicy: null,
+    })
+    expect(organizationMoveRequest({ parentId: 'org-platform', sortOrder: 5 })).toEqual({
+      parentId: 'org-platform',
+      sortOrder: 5,
+      expectedVersion: 0,
+    })
+  })
+
+  it('maps user create and update payloads with role ids and status', () => {
+    expect(userCreateRequest(user)).toEqual({
+      employeeNumber: null,
+      displayName: 'Ada Lovelace',
+      email: 'ada@anex.invalid',
+      orgNodeId: 'org-root',
+      roleIds: ['role-employee'],
+      status: 'active',
+    })
+    expect(userUpdateRequest({ ...user, active: false, roleIds: ['role-employee', 'role-organization-admin'] })).toEqual({
+      displayName: 'Ada Lovelace',
+      email: 'ada@anex.invalid',
+      orgNodeId: 'org-root',
+      roleIds: ['role-employee', 'role-organization-admin'],
+      status: 'disabled',
+    })
   })
 })
 

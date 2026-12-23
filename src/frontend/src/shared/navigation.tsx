@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
 
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
 import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined'
@@ -334,6 +335,12 @@ export const employeeNavigation: NavSection[] = [
         label: 'Login devices',
         path: '/employee/devices',
         icon: DevicesOutlinedIcon,
+        permission: 'devices:manage-self',
+      },
+      {
+        label: 'API keys',
+        path: '/employee/api-keys',
+        icon: KeyOutlinedIcon,
         permission: 'devices:manage-self',
       },
       { label: 'Connect & help', path: '/employee/help', icon: SupportAgentOutlinedIcon, permission: 'help:read' },

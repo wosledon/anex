@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for organization and user CRUD (2026-12-23).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -39,7 +40,7 @@ export function DetailDrawer({
       anchor="right"
       open={open}
       onClose={onClose}
-      PaperProps={{ sx: { width: { xs: '100%', sm: 460 }, p: 3 } }}
+      PaperProps={{ sx: { width: { xs: '100%', sm: 500 }, p: 3, overflowY: 'auto' } }}
       aria-label={t(title)}
     >
       <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2} sx={{ mb: 3 }}>
@@ -59,7 +60,7 @@ export function DetailDrawer({
       </Stack>
       {children}
       {actions ? (
-        <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 4 }}>
+        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap justifyContent="flex-end" sx={{ mt: 4, rowGap: 1 }}>
           {actions}
         </Stack>
       ) : null}

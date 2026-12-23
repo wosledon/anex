@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the responsive dialog system (2026-12-23).
 
 import { AppDialog } from '../../components/ui/AppDialog'
 import { AppButton } from '../../components/ui/AppButton'
@@ -39,7 +40,7 @@ export function ConfirmDialog({
       onClose={onClose}
       title={t(title)}
       description={t(description)}
-      maxWidth="xs"
+      size="xs"
       actions={
         <>
           <AppButton color="inherit" onClick={onClose}>

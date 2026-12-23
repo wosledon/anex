@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for organization and user CRUD (2026-12-23).
 
 import { z } from 'zod'
 
@@ -51,8 +52,24 @@ export const personalRouteSchema = z
 
 export const organizationSchema = z.object({
   name: z.string().trim().min(2, 'Enter an organization name.').max(100),
+  code: z
+    .string()
+    .trim()
+    .max(64, 'Use 64 characters or fewer.')
+    .regex(/^[A-Za-z0-9_-]*$/, 'Use letters, numbers, hyphens or underscores.')
+    .optional(),
   parentId: z.string().optional(),
-  owner: z.string().trim().min(1, 'Choose an owner.'),
+  managerEmployeeId: z.string().optional(),
+  sortOrder: z.number().int().min(0, 'Sort order must be zero or greater.').max(100000),
+  active: z.boolean(),
+})
+
+export const userSchema = z.object({
+  displayName: z.string().trim().min(2, 'Enter a display name.').max(100),
+  email: z.string().trim().min(1, 'Enter an email address.').email('Enter a valid email address.'),
+  orgNodeId: z.string().min(1, 'Choose an organization.'),
+  roleIds: z.array(z.string()).min(1, 'Choose at least one role.'),
+  active: z.boolean(),
 })
 
 export const budgetSchema = z.object({
@@ -125,6 +142,7 @@ export type ModelFormValues = z.infer<typeof modelSchema>
 export type PersonalSupplierFormValues = z.infer<typeof personalSupplierSchema>
 export type PersonalRouteFormValues = z.infer<typeof personalRouteSchema>
 export type OrganizationFormValues = z.infer<typeof organizationSchema>
+export type UserFormValues = z.infer<typeof userSchema>
 export type BudgetFormValues = z.infer<typeof budgetSchema>
 export type QuotaFormValues = z.infer<typeof quotaSchema>
 export type AlertRuleFormValues = z.infer<typeof alertRuleSchema>

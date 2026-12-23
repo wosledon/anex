@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -18,10 +19,13 @@ import type {
   CallView,
   EmployeeModelView,
   EmployeeOverviewView,
+  OrganizationDetailView,
+  OrganizationView,
   PersonalRouteView,
   PersonalSupplierView,
   QueryPage,
   RouteGraphView,
+  UserView,
 } from './view-models'
 
 const capabilities = {
@@ -75,7 +79,19 @@ const request = async <T>(path: string): Promise<T> => {
     } as T
   if (pathname === '/api/v1/admin/organizations')
     return {
-      items: [{ id: 'org-1', name: 'Engineering', status: 'active', memberCount: 10, descendantMemberCount: 10 }],
+      items: [
+        {
+          id: 'org-1',
+          parentId: null,
+          name: 'Engineering',
+          code: 'ENG',
+          managerEmployeeId: 'user-1',
+          sortOrder: 5,
+          status: 'active',
+          memberCount: 10,
+          descendantMemberCount: 10,
+        },
+      ],
     } as T
   if (pathname === '/api/v1/admin/users')
     return {
@@ -86,6 +102,7 @@ const request = async <T>(path: string): Promise<T> => {
           email: 'lin@example.com',
           orgNodeId: 'org-1',
           roles: ['Employee'],
+          roleIds: ['role-employee'],
           status: 'active',
         },
       ],
@@ -127,6 +144,106 @@ describe('live API adapters', () => {
       status: 'success',
       tokens: 1200,
       cost: 0.12,
+    })
+  })
+
+  it('maps organization metadata, user role ids and permission role options', async () => {
+    const organizations = await adaptLiveResponse<QueryPage<OrganizationView>>(
+      '/api/v1/admin/organizations',
+      {
+        items: [
+          {
+            id: 'org-1',
+            parentId: null,
+            name: 'Engineering',
+            code: 'ENG',
+            managerEmployeeId: 'user-1',
+            sortOrder: 5,
+            status: 'active',
+            memberCount: 2,
+            descendantMemberCount: 3,
+          },
+        ],
+      },
+      request,
+    )
+    expect(organizations.items[0]).toMatchObject({
+      code: 'ENG',
+      managerEmployeeId: 'user-1',
+      sortOrder: 5,
+      members: 2,
+      descendantMembers: 3,
+    })
+
+    const users = await adaptLiveResponse<QueryPage<UserView>>(
+      '/api/v1/admin/users',
+      {
+        items: [
+          {
+            id: 'user-1',
+            displayName: 'Lin Wei',
+            email: 'lin@example.com',
+            orgNodeId: 'org-1',
+            roles: ['Employee'],
+            roleIds: ['role-employee'],
+            status: 'active',
+          },
+        ],
+      },
+      request,
+    )
+    expect(users.items[0]).toMatchObject({
+      organizationId: 'org-1',
+      organization: 'Engineering',
+      roles: ['Employee'],
+      roleIds: ['role-employee'],
+    })
+
+    const permissions = await adaptLiveResponse<{
+      roles: string[]
+      roleOptions: { id: string; name: string; description: string }[]
+    }>(
+      '/api/v1/admin/permissions',
+      {
+        roles: [
+          {
+            id: 'role-employee',
+            name: 'Employee',
+            description: 'Use authorized models',
+            permissions: ['model:invoke'],
+          },
+        ],
+      },
+      request,
+    )
+    expect(permissions.roles).toEqual(['Employee'])
+    expect(permissions.roleOptions).toEqual([
+      { id: 'role-employee', name: 'Employee', description: 'Use authorized models' },
+    ])
+
+    const detail = await adaptLiveResponse<OrganizationDetailView>(
+      '/api/v1/admin/organizations/org-1',
+      {
+        node: { id: 'org-1' },
+        children: [],
+        availableModels: ['aurora-4.1'],
+        resourceOwnershipScopes: ['org-1'],
+        todayTokenUsage: 1200,
+        todayEstimatedCost: 3.5,
+        currency: 'CNY',
+        monthlyBudget: 1000,
+        monthlyBudgetUsagePercent: 42,
+      },
+      request,
+    )
+    expect(detail).toEqual({
+      todayTokens: 1200,
+      todayCost: 3.5,
+      currency: 'CNY',
+      monthlyBudget: 1000,
+      budgetUsage: 42,
+      availableModels: ['aurora-4.1'],
+      resourceScopes: ['Engineering'],
     })
   })
 
@@ -977,6 +1094,22 @@ describe('live API adapters', () => {
   it('returns unknown payloads unchanged for unhandled endpoints', async () => {
     const payload = { items: [{ id: '1' }] }
     await expect(adaptLiveResponse<unknown>('/api/v1/unknown', payload, request)).resolves.toBe(payload)
+  })
+
+  it('passes through scoped API key summaries without secrets', async () => {
+    const payload = {
+      items: [
+        {
+          id: 'key-1',
+          name: 'CI key',
+          keyPrefix: 'anx_sk_8f2c1a4d',
+          scopes: ['model:invoke', 'model:read'],
+          status: 'active',
+        },
+      ],
+      totalCount: 1,
+    }
+    await expect(adaptLiveResponse<unknown>('/api/v1/me/api-keys', payload, request)).resolves.toBe(payload)
   })
 
   it('maps employee overview data without company routing or cost details', async () => {

@@ -12,10 +12,13 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified to add scoped API key authentication (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
 
 import type { components } from '../api-schema'
 import type {
   AlertView,
+  ApiKeyView,
   ApprovalEventView,
   AssetView,
   AuditView,
@@ -587,11 +590,15 @@ const personalSuppliers: PersonalSupplierView[] = [
   },
 ]
 
-const organizations: OrganizationView[] = [
+let organizations: OrganizationView[] = [
   {
     id: 'org-root',
     name: 'Anex Industries',
+    code: 'ANEX',
+    managerEmployeeId: 'u-2',
+    sortOrder: 0,
     members: 1284,
+    descendantMembers: 1032,
     tokensToday: 8420000,
     costToday: 6240,
     budgetUsage: 62,
@@ -601,7 +608,11 @@ const organizations: OrganizationView[] = [
     id: 'org-platform',
     name: 'Platform Engineering',
     parentId: 'org-root',
+    code: 'PLATFORM',
+    managerEmployeeId: 'u-1',
+    sortOrder: 10,
     members: 186,
+    descendantMembers: 72,
     tokensToday: 2140000,
     costToday: 1820,
     budgetUsage: 71,
@@ -611,7 +622,11 @@ const organizations: OrganizationView[] = [
     id: 'org-data',
     name: 'Data Intelligence',
     parentId: 'org-root',
+    code: 'DATA',
+    managerEmployeeId: 'u-2',
+    sortOrder: 20,
     members: 94,
+    descendantMembers: 0,
     tokensToday: 1680000,
     costToday: 1440,
     budgetUsage: 48,
@@ -621,7 +636,11 @@ const organizations: OrganizationView[] = [
     id: 'org-ops',
     name: 'Customer Operations',
     parentId: 'org-root',
+    code: 'OPS',
+    managerEmployeeId: 'u-3',
+    sortOrder: 30,
     members: 642,
+    descendantMembers: 0,
     tokensToday: 3260000,
     costToday: 2010,
     budgetUsage: 83,
@@ -631,7 +650,11 @@ const organizations: OrganizationView[] = [
     id: 'org-security',
     name: 'Security',
     parentId: 'org-root',
+    code: 'SECURITY',
+    managerEmployeeId: 'u-4',
+    sortOrder: 40,
     members: 38,
+    descendantMembers: 0,
     tokensToday: 420000,
     costToday: 360,
     budgetUsage: 29,
@@ -641,7 +664,11 @@ const organizations: OrganizationView[] = [
     id: 'org-research',
     name: 'Applied Research',
     parentId: 'org-platform',
+    code: 'RESEARCH',
+    managerEmployeeId: 'u-5',
+    sortOrder: 10,
     members: 72,
+    descendantMembers: 0,
     tokensToday: 920000,
     costToday: 610,
     budgetUsage: 54,
@@ -649,12 +676,25 @@ const organizations: OrganizationView[] = [
   },
 ]
 
-const users: UserView[] = [
+const roleOptions = [
+  { id: 'role-platform-admin', name: 'Platform admin', description: 'Full platform administration.' },
+  { id: 'role-organization-admin', name: 'Organization admin', description: 'Manage an organization and its descendants.' },
+  { id: 'role-node-admin', name: 'Node admin', description: 'Manage a node and its descendants.' },
+  { id: 'role-security-auditor', name: 'Security auditor', description: 'Investigate authorized security events.' },
+  { id: 'role-employee', name: 'Employee', description: 'Use authorized models and personal routes.' },
+  { id: 'role-developer', name: 'Developer', description: 'Own workloads and developer integrations.' },
+  { id: 'role-readonly-auditor', name: 'Read-only auditor', description: 'Read-only access to assigned scopes.' },
+]
+
+let users: UserView[] = [
   {
     id: 'u-1',
     name: 'Lin Wei',
     email: 'lin.wei@anex.example',
+    organizationId: 'org-platform',
     organization: 'Platform Engineering',
+    roles: ['Developer'],
+    roleIds: ['role-developer'],
     role: 'Developer',
     status: 'active',
     lastLogin: iso(20, 13, 42),
@@ -663,7 +703,10 @@ const users: UserView[] = [
     id: 'u-2',
     name: 'Chen Yu',
     email: 'chen.yu@anex.example',
+    organizationId: 'org-data',
     organization: 'Data Intelligence',
+    roles: ['Organization admin'],
+    roleIds: ['role-organization-admin'],
     role: 'Organization admin',
     status: 'active',
     lastLogin: iso(20, 12, 18),
@@ -672,7 +715,10 @@ const users: UserView[] = [
     id: 'u-3',
     name: 'Sofia Martins',
     email: 'sofia.martins@anex.example',
+    organizationId: 'org-ops',
     organization: 'Customer Operations',
+    roles: ['Employee'],
+    roleIds: ['role-employee'],
     role: 'Employee',
     status: 'active',
     lastLogin: iso(20, 11, 56),
@@ -681,7 +727,10 @@ const users: UserView[] = [
     id: 'u-4',
     name: '王岚',
     email: 'lan.wang@anex.example',
+    organizationId: 'org-security',
     organization: 'Security',
+    roles: ['Security auditor'],
+    roleIds: ['role-security-auditor'],
     role: 'Security auditor',
     status: 'active',
     lastLogin: iso(20, 10, 33),
@@ -690,7 +739,10 @@ const users: UserView[] = [
     id: 'u-5',
     name: 'Morgan Lee',
     email: 'morgan.lee@anex.example',
+    organizationId: 'org-research',
     organization: 'Applied Research',
+    roles: ['Developer'],
+    roleIds: ['role-developer'],
     role: 'Developer',
     status: 'invited',
     lastLogin: '—',
@@ -699,7 +751,10 @@ const users: UserView[] = [
     id: 'u-6',
     name: 'Arjun Patel',
     email: 'arjun.patel@anex.example',
+    organizationId: 'org-ops',
     organization: 'Customer Operations',
+    roles: ['Employee'],
+    roleIds: ['role-employee'],
     role: 'Employee',
     status: 'disabled',
     lastLogin: iso(18, 16, 22),
@@ -755,6 +810,39 @@ const devices: DeviceView[] = [
     expiresAt: iso(18, 23, 22),
     lastActivity: iso(18, 16, 22),
     status: 'revoked',
+  },
+]
+
+let apiKeys: ApiKeyView[] = [
+  {
+    id: 'key-1',
+    name: 'CI smoke tests',
+    keyPrefix: 'anx_sk_8f2c1a4d',
+    scopes: ['model:invoke', 'model:read'],
+    ownerEmployeeId: 'emp-001',
+    workloadIdentityId: null,
+    orgNodeId: 'org-platform',
+    status: 'active',
+    createdAt: iso(10, 9, 15),
+    expiresAt: '2027-03-23T09:15:00Z',
+    lastUsedAt: iso(20, 8, 42),
+    revokedAt: null,
+    revokedReason: null,
+  },
+  {
+    id: 'key-2',
+    name: 'Batch evaluation service',
+    keyPrefix: 'anx_sk_2d7b9c10',
+    scopes: ['model:invoke', 'model:read', 'quota:read', 'call:read'],
+    ownerEmployeeId: 'emp-001',
+    workloadIdentityId: 'wl-2',
+    orgNodeId: 'org-platform',
+    status: 'disabled',
+    createdAt: iso(2, 14, 5),
+    expiresAt: '2027-06-23T14:05:00Z',
+    lastUsedAt: iso(8, 16, 20),
+    revokedAt: iso(9, 10, 0),
+    revokedReason: 'rotated',
   },
 ]
 
@@ -1372,6 +1460,42 @@ const modelsDevModels: Array<MockModelsDevModel & { supplierId: string }> = [
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
+  if (method === 'POST' && url.pathname === '/api/v1/me/api-keys') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateApiKeyRequest']
+    const id = `key-${Date.now()}`
+    const keyPrefix = `anx_sk_${id.replace(/[^a-z0-9]/gi, '').slice(-9).padEnd(9, '0')}`
+    const apiKey: ApiKeyView = {
+      id,
+      name: request.name,
+      keyPrefix,
+      scopes: request.scopes?.length ? request.scopes : ['model:invoke', 'model:read'],
+      ownerEmployeeId: 'emp-001',
+      workloadIdentityId: request.workloadIdentityId ?? null,
+      orgNodeId: 'org-platform',
+      status: 'active',
+      createdAt: new Date().toISOString(),
+      expiresAt: request.expiresAt ?? new Date(Date.now() + 90 * 86400000).toISOString(),
+      lastUsedAt: null,
+      revokedAt: null,
+      revokedReason: null,
+    }
+    apiKeys = [apiKey, ...apiKeys]
+    return { apiKey, secret: `${keyPrefix}_${id.replace(/-/g, '')}` } as T
+  }
+  if (method === 'POST' && /^\/api\/v1\/me\/api-keys\/[^/]+\/revoke$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').slice(-2)[0] ?? '')
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['RevokeApiKeyRequest']
+    const index = apiKeys.findIndex((item) => item.id === id)
+    if (index < 0) return { ok: false } as T
+    const updated: ApiKeyView = {
+      ...apiKeys[index],
+      status: 'disabled',
+      revokedAt: new Date().toISOString(),
+      revokedReason: request.reason ?? 'revoked-by-owner',
+    }
+    apiKeys = apiKeys.map((item, itemIndex) => (itemIndex === index ? updated : item))
+    return updated as T
+  }
   if (method === 'POST' && url.pathname === '/api/v1/admin/models/models-dev/preview') {
     const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['ModelsDevImportPreviewRequest']
     const selectedNames = request.supplierNames?.length ? new Set(request.supplierNames.map((name) => name.toLowerCase())) : null
@@ -1732,6 +1856,180 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     }
     return { id, version, status: 'published' } as T
   }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/organizations') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateOrganizationNodeRequest']
+    const name = request.name?.trim() ?? ''
+    if (name.length < 2) throw new Error('An organization name is required.')
+    const parent = request.parentId ? organizations.find((item) => item.id === request.parentId) : undefined
+    if (request.parentId && !parent) throw new Error('The parent organization was not found.')
+    const code = request.code?.trim() || `ORG-${Date.now().toString(36).toUpperCase()}`
+    if (organizations.some((item) => item.code?.toLowerCase() === code.toLowerCase())) {
+      throw new Error('An organization with this code already exists.')
+    }
+    const organization: OrganizationView = {
+      id: `org-${Date.now()}`,
+      name,
+      parentId: request.parentId ?? undefined,
+      code,
+      managerEmployeeId: request.managerEmployeeId ?? undefined,
+      sortOrder: Math.max(0, Number(request.sortOrder ?? 0)),
+      members: 0,
+      descendantMembers: 0,
+      tokensToday: 0,
+      costToday: 0,
+      budgetUsage: 0,
+      status: 'active',
+    }
+    organizations = [...organizations, organization]
+    return organization as T
+  }
+  if (method === 'PUT' && /^\/api\/v1\/admin\/organizations\/[^/]+$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').pop() ?? '')
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['UpdateOrganizationNodeRequest']
+    const current = organizations.find((item) => item.id === id)
+    if (!current) throw new Error('The organization was not found.')
+    const name = request.name?.trim() ?? ''
+    if (name.length < 2) throw new Error('An organization name is required.')
+    const code = request.code?.trim() || current.code
+    if (organizations.some((item) => item.id !== id && item.code?.toLowerCase() === code?.toLowerCase())) {
+      throw new Error('An organization with this code already exists.')
+    }
+    const updated: OrganizationView = {
+      ...current,
+      name,
+      code,
+      managerEmployeeId: request.managerEmployeeId ?? undefined,
+      sortOrder: Math.max(0, Number(request.sortOrder ?? 0)),
+      status: String(request.status).toLowerCase() === 'disabled' ? 'disabled' : 'active',
+    }
+    organizations = organizations.map((item) => (item.id === id ? updated : item))
+    return updated as T
+  }
+  if (method === 'POST' && /^\/api\/v1\/admin\/organizations\/[^/]+\/move$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').slice(-2)[0] ?? '')
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['MoveOrganizationNodeRequest']
+    const current = organizations.find((item) => item.id === id)
+    if (!current) throw new Error('The organization was not found.')
+    if (request.parentId && !organizations.some((item) => item.id === request.parentId)) {
+      throw new Error('The parent organization was not found.')
+    }
+    const descendants = new Set<string>()
+    const queue = [id]
+    while (queue.length) {
+      const next = queue.shift()
+      if (!next || descendants.has(next)) continue
+      descendants.add(next)
+      organizations.filter((item) => item.parentId === next).forEach((child) => queue.push(child.id))
+    }
+    if (request.parentId && descendants.has(request.parentId)) {
+      throw new Error('The move would create an organization cycle.')
+    }
+    const updated: OrganizationView = {
+      ...current,
+      parentId: request.parentId ?? undefined,
+      sortOrder: Math.max(0, Number(request.sortOrder ?? 0)),
+    }
+    organizations = organizations.map((item) => (item.id === id ? updated : item))
+    return updated as T
+  }
+  if (method === 'DELETE' && /^\/api\/v1\/admin\/organizations\/[^/]+$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').pop() ?? '')
+    const current = organizations.find((item) => item.id === id)
+    if (!current) throw new Error('The organization was not found.')
+    if (!current.parentId) throw new Error('The root organization cannot be deleted.')
+    if (organizations.some((item) => item.parentId === id)) {
+      throw new Error('Move or delete child organization nodes first.')
+    }
+    if (users.some((user) => user.organizationId === id)) {
+      throw new Error('Move or delete organization members first.')
+    }
+    organizations = organizations.filter((item) => item.id !== id)
+    return { id, deleted: true } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/users') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateUserRequest']
+    const displayName = request.displayName?.trim() ?? ''
+    if (displayName.length < 2) throw new Error('A display name is required.')
+    const organization = organizations.find((item) => item.id === request.orgNodeId)
+    if (!organization) throw new Error('The organization was not found.')
+    const roleIds = (request.roleIds ?? []).filter((roleId) => roleOptions.some((role) => role.id === roleId))
+    if (roleIds.length === 0) throw new Error('Choose at least one role.')
+    const roles = roleIds.map((roleId) => roleOptions.find((role) => role.id === roleId)?.name ?? roleId)
+    const status = String(request.status).toLowerCase()
+    const user: UserView = {
+      id: `u-${Date.now()}`,
+      name: displayName,
+      email: request.email?.trim() ?? '',
+      organizationId: organization.id,
+      organization: organization.name,
+      roles,
+      roleIds,
+      role: roles.join(', '),
+      status: status === 'pending' ? 'invited' : status === 'active' ? 'active' : 'disabled',
+      lastLogin: '—',
+    }
+    users = [...users, user]
+    organizations = organizations.map((item) =>
+      item.id === organization.id ? { ...item, members: item.members + 1 } : item,
+    )
+    return user as T
+  }
+  if (method === 'PUT' && /^\/api\/v1\/admin\/users\/[^/]+$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').pop() ?? '')
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['UpdateUserRequest']
+    const current = users.find((item) => item.id === id)
+    if (!current) throw new Error('The user was not found.')
+    const displayName = request.displayName?.trim() ?? ''
+    if (displayName.length < 2) throw new Error('A display name is required.')
+    const organization = organizations.find((item) => item.id === request.orgNodeId)
+    if (!organization) throw new Error('The organization was not found.')
+    const roleIds = (request.roleIds ?? []).filter((roleId) => roleOptions.some((role) => role.id === roleId))
+    if (roleIds.length === 0) throw new Error('Choose at least one role.')
+    const roles = roleIds.map((roleId) => roleOptions.find((role) => role.id === roleId)?.name ?? roleId)
+    const status = String(request.status).toLowerCase()
+    const updated: UserView = {
+      ...current,
+      name: displayName,
+      email: request.email?.trim() ?? '',
+      organizationId: organization.id,
+      organization: organization.name,
+      roles,
+      roleIds,
+      role: roles.join(', '),
+      status: status === 'pending' ? 'invited' : status === 'active' ? 'active' : 'disabled',
+    }
+    users = users.map((item) => (item.id === id ? updated : item))
+    if (current.organizationId !== organization.id) {
+      organizations = organizations.map((item) => {
+        if (item.id === current.organizationId) return { ...item, members: Math.max(0, item.members - 1) }
+        if (item.id === organization.id) return { ...item, members: item.members + 1 }
+        return item
+      })
+    }
+    return updated as T
+  }
+  if (method === 'POST' && /^\/api\/v1\/admin\/users\/[^/]+\/status$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').slice(-2)[0] ?? '')
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['SetUserStatusRequest']
+    const current = users.find((item) => item.id === id)
+    if (!current) throw new Error('The user was not found.')
+    const active = String(request.status).toLowerCase() === 'active'
+    const updated: UserView = { ...current, status: active ? 'active' : 'disabled' }
+    users = users.map((item) => (item.id === id ? updated : item))
+    return updated as T
+  }
+  if (method === 'DELETE' && /^\/api\/v1\/admin\/users\/[^/]+$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').pop() ?? '')
+    const current = users.find((item) => item.id === id)
+    if (!current) throw new Error('The user was not found.')
+    users = users.filter((item) => item.id !== id)
+    if (current.organizationId) {
+      organizations = organizations.map((item) =>
+        item.id === current.organizationId ? { ...item, members: Math.max(0, item.members - 1) } : item,
+      )
+    }
+    return { id, deleted: true } as T
+  }
   if (method !== 'GET' && method !== 'HEAD') {
     return { ok: true, id: `created-${Date.now()}` } as T
   }
@@ -1762,6 +2060,23 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   }
 
   let payload: unknown
+  const organizationDetailMatch = /^\/api\/v1\/admin\/organizations\/([^/]+)$/.exec(url.pathname)
+  if (method === 'GET' && organizationDetailMatch && !['sync-jobs', 'sync-conflicts'].includes(organizationDetailMatch[1])) {
+    const organization = organizations.find((item) => item.id === organizationDetailMatch[1])
+    if (organization) {
+      payload = {
+        todayTokens: organization.tokensToday,
+        todayCost: organization.costToday,
+        currency: 'CNY',
+        monthlyBudget:
+          organization.budgetUsage > 0 ? Math.round(organization.costToday / (organization.budgetUsage / 100)) : 0,
+        budgetUsage: organization.budgetUsage,
+        availableModels: models.filter((model) => model.status === 'active').map((model) => model.code),
+        resourceScopes: [organization.id],
+      }
+      return payload as T
+    }
+  }
   switch (url.pathname) {
     case '/api/v1/admin/overview':
       payload = rangeOverview
@@ -1826,6 +2141,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
           'Developer / workload owner',
           'Read-only auditor',
         ],
+        roleOptions,
         matrix: [
           { role: 'Platform admin', scope: 'All organizations', models: 'All', network: 'Manage', workloads: 'Manage' },
           {
@@ -2196,6 +2512,9 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       break
     case '/api/v1/me/devices':
       payload = { items: devices.filter((device) => device.employee === employeeOverview.name) }
+      break
+    case '/api/v1/me/api-keys':
+      payload = { items: apiKeys, page: 1, pageSize: 50, totalCount: apiKeys.length }
       break
     case '/api/v1/me/permissions':
       payload = {

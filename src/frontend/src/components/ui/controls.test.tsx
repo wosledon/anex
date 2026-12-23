@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the responsive dialog system (2026-12-23).
 
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -15,6 +16,7 @@ import { AppButton } from './AppButton'
 import { AppTextField } from './AppTextField'
 import { AppSelect } from './AppSelect'
 import { AppSwitch } from './AppSwitch'
+import { AppDialog } from './AppDialog'
 import { StatusChip } from './StatusChip'
 import { LocaleProvider, useI18n } from '../../shared/i18n'
 import { SnackbarProvider } from './SnackbarProvider'
@@ -76,6 +78,28 @@ describe('base UI controls', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.getByText('Save failed.')).toBeInTheDocument())
+  })
+
+  it('renders a dialog with a separate accessible title, description and actions', () => {
+    const onClose = vi.fn()
+    render(
+      <AppDialog
+        open
+        size="lg"
+        title="Edit user"
+        description="Update profile and access."
+        onClose={onClose}
+        actions={<button type="button">Save changes</button>}
+      >
+        <div>Dialog body</div>
+      </AppDialog>,
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Edit user' })
+    expect(dialog).toHaveAccessibleDescription('Update profile and access.')
+    expect(screen.getByText('Dialog body')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('localizes status chips with the selected locale', () => {

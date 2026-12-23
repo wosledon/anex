@@ -13,6 +13,7 @@
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified to verify configured-only catalog entries (2026-12-23).
+// Modified for organization and user CRUD and dialog coverage (2026-12-23).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -144,7 +145,12 @@ test('navigation parents expand without navigating and expose their pages as chi
   await group.click()
   await expect(page).toHaveURL(/\/admin$/)
   await expect(group).toHaveAttribute('aria-expanded', 'true')
-  await page.getByRole('link', { name: 'Organizations', exact: true }).click()
+  const parentBox = await group.boundingBox()
+  const childLink = page.getByRole('link', { name: 'Organizations', exact: true })
+  const childBox = await childLink.boundingBox()
+  expect(parentBox?.width ?? 0).toBeGreaterThan(0)
+  expect(childBox?.width ?? 0).toBeCloseTo(parentBox?.width ?? 0, 0)
+  await childLink.click()
   await expect(page).toHaveURL(/\/admin\/organizations$/)
   await expect(page.getByRole('heading', { name: 'Organizations & users' })).toBeVisible()
 })
@@ -305,6 +311,27 @@ test('developer portal tester follows the selected native protocol', async ({ pa
   await expect(page.getByText(/"type": "message"/)).toBeVisible()
 })
 
+test('developer portal creates and revokes scoped API keys', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/developer-portal')
+  await page.getByRole('tab', { name: 'API keys' }).click()
+  await expect(page.getByRole('heading', { name: 'API keys' })).toBeVisible()
+  await page.getByRole('button', { name: 'Create API key' }).click()
+  const createDialog = page.getByRole('dialog')
+  await createDialog.getByLabel('Key name').fill('Developer E2E key')
+  await createDialog.getByRole('button', { name: 'Create API key' }).click()
+  const secretDialog = page.getByRole('dialog', { name: 'API key created' })
+  await expect(secretDialog).toBeVisible()
+  await expect(secretDialog.getByText(/anx_sk_/)).toBeVisible()
+  await secretDialog.getByRole('button', { name: 'Done' }).click()
+  const row = page.getByRole('row').filter({ hasText: 'Developer E2E key' })
+  await expect(row).toBeVisible()
+  await row.getByRole('button', { name: 'Revoke' }).click()
+  const revokeDialog = page.getByRole('dialog', { name: 'Revoke API key?' })
+  await revokeDialog.getByRole('button', { name: 'Revoke' }).click()
+  await expect(row).toContainText('disabled')
+})
+
 test('read-only auditors can view suppliers and routes without write controls', async ({ page }) => {
   await mockApi(page)
   await page.addInitScript(() => {
@@ -337,6 +364,106 @@ test('permissions and diagnostics pages render their data grids', async ({ page 
   await page.goto('/admin/diagnostics')
   await expect(page.getByRole('heading', { name: 'System diagnostics' })).toBeVisible()
   await expect(page.getByRole('grid')).toHaveCount(1)
+})
+
+test('organization tree creates, edits, moves and deletes nodes', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/organizations')
+  await expect(page.getByRole('heading', { name: 'Organizations & users' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled()
+
+  await page.getByRole('button', { name: 'Add organization' }).click()
+  const createDialog = page.getByRole('dialog', { name: 'Add organization' })
+  await expect(createDialog).toBeVisible()
+  await expect.poll(async () => (await createDialog.boundingBox())?.width ?? 0).toBeGreaterThan(700)
+  await createDialog.getByLabel('Organization name').fill('AI Platform')
+  await createDialog.getByLabel('Organization code').fill('AIPLAT')
+  await createDialog.getByRole('button', { name: 'Create organization' }).click()
+  await expect(page.getByText('Organization created.').first()).toBeVisible()
+  const node = page.getByRole('treeitem', { name: /AI Platform/ })
+  await expect(node).toBeVisible()
+
+  await node.click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editDialog = page.getByRole('dialog', { name: 'Edit organization' })
+  await editDialog.getByLabel('Organization name').fill('AI Platform Core')
+  await editDialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Organization updated.').first()).toBeVisible()
+  await expect(page.getByRole('treeitem', { name: /AI Platform Core/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Move', exact: true }).click()
+  const moveDialog = page.getByRole('dialog', { name: 'Move organization' })
+  await moveDialog.getByLabel(/New parent node/).click()
+  await page.getByRole('option', { name: '— Platform Engineering' }).click()
+  await moveDialog.getByRole('button', { name: 'Move organization' }).click()
+  await expect(page.getByText('Organization moved.').first()).toBeVisible()
+  await expect(page.getByRole('treeitem', { name: /AI Platform Core/ })).toHaveAttribute('aria-level', '3')
+
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  const deleteDialog = page.getByRole('dialog', { name: 'Delete organization?' })
+  await deleteDialog.getByRole('button', { name: 'Delete organization' }).click()
+  await expect(page.getByText('Organization deleted.').first()).toBeVisible()
+  await expect(page.getByRole('treeitem', { name: /AI Platform Core/ })).toHaveCount(0)
+})
+
+test('user management creates, edits, disables and deletes users', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/users')
+  await expect(page.getByRole('heading', { name: 'User management' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add user' }).click()
+  const createDialog = page.getByRole('dialog', { name: 'Create user' })
+  await expect(createDialog).toBeVisible()
+  await expect.poll(async () => (await createDialog.boundingBox())?.width ?? 0).toBeGreaterThan(800)
+  await createDialog.getByLabel('Display name').fill('Ada Lovelace')
+  await createDialog.getByLabel('Email').fill('ada@anex.example')
+  await createDialog.getByRole('combobox', { name: /Organization/ }).click()
+  await page.getByRole('option', { name: /Platform Engineering/ }).click()
+  await createDialog.getByRole('button', { name: 'Create user' }).click()
+  await expect(page.getByText('User created.').first()).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'Ada Lovelace' })).toBeVisible()
+
+  await page.getByRole('row').filter({ hasText: 'Ada Lovelace' }).getByRole('button', { name: 'Edit' }).click()
+  const editDialog = page.getByRole('dialog', { name: 'Edit user' })
+  await editDialog.getByLabel('Display name').fill('Ada Byron')
+  await editDialog.getByLabel('Email').fill('ada.byron@anex.example')
+  await editDialog.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('User updated.').first()).toBeVisible()
+  const updatedRow = page.getByRole('row').filter({ hasText: 'Ada Byron' })
+  await expect(updatedRow).toBeVisible()
+
+  await updatedRow.click()
+  await page.getByRole('button', { name: 'Disable account', exact: true }).click()
+  const disableDialog = page.getByRole('dialog', { name: 'Disable account?' })
+  await disableDialog.getByRole('button', { name: 'Disable account' }).click()
+  await expect(page.getByText('Account disabled.').first()).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete user', exact: true }).click()
+  const deleteDialog = page.getByRole('dialog', { name: 'Delete user?' })
+  await deleteDialog.getByRole('button', { name: 'Delete user' }).click()
+  await expect(page.getByText('User deleted.').first()).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'Ada Byron' })).toHaveCount(0)
+})
+
+test('edit dialogs are wide on desktop and fit mobile viewports', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/users')
+  await page.getByRole('button', { name: 'Add user' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create user' })
+  await expect.poll(async () => (await dialog.boundingBox())?.width ?? 0).toBeGreaterThan(800)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Add user' }).click()
+  const mobileDialog = page.getByRole('dialog', { name: 'Create user' })
+  await expect(mobileDialog).toBeVisible()
+  await expect
+    .poll(async () => {
+      const box = await mobileDialog.boundingBox()
+      return box ? box.x >= 0 && box.x + box.width <= 390 : false
+    })
+    .toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
 test('mobile navigation opens, routes and avoids horizontal page overflow', async ({ page }) => {

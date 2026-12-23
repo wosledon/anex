@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the full-canvas routing DAG (2026-12-23).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified for the responsive dialog system (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -941,7 +942,7 @@ export function RoutingPage() {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         title={t('Add route node')}
-        maxWidth="sm"
+        size="lg"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setAddOpen(false)}>
@@ -1127,7 +1128,7 @@ export function RoutingPage() {
         open={editOpen}
         onClose={() => setEditOpen(false)}
         title={t('Edit route node')}
-        maxWidth="sm"
+        size="lg"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setEditOpen(false)}>
@@ -1222,7 +1223,7 @@ export function RoutingPage() {
         onClose={() => setSimulateOpen(false)}
         title={t('Route simulator')}
         description={t('Preview the decision path without sending an upstream request.')}
-        maxWidth="sm"
+        size="lg"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setSimulateOpen(false)}>

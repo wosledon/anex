@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for built-in role localization coverage (2026-12-23).
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
@@ -20,6 +21,11 @@ function Probe() {
       <span data-testid="locale">{locale}</span>
       <span data-testid="title">{t('Operations overview')}</span>
       <span data-testid="interpolated">{t('Hello {name}', { name: 'Lin' })}</span>
+      <span data-testid="roles">
+        {['PlatformAdmin', 'OrganizationAdmin', 'NodeAdmin', 'SecurityAuditor', 'WorkloadOwner', 'Finance', 'ReadOnlyAuditor', 'Employee']
+          .map((role) => t(role))
+          .join(',')}
+      </span>
       <button onClick={() => setLocale(locale === 'en' ? 'zh-CN' : 'en')}>switch</button>
     </div>
   )
@@ -55,6 +61,9 @@ describe('localization', () => {
     fireEvent.click(screen.getByRole('button', { name: 'switch' }))
     expect(screen.getByTestId('locale')).toHaveTextContent('zh-CN')
     expect(screen.getByTestId('title')).toHaveTextContent('运营总览')
+    expect(screen.getByTestId('roles')).toHaveTextContent(
+      '平台管理员,组织管理员,节点管理员,安全审计员,工作负载所有者,财务,只读审计员,员工',
+    )
     expect(localStorage.getItem('anex.locale')).toBe('zh-CN')
     expect(document.documentElement.lang).toBe('zh-CN')
     first.unmount()

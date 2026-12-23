@@ -10,6 +10,8 @@
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to center status chips and action buttons in panel headers (2026-12-23).
+// Modified to keep panel header actions from shrinking and wrapping (2026-12-23).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -64,7 +66,7 @@ export function Panel({
             borderColor: 'divider',
           }}
         >
-          <Box sx={{ minWidth: 0 }}>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
             {title ? (
               <Typography variant="h3" component="h2">
                 {t(title)}
@@ -77,7 +79,15 @@ export function Panel({
             ) : null}
           </Box>
           {actions ? (
-            <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent={{ xs: 'flex-start', sm: 'flex-end' }}>
+            <Stack
+              direction="row"
+              spacing={1}
+              useFlexGap
+              flexWrap="wrap"
+              alignItems="center"
+              justifyContent={{ xs: 'flex-start', sm: 'flex-end' }}
+              sx={{ flexShrink: 0 }}
+            >
               {actions}
             </Stack>
           ) : null}

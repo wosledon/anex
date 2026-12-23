@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified for the responsive dialog system (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -263,7 +264,7 @@ export function SuppliersPage() {
         onClose={() => setOpen(false)}
         title={editing ? t('Edit {name}', { name: editing.name }) : t('Add personal supplier')}
         description={t('Enable the supplier only after confirming its data-use, retention and compliance policy.')}
-        maxWidth="sm"
+        size="lg"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setOpen(false)}>
@@ -399,7 +400,7 @@ export function SuppliersPage() {
         onClose={() => setTesting(null)}
         title={t('Test {name}', { name: testing?.name ?? t('Supplier') })}
         description={t('A connection test uses the stored credential and does not reveal it.')}
-        maxWidth="xs"
+        size="md"
         actions={
           <>
             <AppButton color="inherit" onClick={() => setTesting(null)}>

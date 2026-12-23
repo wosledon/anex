@@ -163,7 +163,7 @@ export function EmployeeOverviewPage() {
               <IconTile>
                 <TerminalOutlinedIcon sx={{ fontSize: 20 }} />
               </IconTile>
-              <Typography variant="body2" color="text.secondary">{t('Short-lived credentials refresh automatically; no long-term Anex API key is required.')}</Typography>
+              <Typography variant="body2" color="text.secondary">{t('Short-lived credentials refresh automatically; scoped API keys are optional for API clients.')}</Typography>
             </Stack>
             <AppButton component={Link} to="/employee/help" variant="outlined" endIcon={<ArrowOutwardIcon />}>{t('Open connection help')}</AppButton>
           </Panel>

@@ -11,6 +11,8 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified to add scoped API key authentication (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
 
 export type Protocol = 'openai' | 'openai-responses' | 'anthropic'
 export type Health = 'healthy' | 'degraded' | 'unhealthy'
@@ -174,21 +176,44 @@ export type OrganizationView = {
   id: string
   name: string
   parentId?: string
+  code?: string
+  managerEmployeeId?: string
+  sortOrder: number
   members: number
+  descendantMembers: number
   tokensToday: number
   costToday: number
   budgetUsage: number
   status: 'active' | 'disabled'
 }
 
+export type OrganizationDetailView = {
+  todayTokens: number
+  todayCost: number
+  currency: string
+  monthlyBudget: number
+  budgetUsage: number
+  availableModels: string[]
+  resourceScopes: string[]
+}
+
 export type UserView = {
   id: string
   name: string
   email: string
+  organizationId?: string
   organization: string
+  roles: string[]
+  roleIds: string[]
   role: string
   status: 'active' | 'disabled' | 'invited'
   lastLogin: string
+}
+
+export type RoleOptionView = {
+  id: string
+  name: string
+  description?: string
 }
 
 export type DeviceView = {
@@ -203,6 +228,22 @@ export type DeviceView = {
   lastActivity: string
   status: 'active' | 'expired' | 'revoked'
   current?: boolean
+}
+
+export type ApiKeyView = {
+  id: string
+  name: string
+  keyPrefix: string
+  scopes: string[]
+  ownerEmployeeId: string
+  workloadIdentityId?: string | null
+  orgNodeId: string
+  status: 'active' | 'disabled' | 'inactive' | 'deleted' | 'maintenance' | 'deprecated'
+  createdAt: string
+  expiresAt?: string | null
+  lastUsedAt?: string | null
+  revokedAt?: string | null
+  revokedReason?: string | null
 }
 
 export type ResourceView = {
