@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified for organization and user CRUD (2026-12-23).
+
 using Anex.Application.Iam;
 using Anex.Contracts.Auth;
 using Anex.Contracts.Identity;
@@ -38,6 +40,9 @@ public sealed class AdminIdentityController(IIdentityService identity, IAuthenti
 
     [HttpPost("admin/organizations/{id}/move")]
     public Task<ActionResult> MoveOrganizationAsync(string id, MoveOrganizationNodeRequest request) => Handle(identity.MoveOrganizationAsync(id, request));
+
+    [HttpDelete("admin/organizations/{id}")]
+    public Task<ActionResult> DeleteOrganizationAsync(string id) => Handle(identity.DeleteOrganizationAsync(id));
 
     [HttpPost("admin/organizations/migration/preview")]
     public Task<ActionResult> PreviewMigrationAsync(OrganizationMigrationPreviewRequest request) => Handle(identity.PreviewMigrationAsync(request));
@@ -78,6 +83,9 @@ public sealed class AdminIdentityController(IIdentityService identity, IAuthenti
 
     [HttpPost("admin/users/{id}/status")]
     public Task<ActionResult> SetUserStatusAsync(string id, SetUserStatusRequest request) => Handle(identity.SetUserStatusAsync(id, request));
+
+    [HttpDelete("admin/users/{id}")]
+    public Task<ActionResult> DeleteUserAsync(string id) => Handle(identity.DeleteUserAsync(id));
 
     [HttpGet("admin/permissions")]
     public Task<ActionResult> PermissionsAsync() => Handle(identity.GetPermissionMatrixAsync());

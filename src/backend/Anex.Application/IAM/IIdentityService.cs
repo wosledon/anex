@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified for organization and user CRUD (2026-12-23).
+
 using Anex.Contracts.Common;
 using Anex.Contracts.Identity;
 using Anex.Core.Primitives;
@@ -28,6 +30,7 @@ public interface IIdentityService
     Task<Result<OrganizationNodeResponse>> CreateOrganizationAsync(CreateOrganizationNodeRequest request);
     Task<Result<OrganizationNodeResponse>> UpdateOrganizationAsync(string id, UpdateOrganizationNodeRequest request);
     Task<Result<OrganizationNodeResponse>> MoveOrganizationAsync(string id, MoveOrganizationNodeRequest request);
+    Task<Result<DeleteResponse>> DeleteOrganizationAsync(string id);
     Task<Result<OrganizationMigrationPreview>> PreviewMigrationAsync(OrganizationMigrationPreviewRequest request);
     Task<Result<OrganizationMigrationResult>> ExecuteMigrationAsync(ExecuteOrganizationMigrationRequest request);
     Task<Result<OrganizationSyncJob>> TriggerSyncAsync(TriggerOrganizationSyncRequest request);
@@ -39,6 +42,7 @@ public interface IIdentityService
     Task<Result<UserDetail>> GetUserAsync(string id);
     Task<Result<UserSummary>> UpdateUserAsync(string id, UpdateUserRequest request);
     Task<Result<UserSummary>> SetUserStatusAsync(string id, SetUserStatusRequest request);
+    Task<Result<DeleteResponse>> DeleteUserAsync(string id);
     Task<Result<RolePermissionMatrix>> GetPermissionMatrixAsync();
     Task<Result<RoleSummary>> CreateRoleAsync(CreateRoleRequest request);
     Task<Result<RoleSummary>> UpdateRoleAsync(string id, UpdateRoleRequest request);

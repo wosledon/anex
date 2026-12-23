@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified to add scoped API key authentication (2026-12-23).
+
 using System.Security.Cryptography;
 using System.Text;
 using Anex.Application.Common;
@@ -308,11 +310,13 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             }
 
             var user = await UnitOfWork.Repository<User>().FindAsync(context.SubjectId) ?? throw new KeyNotFoundException();
-            var session = UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User)
-                .SingleOrDefault(s => s.Id == context.SessionId!.Value);
+            var session = context.SessionId is { } sessionId
+                ? UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User)
+                    .SingleOrDefault(s => s.Id == sessionId)
+                : null;
             var roles = UnitOfWork.Repository<UserRole>().Query(r => r.Role).Where(r => r.UserId == user.Id).Select(r => r.Role!.Name).ToArray();
             return new UserInfoResponse(user.Id.ToString(), user.Id.ToString(), user.OrganizationId.ToString(),
-                session?.Id.ToString() ?? string.Empty, roles, session?.Scopes ?? string.Empty,
+                session?.Id.ToString() ?? string.Empty, roles, session?.Scopes ?? string.Join(' ', context.Permissions),
                 session?.Device?.Identifier, user.DisplayName, user.Email);
         });
 
@@ -573,6 +577,12 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             if (DtoMapping.ToDomain(request.Status) == EntityStatus.Disabled)
             {
                 workload.Disable(Clock.UtcNow);
+                foreach (var apiKey in UnitOfWork.Repository<ApiKey>().Query()
+                             .Where(key => key.WorkloadIdentityId == workload.Id && key.Status == EntityStatus.Enabled)
+                             .ToArray())
+                {
+                    apiKey.Revoke(Clock.UtcNow, "workload-disabled");
+                }
             }
 
             await UnitOfWork.SaveChangesAsync();
@@ -596,6 +606,13 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
         ExecuteAsync(async () =>
         {
             var context = Permissions.Current;
+            if (context.ApiKeyId is not null)
+            {
+                return new PermissionSetResponse(context.SubjectId.ToString(),
+                    context.OrganizationId?.ToString() ?? string.Empty,
+                    context.Roles?.ToArray() ?? ["ApiKey"], context.Permissions.ToArray(), [], []);
+            }
+
             if (context.SessionId is null)
             {
                 throw new ApplicationException(401, "session-required", "An employee session is required.");

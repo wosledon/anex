@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified for organization and user CRUD (2026-12-23).
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
 
@@ -39,7 +40,8 @@ public sealed record UserSummary(
     [property: JsonPropertyName("orgNodeId")] string OrgNodeId,
     [property: JsonPropertyName("roles")] IReadOnlyList<string> Roles,
     [property: JsonPropertyName("status")] UserStatus Status,
-    [property: JsonPropertyName("lastLoginAt")] DateTimeOffset? LastLoginAt);
+    [property: JsonPropertyName("lastLoginAt")] DateTimeOffset? LastLoginAt,
+    [property: JsonPropertyName("roleIds")] IReadOnlyList<string>? RoleIds = null);
 
 public sealed record UserDetail(
     [property: JsonPropertyName("user")] UserSummary User,

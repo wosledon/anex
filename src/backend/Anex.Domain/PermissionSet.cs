@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
 
 namespace Anex.Domain;
 
@@ -89,6 +90,11 @@ public static class Permissions
         ModelInvoke, ModelRead, QuotaRead, CallRead
     ];
 
+    public static IReadOnlyCollection<string> ApiKeyAllowed =>
+    [
+        ModelInvoke, ModelRead, QuotaRead, CallRead, WorkspaceReport, TelemetryWrite, ToolReport, McpReport
+    ];
+
     public static IReadOnlyCollection<string> All =>
     [
         .. OrganizationAdmin, .. SecurityAuditor, .. WorkloadOwner,
@@ -107,7 +113,8 @@ public sealed record PermissionContext(
     Guid? WorkloadIdentityId = null,
     Guid? SessionId = null,
     string? DeviceId = null,
-    IReadOnlyCollection<string>? Roles = null)
+    IReadOnlyCollection<string>? Roles = null,
+    Guid? ApiKeyId = null)
 {
     public Guid? EmployeeId => WorkloadIdentityId is null && SubjectId != Guid.Empty ? SubjectId : null;
 

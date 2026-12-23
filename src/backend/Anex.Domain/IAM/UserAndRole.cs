@@ -11,6 +11,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified to revoke API keys when accounts or workloads are disabled (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
+
 using Anex.Domain.Catalog;
 using Anex.Domain.Routing;
 
@@ -22,8 +25,8 @@ public sealed class User : AggregateRoot
         : base(id)
     {
         SetSubject(subject);
-        DisplayName = displayName;
-        Email = email;
+        SetDisplayName(displayName);
+        Email = email?.Trim() ?? string.Empty;
         OrganizationId = organizationId;
         Status = EntityStatus.Enabled;
     }
@@ -60,6 +63,24 @@ public sealed class User : AggregateRoot
         OrganizationId = organizationId;
         UpdatedAt = DateTimeOffset.UtcNow;
         Raise(new UserChangedEvent(Id, DateTimeOffset.UtcNow));
+    }
+
+    public void UpdateProfile(string displayName, string? email)
+    {
+        SetDisplayName(displayName);
+        Email = email?.Trim() ?? string.Empty;
+        UpdatedAt = DateTimeOffset.UtcNow;
+        Raise(new UserChangedEvent(Id, DateTimeOffset.UtcNow));
+    }
+
+    private void SetDisplayName(string displayName)
+    {
+        if (string.IsNullOrWhiteSpace(displayName))
+        {
+            throw new ArgumentException("A display name is required.", nameof(displayName));
+        }
+
+        DisplayName = displayName.Trim();
     }
 
     public void RecordLogin(DateTimeOffset now, string? authenticationMethods)

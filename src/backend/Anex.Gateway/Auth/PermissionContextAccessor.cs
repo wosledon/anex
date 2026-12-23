@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified to add scoped API key authentication (2026-12-23).
+
 using System.Security.Claims;
 using Anex.Application.Common;
 using Anex.Domain;
@@ -36,10 +38,19 @@ public sealed class PermissionContextAccessor(IHttpContextAccessor httpContext, 
             var organization = ParseNullable(user.FindFirst("org_node_id")?.Value);
             var session = ParseNullable(user.FindFirst("session_id")?.Value);
             var workload = ParseNullable(user.FindFirst("workload_id")?.Value);
+            var apiKey = ParseNullable(user.FindFirst("api_key_id")?.Value);
             var device = user.FindFirst("device_id")?.Value;
             var scopes = (user.FindFirst("scope")?.Value ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToArray();
             var permissions = user.FindAll("permission").Select(c => c.Value).ToList();
             var roles = user.FindAll("role").Select(c => c.Value).ToArray();
+            if (apiKey is not null)
+            {
+                var apiKeyPermissions = scopes.Concat(permissions).Distinct().ToArray();
+                return new PermissionContext(subject, organization,
+                    workload is not null ? DataScopeKind.Workload : DataScopeKind.Self,
+                    apiKeyPermissions, [], workload, null, device, roles, apiKey);
+            }
+
             if (subject != Guid.Empty && workload is null)
             {
                 var dbUser = unitOfWork.Repository<User>().Query(u => u.Roles).SingleOrDefault(u => u.Id == subject);

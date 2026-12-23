@@ -10,14 +10,20 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
 
+// Modified for organization and user CRUD tests (2026-12-23).
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Anex.Application.Common;
 using Anex.Application.Gateway;
 using Anex.Contracts.Auth;
 using Anex.Contracts.Catalog;
+using Anex.Contracts.Common;
+using Anex.Contracts.Identity;
+using Anex.Domain.Iam;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
@@ -107,6 +113,228 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         var stream = await streamResponse.Content.ReadAsStringAsync();
         Assert.Contains("data: [DONE]", stream);
         Assert.Contains("chat.completion.chunk", stream);
+    }
+
+    [Fact]
+    public async Task ApiKeysAuthenticateScopedModelCallsAndRemainRevocable()
+    {
+        using var client = _factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+
+        using var create = await client.PostAsJsonAsync("/api/v1/me/api-keys", new CreateApiKeyRequest(
+            "integration-key", ["model:invoke", "model:read"]));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var created = await create.Content.ReadFromJsonAsync<CreateApiKeyResponse>(ContractJson.DefaultOptions);
+        Assert.NotNull(created);
+        Assert.StartsWith("anx_sk_", created!.Secret);
+        Assert.Equal("integration-key", created.ApiKey.Name);
+        Assert.Equal(["model:invoke", "model:read"], created.ApiKey.Scopes);
+        Assert.Equal(EntityStatus.Active, created.ApiKey.Status);
+
+        using var list = await client.GetAsync("/api/v1/me/api-keys");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var listed = await list.Content.ReadFromJsonAsync<PagedResponse<ApiKeySummary>>(ContractJson.DefaultOptions);
+        var listedKey = Assert.Single(listed!.Items, key => key.Id == created.ApiKey.Id);
+        Assert.Equal(created.ApiKey.KeyPrefix, listedKey.KeyPrefix);
+        Assert.DoesNotContain(created.Secret, await list.Content.ReadAsStringAsync());
+
+        using var keyClient = _factory.CreateClient();
+        using var modelsRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
+        modelsRequest.Headers.Add("X-API-Key", created.Secret);
+        using var modelsResponse = await keyClient.SendAsync(modelsRequest);
+        Assert.True(modelsResponse.StatusCode == HttpStatusCode.OK,
+            $"{modelsResponse.StatusCode}: {await modelsResponse.Content.ReadAsStringAsync()}");
+
+        using var chatRequest = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions");
+        chatRequest.Headers.Authorization = new("Bearer", created.Secret);
+        chatRequest.Content = JsonContent.Create(new
+        {
+            model = "company-default",
+            messages = new[] { new { role = "user", content = "hello from api key" } }
+        });
+        using var chatResponse = await keyClient.SendAsync(chatRequest);
+        Assert.Equal(HttpStatusCode.OK, chatResponse.StatusCode);
+        Assert.True(chatResponse.Headers.Contains("X-Trace-Id"));
+
+        using var adminRequest = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/users");
+        adminRequest.Headers.Add("X-API-Key", created.Secret);
+        using var adminResponse = await keyClient.SendAsync(adminRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, adminResponse.StatusCode);
+
+        using var manageRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/me/api-keys");
+        manageRequest.Headers.Add("X-API-Key", created.Secret);
+        manageRequest.Content = JsonContent.Create(new { name = "nested" });
+        using var manageResponse = await keyClient.SendAsync(manageRequest);
+        Assert.Equal(HttpStatusCode.Forbidden, manageResponse.StatusCode);
+
+        using var invalidScope = await client.PostAsJsonAsync("/api/v1/me/api-keys", new CreateApiKeyRequest(
+            "escalated", ["platform:admin"]));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidScope.StatusCode);
+
+        using var revoke = await client.PostAsJsonAsync($"/api/v1/me/api-keys/{created.ApiKey.Id}/revoke",
+            new RevokeApiKeyRequest("test-complete"));
+        Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
+        var revoked = await revoke.Content.ReadFromJsonAsync<ApiKeySummary>(ContractJson.DefaultOptions);
+        Assert.Equal(EntityStatus.Disabled, revoked!.Status);
+
+        using var revokedRequest = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
+        revokedRequest.Headers.Add("X-API-Key", created.Secret);
+        using var revokedResponse = await keyClient.SendAsync(revokedRequest);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedResponse.StatusCode);
+
+        using var jwtStillWorks = await client.GetAsync("/api/v1/admin/users");
+        Assert.Equal(HttpStatusCode.OK, jwtStillWorks.StatusCode);
+    }
+
+    [Fact]
+    public async Task WorkloadBoundApiKeyStopsWhenWorkloadIsDisabled()
+    {
+        using var client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var admin = unitOfWork.Repository<User>().Query().Single(user => user.Subject == "dev-platform-admin");
+        var root = unitOfWork.Repository<Organization>().Query().Single(organization => organization.ParentId == null);
+        var workload = new WorkloadIdentity(Guid.NewGuid(), "api-key-workload", admin.Id, root.Id, "thumbprint");
+        await unitOfWork.Repository<WorkloadIdentity>().AddAsync(workload);
+        await unitOfWork.SaveChangesAsync();
+
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using var create = await client.PostAsJsonAsync("/api/v1/me/api-keys", new CreateApiKeyRequest(
+            "workload-key", ["model:invoke", "model:read"], null, workload.Id.ToString()));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var created = await create.Content.ReadFromJsonAsync<CreateApiKeyResponse>(ContractJson.DefaultOptions);
+        Assert.Equal(workload.Id.ToString(), created!.ApiKey.WorkloadIdentityId);
+
+        using var keyClient = _factory.CreateClient();
+        using var allowed = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
+        allowed.Headers.Add("X-API-Key", created.Secret);
+        using var allowedResponse = await keyClient.SendAsync(allowed);
+        Assert.True(allowedResponse.StatusCode == HttpStatusCode.OK,
+            $"{allowedResponse.StatusCode} | {string.Join(',', allowedResponse.Headers.Select(h => h.Key + "=" + string.Join(';', h.Value)))} | {await allowedResponse.Content.ReadAsStringAsync()}");
+
+        using var disable = await client.PutAsJsonAsync($"/api/v1/admin/workloads/{workload.Id}", new UpdateWorkloadIdentityRequest(
+            workload.Name, root.Id.ToString(), root.Id.ToString(), EntityStatus.Disabled));
+        Assert.Equal(HttpStatusCode.OK, disable.StatusCode);
+
+        using var denied = new HttpRequestMessage(HttpMethod.Get, "/v1/models");
+        denied.Headers.Add("X-API-Key", created.Secret);
+        using var deniedResponse = await keyClient.SendAsync(denied);
+        Assert.Equal(HttpStatusCode.Unauthorized, deniedResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task OrganizationsAndUsersSupportCrudWithRoleIdsAndDeleteGuards()
+    {
+        using var client = _factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+
+        var organizations = await client.GetFromJsonAsync<PagedResponse<OrganizationNodeResponse>>(
+            "/api/v1/admin/organizations?pageSize=500", ContractJson.DefaultOptions);
+        var root = organizations!.Items.Single(organization => organization.ParentId is null);
+
+        using var createOrganization = await client.PostAsJsonAsync("/api/v1/admin/organizations",
+            new CreateOrganizationNodeRequest(root.Id, "CRUD Organization", "CRUD-ORG", null, 7));
+        Assert.Equal(HttpStatusCode.Created, createOrganization.StatusCode);
+        var organization = await createOrganization.Content.ReadFromJsonAsync<OrganizationNodeResponse>(
+            ContractJson.DefaultOptions);
+        Assert.Equal("CRUD-ORG", organization!.Code);
+
+        using var updateOrganization = await client.PutAsJsonAsync(
+            $"/api/v1/admin/organizations/{organization.Id}",
+            new UpdateOrganizationNodeRequest("CRUD Organization Updated", "CRUD-ORG", null, 12, EntityStatus.Active));
+        Assert.Equal(HttpStatusCode.OK, updateOrganization.StatusCode);
+        var updatedOrganization = await updateOrganization.Content.ReadFromJsonAsync<OrganizationNodeResponse>(
+            ContractJson.DefaultOptions);
+        Assert.Equal("CRUD Organization Updated", updatedOrganization!.Name);
+        Assert.Equal(12, updatedOrganization.SortOrder);
+
+        using var moveOrganization = await client.PostAsJsonAsync(
+            $"/api/v1/admin/organizations/{organization.Id}/move",
+            new MoveOrganizationNodeRequest(root.Id, 12, 0));
+        Assert.Equal(HttpStatusCode.OK, moveOrganization.StatusCode);
+
+        using var deleteRoot = await client.DeleteAsync($"/api/v1/admin/organizations/{root.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, deleteRoot.StatusCode);
+
+        using var deleteOrganization = await client.DeleteAsync($"/api/v1/admin/organizations/{organization.Id}");
+        Assert.Equal(HttpStatusCode.OK, deleteOrganization.StatusCode);
+        var deletedOrganization = await deleteOrganization.Content.ReadFromJsonAsync<DeleteResponse>();
+        Assert.True(deletedOrganization!.Deleted);
+
+        var permissions = await client.GetFromJsonAsync<RolePermissionMatrix>("/api/v1/admin/permissions",
+            ContractJson.DefaultOptions);
+        var employeeRole = permissions!.Roles.Single(role => role.Name == "Employee");
+
+        using var createUser = await client.PostAsJsonAsync("/api/v1/admin/users", new CreateUserRequest(
+            null, "CRUD User", "crud.user@anex.invalid", root.Id, [employeeRole.Id], UserStatus.Active));
+        Assert.Equal(HttpStatusCode.Created, createUser.StatusCode);
+        var user = await createUser.Content.ReadFromJsonAsync<UserSummary>(ContractJson.DefaultOptions);
+        Assert.Contains("Employee", user!.Roles);
+        Assert.Contains(employeeRole.Id, user.RoleIds!);
+
+        using var updateUser = await client.PutAsJsonAsync($"/api/v1/admin/users/{user.Id}", new UpdateUserRequest(
+            "CRUD User Updated", "crud.updated@anex.invalid", root.Id, [employeeRole.Id], UserStatus.Disabled));
+        Assert.Equal(HttpStatusCode.OK, updateUser.StatusCode);
+        var updatedUser = await updateUser.Content.ReadFromJsonAsync<UserSummary>(ContractJson.DefaultOptions);
+        Assert.Equal("CRUD User Updated", updatedUser!.DisplayName);
+        Assert.Equal("crud.updated@anex.invalid", updatedUser.Email);
+        Assert.Equal(UserStatus.Disabled, updatedUser.Status);
+
+        var users = await client.GetFromJsonAsync<PagedResponse<UserSummary>>("/api/v1/admin/users?pageSize=500",
+            ContractJson.DefaultOptions);
+        var listedUser = users!.Items.Single(item => item.Id == user.Id);
+        Assert.Equal(["Employee"], listedUser.Roles);
+        Assert.Equal([employeeRole.Id], listedUser.RoleIds!);
+
+        using var deleteUser = await client.DeleteAsync($"/api/v1/admin/users/{user.Id}");
+        Assert.Equal(HttpStatusCode.OK, deleteUser.StatusCode);
+        var deletedUser = await deleteUser.Content.ReadFromJsonAsync<DeleteResponse>();
+        Assert.True(deletedUser!.Deleted);
+    }
+
+    [Fact]
+    public async Task OrganizationDeleteRejectsChildrenAndMembersUntilCleared()
+    {
+        using var client = _factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+
+        var organizations = await client.GetFromJsonAsync<PagedResponse<OrganizationNodeResponse>>(
+            "/api/v1/admin/organizations?pageSize=500", ContractJson.DefaultOptions);
+        var root = organizations!.Items.Single(organization => organization.ParentId is null);
+
+        using var createParent = await client.PostAsJsonAsync("/api/v1/admin/organizations",
+            new CreateOrganizationNodeRequest(root.Id, "Guard Parent", "GUARD-PARENT", null, 1));
+        Assert.Equal(HttpStatusCode.Created, createParent.StatusCode);
+        var parent = await createParent.Content.ReadFromJsonAsync<OrganizationNodeResponse>(ContractJson.DefaultOptions);
+
+        using var createChild = await client.PostAsJsonAsync("/api/v1/admin/organizations",
+            new CreateOrganizationNodeRequest(parent!.Id, "Guard Child", "GUARD-CHILD", null, 1));
+        Assert.Equal(HttpStatusCode.Created, createChild.StatusCode);
+        var child = await createChild.Content.ReadFromJsonAsync<OrganizationNodeResponse>(ContractJson.DefaultOptions);
+
+        using var deleteWithChild = await client.DeleteAsync($"/api/v1/admin/organizations/{parent.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, deleteWithChild.StatusCode);
+        using var deleteChild = await client.DeleteAsync($"/api/v1/admin/organizations/{child!.Id}");
+        Assert.Equal(HttpStatusCode.OK, deleteChild.StatusCode);
+
+        var permissions = await client.GetFromJsonAsync<RolePermissionMatrix>("/api/v1/admin/permissions",
+            ContractJson.DefaultOptions);
+        var employeeRole = permissions!.Roles.Single(role => role.Name == "Employee");
+        using var createUser = await client.PostAsJsonAsync("/api/v1/admin/users", new CreateUserRequest(
+            null, "Guard Member", "guard.member@anex.invalid", parent.Id, [employeeRole.Id], UserStatus.Active));
+        Assert.Equal(HttpStatusCode.Created, createUser.StatusCode);
+        var user = await createUser.Content.ReadFromJsonAsync<UserSummary>(ContractJson.DefaultOptions);
+
+        using var deleteWithMember = await client.DeleteAsync($"/api/v1/admin/organizations/{parent.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, deleteWithMember.StatusCode);
+        using var deleteUser = await client.DeleteAsync($"/api/v1/admin/users/{user!.Id}");
+        Assert.Equal(HttpStatusCode.OK, deleteUser.StatusCode);
+        using var deleteParent = await client.DeleteAsync($"/api/v1/admin/organizations/{parent.Id}");
+        Assert.Equal(HttpStatusCode.OK, deleteParent.StatusCode);
     }
 
     [Fact]

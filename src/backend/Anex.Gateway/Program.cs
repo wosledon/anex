@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
+// Modified to add scoped API key authentication (2026-12-23).
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -35,6 +36,7 @@ using Hangfire;
 using Hangfire.Dashboard;
 using Hangfire.PostgreSql;
 using Hangfire.SQLite;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
@@ -75,7 +77,7 @@ builder.Host.UseSerilog((context, configuration) => configuration
 
 builder.Services.AddAnexInfrastructure(builder.Configuration);
 builder.Services.AddAnexObservability(builder.Configuration);
-builder.Services.AddSingleton<IClock, SystemClock>();
+builder.Services.AddSingleton<IClock, Anex.Core.Primitives.SystemClock>();
 builder.Services.AddSingleton<IApplicationClock, SystemApplicationClock>();
 builder.Services.AddScoped<IPermissionContextAccessor, PermissionContextAccessor>();
 builder.Services.AddSingleton<ITraceContextAccessor, HttpTraceContextAccessor>();
@@ -119,7 +121,18 @@ builder.Services.AddOpenIddict()
     });
 
 JsonWebTokenHandler.DefaultInboundClaimTypeMap.Clear();
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+builder.Services.AddAuthentication(options =>
+    {
+        options.DefaultScheme = "AnexAuth";
+        options.DefaultAuthenticateScheme = "AnexAuth";
+        options.DefaultChallengeScheme = "AnexAuth";
+    })
+    .AddPolicyScheme("AnexAuth", "AnexAuth", options =>
+    {
+        options.ForwardDefaultSelector = context => ApiKeyCredentials.IsApiKeyRequest(context.Request)
+            ? ApiKeyAuthenticationHandler.SchemeName
+            : JwtBearerDefaults.AuthenticationScheme;
+    })
     .AddJwtBearer(options =>
     {
         options.MapInboundClaims = false;
@@ -152,7 +165,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             RoleClaimType = "role",
             NameClaimType = "sub"
         };
-    });
+    })
+    .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, _ => { });
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<IOptionsMonitor<OpenIddictServerOptions>>((options, server) =>
     {

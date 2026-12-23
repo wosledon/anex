@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to scope model codes to their supplier (2026-12-22).
+// Modified to add scoped API key authentication (2026-12-23).
 
 using System.Text.Json;
 using Anex.Domain;
@@ -43,6 +44,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
     public DbSet<Session> Sessions => Set<Session>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<WorkloadIdentity> WorkloadIdentities => Set<WorkloadIdentity>();
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<AuthorizationRequest> AuthorizationRequests => Set<AuthorizationRequest>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
     public DbSet<SupplierCredential> SupplierCredentials => Set<SupplierCredential>();
@@ -161,6 +163,14 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
             entity.Property(e => e.RowVersion).IsConcurrencyToken();
         });
         modelBuilder.Entity<WorkloadIdentity>(entity => entity.ToTable("WorkloadIdentities").HasIndex(e => e.Name).IsUnique());
+        modelBuilder.Entity<ApiKey>(entity =>
+        {
+            entity.ToTable("ApiKeys");
+            entity.HasIndex(e => e.KeyHash).IsUnique();
+            entity.HasIndex(e => new { e.OwnerUserId, e.Status });
+            entity.HasIndex(e => e.WorkloadIdentityId);
+            entity.HasIndex(e => e.OrganizationId);
+        });
         modelBuilder.Entity<AuthorizationRequest>(entity =>
         {
             entity.ToTable("AuthorizationRequests");

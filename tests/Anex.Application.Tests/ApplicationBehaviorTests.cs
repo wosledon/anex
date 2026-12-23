@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add scoped API key authentication (2026-12-23).
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
 
@@ -25,6 +26,7 @@ using Anex.Application.Resources;
 using Anex.Application.Routing;
 using Anex.Application.Security;
 using Anex.Application.Telemetry;
+using Anex.Contracts.Auth;
 using Anex.Contracts.Catalog;
 using Anex.Contracts.Common;
 using Anex.Contracts.Identity;
@@ -43,6 +45,43 @@ namespace Anex.Application.Tests;
 
 public sealed class ApplicationBehaviorTests
 {
+    [Fact]
+    public async Task ApiKeysAreStoredHashedScopedAndRevocable()
+    {
+        var fixture = new Fixture();
+        var userId = Guid.NewGuid();
+        var organizationId = Guid.NewGuid();
+        await fixture.UnitOfWork.Repository<User>().AddAsync(new User(userId, "api-key-user", "API Key User",
+            "api-key@anex.invalid", organizationId));
+        fixture.Permissions.Current = new PermissionContext(userId, organizationId, DataScopeKind.Self,
+            [Permissions.ModelInvoke, Permissions.ModelRead, Permissions.QuotaRead, Permissions.CallRead],
+            [], null, Guid.NewGuid(), "device");
+        var service = fixture.GetService<ApiKeyService>(services => services.AddScoped<IApiKeyService, ApiKeyService>());
+
+        var created = await service.CreateApiKeyAsync(new CreateApiKeyRequest("ci-key", ["model:invoke", "model:read"]));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        var stored = fixture.UnitOfWork.Repository<ApiKey>().Query().Single();
+        Assert.NotEqual(created.Value.Secret, stored.KeyHash);
+        Assert.DoesNotContain(created.Value.Secret, stored.KeyHash);
+        Assert.Equal(created.Value.ApiKey.KeyPrefix, stored.KeyPrefix);
+        Assert.Equal("model:invoke model:read", stored.Scopes);
+
+        var authenticated = await service.AuthenticateAsync(created.Value.Secret);
+        Assert.NotNull(authenticated);
+        Assert.Equal(userId, authenticated.SubjectId);
+        Assert.Equal(organizationId, authenticated.OrganizationId);
+        Assert.Equal("model:invoke model:read", authenticated.Scopes);
+
+        var escalated = await service.CreateApiKeyAsync(new CreateApiKeyRequest("bad", ["platform:admin"]));
+        Assert.True(escalated.IsFailure);
+        Assert.Equal(ResultErrorKind.Validation, escalated.Error!.Kind);
+
+        var revoked = await service.RevokeApiKeyAsync(created.Value.ApiKey.Id, new RevokeApiKeyRequest("done"));
+        Assert.True(revoked.IsSuccess, revoked.Error?.ToString());
+        Assert.Equal(Anex.Contracts.Common.EntityStatus.Disabled, revoked.Value.Status);
+        Assert.Null(await service.AuthenticateAsync(created.Value.Secret));
+    }
+
     [Fact]
     public async Task OrganizationAdminCanManageOnlyAuthorizedSubtree()
     {

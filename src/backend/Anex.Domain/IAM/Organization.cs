@@ -11,6 +11,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified to add scoped API key authentication (2026-12-23).
+// Modified for organization and user CRUD (2026-12-23).
+
 namespace Anex.Domain.Iam;
 
 public sealed class Organization : AggregateRoot
@@ -82,6 +85,19 @@ public sealed class Organization : AggregateRoot
         Status = EntityStatus.Disabled;
         UpdatedAt = now;
         Raise(new OrganizationChangedEvent(Id, now));
+    }
+
+    public void Enable(DateTimeOffset now)
+    {
+        Status = EntityStatus.Enabled;
+        UpdatedAt = now;
+        Raise(new OrganizationChangedEvent(Id, now));
+    }
+
+    public void Reorder(int sortOrder)
+    {
+        SortOrder = Math.Max(0, sortOrder);
+        UpdatedAt = DateTimeOffset.UtcNow;
     }
 
     public void Configure(Guid? managerEmployeeId, string? inheritancePolicyJson, DateTimeOffset now)

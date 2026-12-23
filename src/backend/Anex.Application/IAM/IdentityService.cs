@@ -10,7 +10,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to revoke API keys when accounts or workloads are disabled (2026-12-23).
 
+// Modified for organization and user CRUD (2026-12-23).
 using System.Text;
 using Anex.Application.Common;
 using Anex.Contracts.Common;
@@ -20,6 +22,7 @@ using Anex.Domain;
 using Anex.Domain.Cost;
 using Anex.Domain.Iam;
 using Anex.Domain.Resources;
+using Anex.Domain.Security;
 using Anex.Domain.Telemetry;
 using ApplicationException = Anex.Application.Common.ApplicationException;
 using EntityStatus = Anex.Domain.EntityStatus;
@@ -76,23 +79,38 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
         }, Anex.Domain.Permissions.OrganizationRead);
 
     public Task<Result<OrganizationNodeResponse>> CreateOrganizationAsync(CreateOrganizationNodeRequest request) =>
-        ExecuteAsync(() =>
+        ExecuteAsync(async () =>
         {
             var parentId = request.ParentId is null ? (Guid?)null : ParseId(request.ParentId);
             if (parentId is { } parent)
             {
                 Permissions.Current.RequireOrganization(parent);
+                if (await UnitOfWork.Repository<Organization>().FindAsync(parent) is null)
+                {
+                    throw new ApplicationException(404, "parent-not-found", "The parent organization was not found.");
+                }
             }
 
-            var organization = new Organization(Guid.NewGuid(), request.Name, request.Code ?? Guid.NewGuid().ToString("N"),
-                parentId, request.SortOrder);
+            var name = request.Name?.Trim() ?? string.Empty;
+            if (name.Length < 2)
+            {
+                throw new ApplicationException(400, "invalid-name", "An organization name is required.");
+            }
+
+            var code = string.IsNullOrWhiteSpace(request.Code) ? Guid.NewGuid().ToString("N") : request.Code.Trim();
+            if (UnitOfWork.Repository<Organization>().Query().Any(o => o.Code == code))
+            {
+                throw new ApplicationException(409, "organization-code-exists", "An organization with this code already exists.");
+            }
+
+            var organization = new Organization(Guid.NewGuid(), name, code, parentId, Math.Max(0, request.SortOrder));
             organization.Configure(ParseNullableId(request.ManagerEmployeeId),
                 request.InheritancePolicy is null ? null : Serialize(request.InheritancePolicy), Clock.UtcNow);
-            UnitOfWork.Repository<Organization>().AddAsync(organization).GetAwaiter().GetResult();
-            UnitOfWork.SaveChangesAsync().GetAwaiter().GetResult();
-            AuditAsync("organization.create", "Organization", organization.Id.ToString(), Serialize(new { request.Name }), organizationId: parentId)
-                .GetAwaiter().GetResult();
-            return Task.FromResult(ToNode(organization));
+            await UnitOfWork.Repository<Organization>().AddAsync(organization);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("organization.create", "Organization", organization.Id.ToString(),
+                Serialize(new { organization.Name, organization.Code }), organizationId: parentId);
+            return ToNode(organization);
         }, Anex.Domain.Permissions.OrganizationManage);
 
     public Task<Result<OrganizationNodeResponse>> UpdateOrganizationAsync(string id, UpdateOrganizationNodeRequest request) =>
@@ -102,17 +120,36 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             Permissions.Current.RequireOrganization(organizationId);
             var organization = await UnitOfWork.Repository<Organization>().FindAsync(organizationId)
                                ?? throw new KeyNotFoundException();
-            organization.SetName(request.Name);
-            organization.SetCode(request.Code ?? organization.Code);
+            var name = request.Name?.Trim() ?? string.Empty;
+            if (name.Length < 2)
+            {
+                throw new ApplicationException(400, "invalid-name", "An organization name is required.");
+            }
+
+            var code = string.IsNullOrWhiteSpace(request.Code) ? organization.Code : request.Code.Trim();
+            if (UnitOfWork.Repository<Organization>().Query().Any(o => o.Id != organizationId && o.Code == code))
+            {
+                throw new ApplicationException(409, "organization-code-exists", "An organization with this code already exists.");
+            }
+
+            organization.SetName(name);
+            organization.SetCode(code);
             organization.Configure(ParseNullableId(request.ManagerEmployeeId),
                 request.InheritancePolicy is null ? organization.InheritancePolicyJson : Serialize(request.InheritancePolicy), Clock.UtcNow);
+            organization.Reorder(request.SortOrder);
             if (DtoMapping.ToDomain(request.Status) == EntityStatus.Disabled)
             {
                 organization.Disable(Clock.UtcNow);
             }
+            else
+            {
+                organization.Enable(Clock.UtcNow);
+            }
 
             await UnitOfWork.SaveChangesAsync();
-            await AuditAsync("organization.update", "Organization", id, Serialize(new { request.Name, request.Status }), organizationId: organizationId);
+            await AuditAsync("organization.update", "Organization", id,
+                Serialize(new { organization.Name, organization.Code, organization.SortOrder, request.Status }),
+                organizationId: organizationId);
             return ToNode(organization);
         }, Anex.Domain.Permissions.OrganizationManage);
 
@@ -125,6 +162,10 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             if (parentId is { } parent)
             {
                 Permissions.Current.RequireOrganization(parent);
+                if (await UnitOfWork.Repository<Organization>().FindAsync(parent) is null)
+                {
+                    throw new ApplicationException(404, "parent-not-found", "The parent organization was not found.");
+                }
             }
 
             var parents = UnitOfWork.Repository<Organization>().Query().ToDictionary(o => o.Id, o => o.ParentId);
@@ -139,6 +180,53 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("organization.move", "Organization", id, Serialize(new { parentId, request.SortOrder }), organizationId: organizationId);
             return ToNode(organization);
+        }, Anex.Domain.Permissions.OrganizationManage);
+
+    public Task<Result<DeleteResponse>> DeleteOrganizationAsync(string id) =>
+        ExecuteAsync(async () =>
+        {
+            var organizationId = ParseId(id);
+            Permissions.Current.RequireOrganization(organizationId);
+            var organization = await UnitOfWork.Repository<Organization>().FindAsync(organizationId)
+                               ?? throw new KeyNotFoundException();
+            if (organization.ParentId is null)
+            {
+                throw new ApplicationException(409, "root-organization", "The root organization cannot be deleted.");
+            }
+
+            if (UnitOfWork.Repository<Organization>().Query().Any(o => o.ParentId == organizationId))
+            {
+                throw new ApplicationException(409, "organization-has-children", "Move or delete child organization nodes first.");
+            }
+
+            if (UnitOfWork.Repository<User>().Query().Any(u => u.OrganizationId == organizationId))
+            {
+                throw new ApplicationException(409, "organization-has-members", "Move or delete organization members first.");
+            }
+
+            if (UnitOfWork.Repository<WorkloadIdentity>().Query().Any(w => w.OrganizationId == organizationId) ||
+                UnitOfWork.Repository<ApiKey>().Query().Any(k => k.OrganizationId == organizationId) ||
+                UnitOfWork.Repository<Budget>().Query().Any(b => b.OrganizationId == organizationId) ||
+                UnitOfWork.Repository<Quota>().Query().Any(q => q.OrganizationId == organizationId) ||
+                UnitOfWork.Repository<ModelGrant>().Query().Any(g => g.OrganizationId == organizationId) ||
+                UnitOfWork.Repository<SecurityPolicy>().Query().Any(p => p.OrganizationId == organizationId) ||
+                UnitOfWork.Repository<AlertRule>().Query().Any(a => a.OrganizationId == organizationId))
+            {
+                throw new ApplicationException(409, "organization-in-use",
+                    "Move or delete organization workloads, budgets, quotas, policies and grants first.");
+            }
+
+            foreach (var run in UnitOfWork.Repository<OrganizationSyncRun>().Query()
+                         .Where(run => run.OrganizationId == organizationId).ToArray())
+            {
+                run.OrganizationId = null;
+            }
+
+            UnitOfWork.Repository<Organization>().Remove(organization);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("organization.delete", "Organization", id,
+                Serialize(new { organization.Name, organization.Code }), organizationId: organization.ParentId);
+            return new DeleteResponse(id, true);
         }, Anex.Domain.Permissions.OrganizationManage);
 
     public Task<Result<OrganizationMigrationPreview>> PreviewMigrationAsync(OrganizationMigrationPreviewRequest request) =>
@@ -280,7 +368,8 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
                 query = query.Where(u => u.Status == (enabled ? EntityStatus.Enabled : EntityStatus.Disabled));
             }
 
-            return PageAsync(query.OrderBy(u => u.DisplayName).ToArray().Select(ToUserSummary).AsQueryable(), page, pageSize);
+            var users = query.OrderBy(u => u.DisplayName).ToArray();
+            return PageAsync(ToUserSummaries(users).AsQueryable(), page, pageSize);
         }, Anex.Domain.Permissions.UserRead);
 
     public Task<Result<UserSummary>> CreateUserAsync(CreateUserRequest request) =>
@@ -288,7 +377,18 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
         {
             var organizationId = ParseId(request.OrgNodeId);
             Permissions.Current.RequireOrganization(organizationId);
-            var user = new User(Guid.NewGuid(), Guid.NewGuid().ToString("N"), request.DisplayName,
+            if (await UnitOfWork.Repository<Organization>().FindAsync(organizationId) is null)
+            {
+                throw new ApplicationException(404, "organization-not-found", "The organization was not found.");
+            }
+
+            var displayName = request.DisplayName?.Trim() ?? string.Empty;
+            if (displayName.Length < 2)
+            {
+                throw new ApplicationException(400, "invalid-name", "A display name is required.");
+            }
+
+            var user = new User(Guid.NewGuid(), Guid.NewGuid().ToString("N"), displayName,
                 request.Email ?? string.Empty, organizationId);
             if (request.Status == UserStatus.Disabled || request.Status == UserStatus.Departed)
             {
@@ -298,8 +398,9 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             await UnitOfWork.Repository<User>().AddAsync(user);
             await AssignRolesAsync(user, request.RoleIds);
             await UnitOfWork.SaveChangesAsync();
-            await AuditAsync("user.create", "User", user.Id.ToString(), Serialize(new { request.DisplayName }), organizationId: organizationId);
-            return ToUserSummary(user);
+            await AuditAsync("user.create", "User", user.Id.ToString(), Serialize(new { user.DisplayName, user.Email }),
+                organizationId: organizationId);
+            return ToUserSummaries([user])[0];
         }, Anex.Domain.Permissions.UserManage);
 
     public Task<Result<UserDetail>> GetUserAsync(string id) =>
@@ -309,7 +410,8 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             var user = await UnitOfWork.Repository<User>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
             Permissions.Current.RequireOrganization(user.OrganizationId);
             var workloads = UnitOfWork.Repository<WorkloadIdentity>().Query().Where(w => w.OwnerUserId == user.Id).ToArray();
-            return new UserDetail(ToUserSummary(user), [], [], workloads.Select(w => w.Id.ToString()).ToArray());
+            return new UserDetail(ToUserSummaries([user])[0], [], [],
+                workloads.Select(w => w.Id.ToString()).ToArray());
         }, Anex.Domain.Permissions.UserRead);
 
     public Task<Result<UserSummary>> UpdateUserAsync(string id, UpdateUserRequest request) =>
@@ -319,11 +421,18 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
                 .SingleOrDefault(u => u.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             Permissions.Current.RequireOrganization(user.OrganizationId);
             Permissions.Current.RequireOrganization(ParseId(request.OrgNodeId));
+            if (await UnitOfWork.Repository<Organization>().FindAsync(ParseId(request.OrgNodeId)) is null)
+            {
+                throw new ApplicationException(404, "organization-not-found", "The organization was not found.");
+            }
+
+            user.UpdateProfile(request.DisplayName, request.Email);
             user.ChangeOrganization(ParseId(request.OrgNodeId));
             await AssignRolesAsync(user, request.RoleIds);
             if ((request.Status == UserStatus.Disabled || request.Status == UserStatus.Departed) && user.Status == EntityStatus.Enabled)
             {
                 user.Disable(Clock.UtcNow);
+                RevokeUserApiKeys(user.Id);
             }
             else if (request.Status == UserStatus.Active && user.Status != EntityStatus.Enabled)
             {
@@ -331,8 +440,10 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             }
 
             await UnitOfWork.SaveChangesAsync();
-            await AuditAsync("user.update", "User", id, Serialize(new { request.OrgNodeId, request.Status }));
-            return ToUserSummary(user);
+            await AuditAsync("user.update", "User", id,
+                Serialize(new { user.DisplayName, user.Email, request.OrgNodeId, request.RoleIds, request.Status }),
+                organizationId: user.OrganizationId);
+            return ToUserSummaries([user])[0];
         }, Anex.Domain.Permissions.UserManage);
 
     public Task<Result<UserSummary>> SetUserStatusAsync(string id, SetUserStatusRequest request) =>
@@ -349,6 +460,7 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             if (request.Status is UserStatus.Disabled or UserStatus.Departed)
             {
                 user.Disable(Clock.UtcNow);
+                RevokeUserApiKeys(user.Id);
             }
             else
             {
@@ -357,7 +469,71 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
 
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("user.status", "User", id, Serialize(new { request.Status, request.Reason }), organizationId: user.OrganizationId);
-            return ToUserSummary(user);
+            return ToUserSummaries([user])[0];
+        }, Anex.Domain.Permissions.UserManage);
+
+    public Task<Result<DeleteResponse>> DeleteUserAsync(string id) =>
+        ExecuteAsync(async () =>
+        {
+            var userId = ParseId(id);
+            Permissions.Current.Require(Anex.Domain.Permissions.UserManage);
+            var user = UnitOfWork.Repository<User>().Query(u => u.Sessions, u => u.PersonalRoutes, u => u.PersonalSuppliers)
+                .SingleOrDefault(u => u.Id == userId) ?? throw new KeyNotFoundException();
+            Permissions.Current.RequireOrganization(user.OrganizationId);
+            if (user.Id == Permissions.Current.SubjectId)
+            {
+                throw new ApplicationException(409, "cannot-delete-self", "You cannot delete your own account.");
+            }
+
+            var userRoleIds = UnitOfWork.Repository<UserRole>().Query().Where(r => r.UserId == userId)
+                .Select(r => r.RoleId).ToArray();
+            var roleNames = UnitOfWork.Repository<Role>().Query().Where(r => userRoleIds.Contains(r.Id))
+                .Select(r => r.Name).ToArray();
+            if (roleNames.Contains("PlatformAdmin", StringComparer.OrdinalIgnoreCase))
+            {
+                var platformRole = UnitOfWork.Repository<Role>().Query()
+                    .SingleOrDefault(r => r.Name == "PlatformAdmin");
+                if (platformRole is not null)
+                {
+                    var otherAdminIds = UnitOfWork.Repository<UserRole>().Query()
+                        .Where(r => r.RoleId == platformRole.Id && r.UserId != userId)
+                        .Select(r => r.UserId).ToArray();
+                    var activeOtherAdmins = UnitOfWork.Repository<User>().Query()
+                        .Count(u => otherAdminIds.Contains(u.Id) && u.Status == EntityStatus.Enabled);
+                    if (activeOtherAdmins == 0)
+                    {
+                        throw new ApplicationException(409, "last-platform-admin",
+                            "At least one active platform administrator is required.");
+                    }
+                }
+            }
+
+            if (UnitOfWork.Repository<WorkloadIdentity>().Query().Any(w => w.OwnerUserId == userId))
+            {
+                throw new ApplicationException(409, "user-owns-workloads",
+                    "Reassign or delete owned workload identities first.");
+            }
+
+            foreach (var apiKey in UnitOfWork.Repository<ApiKey>().Query().Where(k => k.OwnerUserId == userId).ToArray())
+            {
+                UnitOfWork.Repository<ApiKey>().Remove(apiKey);
+            }
+
+            foreach (var scope in UnitOfWork.Repository<DataScope>().Query().Where(s => s.SubjectId == userId).ToArray())
+            {
+                UnitOfWork.Repository<DataScope>().Remove(scope);
+            }
+
+            foreach (var grant in UnitOfWork.Repository<ModelGrant>().Query().Where(g => g.UserId == userId).ToArray())
+            {
+                UnitOfWork.Repository<ModelGrant>().Remove(grant);
+            }
+
+            UnitOfWork.Repository<User>().Remove(user);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("user.delete", "User", id, Serialize(new { user.DisplayName, user.Email }),
+                organizationId: user.OrganizationId);
+            return new DeleteResponse(id, true);
         }, Anex.Domain.Permissions.UserManage);
 
     public Task<Result<RolePermissionMatrix>> GetPermissionMatrixAsync() =>
@@ -598,10 +774,51 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
         return result;
     }
 
-    private static UserSummary ToUserSummary(User user) =>
-        new(user.Id.ToString(), null, user.DisplayName, user.Email, user.OrganizationId.ToString(),
-            user.Roles.Select(r => r.Role?.Name ?? string.Empty).ToArray(),
-            user.Status == EntityStatus.Enabled ? UserStatus.Active : UserStatus.Disabled, user.LastLoginAt);
+    private void RevokeUserApiKeys(Guid userId)
+    {
+        foreach (var apiKey in UnitOfWork.Repository<ApiKey>().Query()
+                     .Where(key => key.OwnerUserId == userId && key.Status == EntityStatus.Enabled)
+                     .ToArray())
+        {
+            apiKey.Revoke(Clock.UtcNow, "owner-disabled");
+        }
+    }
+
+    private UserSummary[] ToUserSummaries(IReadOnlyCollection<User> users)
+    {
+        if (users.Count == 0)
+        {
+            return [];
+        }
+
+        var userIds = users.Select(user => user.Id).ToArray();
+        var assignments = UnitOfWork.Repository<UserRole>().Query()
+            .Where(role => userIds.Contains(role.UserId)).ToArray();
+        var roleIds = assignments.Select(role => role.RoleId).Distinct().ToArray();
+        var roleNamesById = new Dictionary<Guid, string>();
+        if (roleIds.Length > 0)
+        {
+            foreach (var role in UnitOfWork.Repository<Role>().Query().Where(role => roleIds.Contains(role.Id)).ToArray())
+            {
+                roleNamesById[role.Id] = role.Name;
+            }
+        }
+
+        return users.Select(user =>
+        {
+            var userAssignments = assignments.Where(role => role.UserId == user.Id).ToArray();
+            var roles = userAssignments
+                .Select(role => roleNamesById.GetValueOrDefault(role.RoleId))
+                .Where(roleName => !string.IsNullOrWhiteSpace(roleName))
+                .Select(roleName => roleName!)
+                .ToArray();
+            var roleIdsForUser = userAssignments.Select(role => role.RoleId.ToString()).ToArray();
+            return new UserSummary(user.Id.ToString(), null, user.DisplayName, user.Email,
+                user.OrganizationId.ToString(), roles,
+                user.Status == EntityStatus.Enabled ? UserStatus.Active : UserStatus.Disabled,
+                user.LastLoginAt, roleIdsForUser);
+        }).ToArray();
+    }
 
     private async Task AssignRolesAsync(User user, IReadOnlyCollection<string> roleIds)
     {
