@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { useId, type ReactNode } from 'react'
 import Dialog, { type DialogProps } from '@mui/material/Dialog'
@@ -15,6 +16,7 @@ import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
 import IconButton from '@mui/material/IconButton'
+import Typography from '@mui/material/Typography'
 import CloseIcon from '@mui/icons-material/Close'
 import { useI18n } from '../../shared/i18n'
 
@@ -48,9 +50,9 @@ export function AppDialog({ title, description, children, actions, onClose, ...p
       </DialogTitle>
       <DialogContent sx={{ px: 3, pb: description ? 1 : 3 }}>
         {description ? (
-          <p id={descriptionId} style={{ marginTop: 0 }}>
+          <Typography id={descriptionId} variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             {t(description)}
-          </p>
+          </Typography>
         ) : null}
         {children}
       </DialogContent>

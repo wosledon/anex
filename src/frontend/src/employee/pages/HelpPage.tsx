@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the soot and lime console redesign (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -144,8 +145,10 @@ export function HelpPage() {
                     width: 24,
                     height: 24,
                     borderRadius: '50%',
-                    bgcolor: 'primary.main',
-                    color: 'primary.contrastText',
+                    bgcolor: 'background.default',
+                    color: 'primary.main',
+                    border: 1,
+                    borderColor: 'divider',
                     display: 'grid',
                     placeItems: 'center',
                     flexShrink: 0,

@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { useState } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
@@ -17,6 +18,7 @@ import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import Divider from '@mui/material/Divider'
+import { alpha, useTheme } from '@mui/material/styles'
 import { AppButton } from '../../components/ui/AppButton'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { useAuth, beginAuthorization } from '../auth'
@@ -24,11 +26,159 @@ import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { tokens } from '../../theme/tokens'
 import { useI18n } from '../i18n'
 
+function TraceNode({ kind, value }: { kind: string; value: string }) {
+  const { t } = useI18n()
+  return (
+    <Box
+      sx={{
+        p: 1.5,
+        border: 1,
+        borderColor: 'divider',
+        borderRadius: `${tokens.radius.medium}px`,
+        bgcolor: 'background.default',
+        minWidth: 0,
+      }}
+    >
+      <Typography
+        variant="caption"
+        sx={{
+          display: 'block',
+          color: tokens.color.inkSubtle,
+          fontFamily: tokens.font.mono,
+          fontSize: 10.5,
+          letterSpacing: '0.02em',
+        }}
+      >
+        {t(kind)}
+      </Typography>
+      <Typography noWrap sx={{ mt: 0.5, fontSize: 13, fontWeight: 500, color: 'text.primary' }}>
+        {value}
+      </Typography>
+    </Box>
+  )
+}
+
+function TraceConnector() {
+  return (
+    <Box
+      aria-hidden="true"
+      sx={{
+        position: 'relative',
+        width: { xs: '1px', sm: '100%' },
+        height: { xs: '20px', sm: '1px' },
+        bgcolor: tokens.color.lineStrong,
+        justifySelf: 'center',
+        overflow: 'hidden',
+      }}
+    >
+      <Box
+        sx={{
+          display: { xs: 'none', sm: 'block' },
+          position: 'absolute',
+          top: -2.5,
+          left: 0,
+          width: 6,
+          height: 6,
+          borderRadius: '50%',
+          bgcolor: 'primary.main',
+          animation: 'anex-trace-x 2.8s linear infinite',
+        }}
+      />
+      <Box
+        sx={{
+          display: { xs: 'block', sm: 'none' },
+          position: 'absolute',
+          left: -2.5,
+          top: 0,
+          width: 6,
+          height: 6,
+          borderRadius: '50%',
+          bgcolor: 'primary.main',
+          animation: 'anex-trace-y 2.8s linear infinite',
+        }}
+      />
+    </Box>
+  )
+}
+
+function TracePreview() {
+  const { t } = useI18n()
+  return (
+    <Box
+      role="img"
+      aria-label={t('Route evaluation preview: model, policy and supplier')}
+      sx={{
+        p: { xs: 2, sm: 2.5 },
+        border: 1,
+        borderColor: 'divider',
+        borderRadius: `${tokens.radius.xl}px`,
+        bgcolor: 'background.paper',
+        backgroundImage: 'none',
+      }}
+    >
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={2} sx={{ mb: 2 }}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Box aria-hidden="true" sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'primary.main' }} />
+          <Typography
+            variant="caption"
+            sx={{ color: 'text.secondary', fontFamily: tokens.font.mono, fontSize: 11, letterSpacing: '0.01em' }}
+          >
+            {t('Route evaluation')}
+          </Typography>
+        </Stack>
+        <Typography
+          variant="caption"
+          sx={{ color: tokens.color.inkSubtle, fontFamily: tokens.font.mono, fontSize: 10.5, display: { xs: 'none', sm: 'block' } }}
+        >
+          OpenAI Chat Completions
+        </Typography>
+      </Stack>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: '1fr 28px 1fr 28px 1fr' },
+          alignItems: 'center',
+          columnGap: 0,
+          rowGap: 0,
+        }}
+      >
+        <TraceNode kind="Model" value="Atlas Code 70B" />
+        <TraceConnector />
+        <TraceNode kind="Policy" value={t('Priority failover')} />
+        <TraceConnector />
+        <TraceNode kind="Supplier" value="Northstar Inference" />
+      </Box>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={2}
+        sx={{ mt: 2, pt: 1.5, borderTop: 1, borderColor: 'divider' }}
+      >
+        <Typography
+          variant="caption"
+          sx={{ color: tokens.color.inkSubtle, fontFamily: tokens.font.mono, fontSize: 10.5 }}
+          noWrap
+        >
+          trace 01K8X0000000001
+        </Typography>
+        <Stack direction="row" spacing={0.75} alignItems="center">
+          <Box aria-hidden="true" sx={{ width: 5, height: 5, borderRadius: '50%', bgcolor: 'success.main' }} />
+          <Typography variant="caption" sx={{ color: 'text.secondary', fontSize: 11.5 }}>
+            {t('Audit event recorded')}
+          </Typography>
+        </Stack>
+      </Stack>
+    </Box>
+  )
+}
+
 export function LoginPage() {
   const { user, loginDemo, loginDevelopment } = useAuth()
   const { t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
+  const theme = useTheme()
   const [loading, setLoading] = useState(false)
   const [developmentLoading, setDevelopmentLoading] = useState<'admin' | 'employee' | null>(null)
   const { showSnackbar } = useSnackbar()
@@ -49,127 +199,202 @@ export function LoginPage() {
     }
   }
 
-  if (user)
-    return (
-      <Navigate
-        to={
-          from ?? (user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin')
-        }
-        replace
-      />
-    )
+  if (user) {
+    const defaultDestination =
+      user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin'
+    const fromAllowed =
+      from &&
+      (from.startsWith('/admin')
+        ? user.permissions.includes('admin:access')
+        : from.startsWith('/employee')
+          ? user.permissions.includes('employee:access')
+          : true)
+    return <Navigate to={fromAllowed ? from! : defaultDestination} replace />
+  }
 
   return (
     <Box
       sx={{
-        minHeight: '100vh',
+        minHeight: '100svh',
         display: 'grid',
-        gridTemplateColumns: { xs: '1fr', lg: 'minmax(420px, 0.9fr) minmax(520px, 1.1fr)' },
-        bgcolor: 'background.paper',
+        gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.12fr) minmax(440px, 0.88fr)' },
+        bgcolor: 'background.default',
+        color: 'text.primary',
       }}
     >
       <Box
         sx={{
-          bgcolor: 'secondary.main',
-          color: 'white',
-          p: { xs: 4, md: 7 },
+          position: 'relative',
+          overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          minHeight: { xs: 300, lg: '100vh' },
+          gap: { xs: 3, lg: 5 },
+          p: { xs: 3, sm: 5, lg: 7 },
+          minHeight: { xs: 'auto', lg: '100vh' },
+          borderRight: { lg: 1 },
+          borderColor: 'divider',
         }}
       >
-        <Stack direction="row" spacing={1.5} alignItems="center">
-          <Box component="svg" viewBox="0 0 32 32" sx={{ width: 30, height: 30 }} aria-hidden="true">
-            <path d="M5 26 16 5l11 21h-6l-5-10-5 10H5Z" fill="currentColor" />
-            <path d="M12 23h8" stroke="currentColor" strokeWidth="2.5" />
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            backgroundImage: `radial-gradient(${alpha(theme.palette.divider, 0.55)} 1px, transparent 1px)`,
+            backgroundSize: '28px 28px',
+            maskImage: 'linear-gradient(to bottom, black, transparent 78%)',
+            opacity: 0.7,
+          }}
+        />
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            backgroundImage: `radial-gradient(circle at 26% 62%, ${alpha(theme.palette.primary.main, 0.08)}, transparent 48%)`,
+          }}
+        />
+        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ position: 'relative', zIndex: 1 }}>
+          <Box
+            sx={{
+              width: 32,
+              height: 32,
+              display: 'grid',
+              placeItems: 'center',
+              borderRadius: `${tokens.radius.small + 2}px`,
+              bgcolor: 'primary.main',
+              color: 'primary.contrastText',
+            }}
+          >
+            <Box component="svg" viewBox="0 0 32 32" sx={{ width: 18, height: 18 }} aria-hidden="true">
+              <path d="M5 26 16 5l11 21h-6l-5-10-5 10H5Z" fill="currentColor" />
+              <path d="M12 23h8" stroke="currentColor" strokeWidth="2.5" />
+            </Box>
           </Box>
-          <Typography variant="h5">Anex</Typography>
-        </Stack>
-        <Box sx={{ my: 6 }}>
-          <Typography variant="h1" sx={{ color: 'secondary.contrastText', maxWidth: 520 }}>
-            {t('One signal desk for enterprise AI.')}
+          <Typography variant="h5" component="div" sx={{ letterSpacing: '-0.03em' }} translate="no">
+            Anex
           </Typography>
-          <Typography variant="body1" sx={{ color: 'secondary.contrastText', opacity: 0.66, mt: 2, maxWidth: 500 }}>
-            {t('Trace every request, govern every route and keep personal workspaces private.')}
+        </Stack>
+        <Box sx={{ position: 'relative', zIndex: 1, maxWidth: 780 }}>
+          <Typography
+            component="h1"
+            sx={{
+              fontSize: { xs: 'clamp(42px, 11vw, 58px)', md: 'clamp(58px, 5.6vw, 86px)' },
+              lineHeight: 0.98,
+              fontWeight: 500,
+              letterSpacing: '-0.055em',
+              color: 'text.primary',
+              animation: 'anex-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) both',
+            }}
+          >
+            {t('Enterprise AI gateway')}
+            <Box component="span" sx={{ color: 'primary.main' }}>
+              .
+            </Box>
+          </Typography>
+          <Typography
+            sx={{
+              mt: 2.5,
+              maxWidth: 640,
+              fontSize: { xs: 16, md: 18 },
+              lineHeight: 1.6,
+              color: 'text.secondary',
+              animation: 'anex-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) 100ms both',
+            }}
+          >
+            {t(
+              'Route every model call through one policy checkpoint. OpenAI, OpenAI Responses and Anthropic Messages keep their native protocols.',
+            )}
+          </Typography>
+          <Typography
+            variant="caption"
+            sx={{
+              display: 'block',
+              mt: 2,
+              color: tokens.color.inkSubtle,
+              fontFamily: tokens.font.mono,
+              fontSize: 11,
+              letterSpacing: '0.01em',
+              animation: 'anex-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both',
+            }}
+          >
+            {t('Native protocols')} · OpenAI · OpenAI Responses · Anthropic Messages
           </Typography>
           <Box
-            component="svg"
-            viewBox="0 0 520 190"
-            sx={{ width: '100%', maxWidth: 540, mt: 5 }}
-            role="img"
-            aria-label={t('Illustration of a model route passing through a policy node to two suppliers')}
+            sx={{
+              mt: 4,
+              maxWidth: 700,
+              display: { xs: 'none', lg: 'block' },
+              animation: 'anex-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) 220ms both',
+            }}
           >
-            <path
-              d="M80 95 C150 95 150 55 220 55 S310 135 380 135"
-              fill="none"
-              stroke={tokens.color.tealBright}
-              strokeWidth="2"
-            />
-            <path
-              d="M220 55 C300 55 310 45 380 45"
-              fill="none"
-              stroke={tokens.color.white}
-              strokeOpacity="0.34"
-              strokeWidth="1.5"
-              strokeDasharray="5 5"
-            />
-            {[
-              { x: 45, y: 70, label: t('Model') },
-              { x: 190, y: 30, label: t('Policy') },
-              { x: 345, y: 20, label: t('Primary') },
-              { x: 345, y: 110, label: t('Failover') },
-            ].map((node) => (
-              <g key={node.label}>
-                <rect
-                  x={node.x}
-                  y={node.y}
-                  width="130"
-                  height="50"
-                  rx="8"
-                  fill={tokens.color.white}
-                  fillOpacity="0.06"
-                  stroke={tokens.color.white}
-                  strokeOpacity="0.24"
-                />
-                <circle cx={node.x + 18} cy={node.y + 25} r="4" fill={tokens.color.tealBright} />
-                <text
-                  x={node.x + 32}
-                  y={node.y + 30}
-                  fill={tokens.color.white}
-                  fontSize="13"
-                  fontFamily={tokens.font.sans}
-                >
-                  {node.label}
-                </text>
-              </g>
-            ))}
+            <TracePreview />
           </Box>
         </Box>
-        <Typography variant="caption" sx={{ color: 'secondary.contrastText', opacity: 0.42 }}>
-          {t('Anex v1.0 · Enterprise AI operations console')}
+        <Typography
+          variant="caption"
+          sx={{
+            position: 'relative',
+            zIndex: 1,
+            color: tokens.color.inkSubtle,
+            fontFamily: tokens.font.mono,
+            fontSize: 10.5,
+            display: { xs: 'none', lg: 'block' },
+          }}
+          translate="no"
+        >
+          Anex v1.0 · Apache 2.0
         </Typography>
       </Box>
-      <Box component="main" sx={{ display: 'grid', placeItems: 'center', p: { xs: 3, md: 7 } }}>
-        <Box sx={{ width: '100%', maxWidth: 460 }}>
-          <Typography variant="h2" component="h1">
+      <Box
+        component="main"
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          p: { xs: 3, sm: 5, lg: 6 },
+          bgcolor: 'background.default',
+        }}
+      >
+        <Box
+          sx={{
+            width: '100%',
+            maxWidth: 440,
+            animation: 'anex-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both',
+          }}
+        >
+          <Typography
+            variant="overline"
+            sx={{ color: 'primary.main', fontFamily: tokens.font.mono, fontSize: 11 }}
+          >
+            {t('Secure access')}
+          </Typography>
+          <Typography
+            variant="h2"
+            component="h2"
+            sx={{ mt: 1, fontSize: { xs: 30, md: 36 }, letterSpacing: '-0.04em' }}
+          >
             {t('Sign in to Anex')}
           </Typography>
-          <Typography color="text.secondary" sx={{ mt: 1 }}>
+          <Typography color="text.secondary" sx={{ mt: 1.25 }}>
             {t('Use your company identity. MFA and conditional access stay with your identity provider.')}
           </Typography>
-          <Stack spacing={1.5} sx={{ my: 4 }}>
+          <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ my: 3 }}>
             {['model:invoke', 'workspace:report', 'telemetry:write', 'tool:report', 'mcp:report'].map((scope) => (
-              <StatusChip key={scope} label={scope} tone="info" variant="outlined" sx={{ width: 'fit-content' }} />
+              <StatusChip key={scope} label={scope} tone="info" variant="outlined" />
             ))}
           </Stack>
           <AppButton fullWidth size="large" variant="contained" loading={loading} onClick={() => void signIn()}>
             {t('Continue with company SSO')}
           </AppButton>
           {import.meta.env.VITE_ENABLE_DEVELOPMENT_LOGIN === 'true' ? (
-            <Stack spacing={1.5} sx={{ mt: 2 }}>
+            <Stack spacing={1.25} sx={{ mt: 1.5 }}>
               <AppButton
                 fullWidth
+                size="large"
                 variant="outlined"
                 loading={developmentLoading === 'admin'}
                 onClick={async () => {
@@ -188,6 +413,7 @@ export function LoginPage() {
               </AppButton>
               <AppButton
                 fullWidth
+                size="large"
                 variant="outlined"
                 loading={developmentLoading === 'employee'}
                 onClick={async () => {
@@ -206,14 +432,14 @@ export function LoginPage() {
               </AppButton>
             </Stack>
           ) : null}
-          <Stack direction="row" spacing={2} alignItems="center" sx={{ my: 3 }}>
+          <Stack direction="row" spacing={1.5} alignItems="center" sx={{ my: 3 }}>
             <Divider sx={{ flexGrow: 1 }} />
-            <Typography variant="caption" color="text.secondary">
+            <Typography variant="caption" color="text.secondary" sx={{ fontFamily: tokens.font.mono, fontSize: 11 }}>
               {t('Local preview')}
             </Typography>
             <Divider sx={{ flexGrow: 1 }} />
           </Stack>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+          <Stack direction="column" spacing={1.25}>
             <AppButton fullWidth variant="outlined" onClick={() => enterDemo('employee')}>
               {t('Explore employee workspace')}
             </AppButton>
@@ -221,7 +447,7 @@ export function LoginPage() {
               {t('Explore admin console')}
             </AppButton>
           </Stack>
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 3, display: 'block' }}>
+          <Typography variant="caption" color="text.secondary" sx={{ mt: 2.5, display: 'block', lineHeight: 1.55 }}>
             {t('Demo sessions use local mock data. Configure OIDC and live API variables to connect your deployment.')}
           </Typography>
         </Box>

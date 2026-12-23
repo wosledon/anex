@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import Chip, { type ChipProps } from '@mui/material/Chip'
 import { type AlertColor } from '@mui/material/Alert'
@@ -79,6 +80,14 @@ const negative = new Set([
   '已失败',
 ])
 
+const toneColor: Record<AlertColor | 'default', string> = {
+  success: tokens.color.success,
+  info: tokens.color.info,
+  warning: tokens.color.warning,
+  error: tokens.color.danger,
+  default: tokens.color.inkMuted,
+}
+
 export function StatusChip({
   label,
   tone,
@@ -97,13 +106,7 @@ export function StatusChip({
         : warning.has(normalized)
           ? 'warning'
           : 'default')
-  const softByTone: Record<AlertColor | 'default', string> = {
-    success: tokens.color.tealSoft,
-    info: tokens.color.mist,
-    warning: tokens.color.amberSoft,
-    error: tokens.color.redSoft,
-    default: tokens.color.paper,
-  }
+  const color = toneColor[resolvedTone]
   return (
     <Chip
       {...props}
@@ -113,31 +116,23 @@ export function StatusChip({
       size="small"
       sx={[
         {
-          borderRadius: 999,
+          borderRadius: `${tokens.radius.small}px`,
           height: 24,
           fontSize: 11.5,
-          fontWeight: 600,
+          fontWeight: 500,
           lineHeight: 1,
           textTransform: 'none',
           ...(variant === 'outlined'
             ? {
-                bgcolor: softByTone[resolvedTone],
-                borderColor: alpha(
-                  tokens.color[
-                    resolvedTone === 'default'
-                      ? 'slate'
-                      : resolvedTone === 'info'
-                        ? 'info'
-                        : resolvedTone === 'success'
-                          ? 'success'
-                          : resolvedTone === 'warning'
-                            ? 'amber'
-                            : 'red'
-                  ],
-                  0.24,
-                ),
+                bgcolor: resolvedTone === 'default' ? tokens.color.surfaceRaised : alpha(color, 0.1),
+                borderColor: resolvedTone === 'default' ? tokens.color.line : alpha(color, 0.28),
+                color,
               }
-            : {}),
+            : {
+                bgcolor: color,
+                borderColor: color,
+                color: tokens.color.ground,
+              }),
         },
         ...(Array.isArray(sx) ? sx : [sx]),
       ]}

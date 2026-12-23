@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
@@ -41,7 +42,6 @@ import { canAny } from '../permissions'
 import { adminNavigation, employeeNavigation, findNavigationItem, type NavItem } from '../navigation'
 import { useRealtime } from '../realtime'
 import { AppButton } from '../../components/ui/AppButton'
-import { alpha } from '@mui/material/styles'
 import { tokens } from '../../theme/tokens'
 import { useI18n } from '../i18n'
 
@@ -50,20 +50,20 @@ const drawerWidth = tokens.layout.drawerWidth
 function Brand({ variant }: { variant: 'admin' | 'employee' }) {
   const { t } = useI18n()
   return (
-    <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 3, py: 3 }}>
+    <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 2.5, py: 2.25 }}>
       <Box
         sx={{
-          width: 34,
-          height: 34,
+          width: 32,
+          height: 32,
           display: 'grid',
           placeItems: 'center',
           flexShrink: 0,
-          borderRadius: `${tokens.radius.small}px`,
+          borderRadius: `${tokens.radius.small + 2}px`,
           bgcolor: 'primary.main',
-          color: 'white',
+          color: 'primary.contrastText',
         }}
       >
-        <Box component="svg" viewBox="0 0 32 32" sx={{ width: 22, height: 22 }} aria-hidden="true">
+        <Box component="svg" viewBox="0 0 32 32" sx={{ width: 18, height: 18 }} aria-hidden="true">
           <path d="M5 26 16 5l11 21h-6l-5-10-5 10H5Z" fill="currentColor" />
           <path d="M12 23h8" stroke="currentColor" strokeWidth="2.5" />
         </Box>
@@ -72,12 +72,22 @@ function Brand({ variant }: { variant: 'admin' | 'employee' }) {
         <Typography
           variant="h5"
           component="div"
-          sx={{ color: 'secondary.contrastText', lineHeight: 1.1, letterSpacing: '-0.025em' }}
+          sx={{ color: 'text.primary', lineHeight: 1.05, letterSpacing: '-0.03em' }}
           translate="no"
         >
           Anex
         </Typography>
-        <Typography variant="caption" sx={{ color: tokens.color.navMuted, display: 'block', mt: 0.5 }}>
+        <Typography
+          variant="caption"
+          sx={{
+            color: tokens.color.inkSubtle,
+            display: 'block',
+            mt: 0.5,
+            fontFamily: tokens.font.mono,
+            fontSize: 10.5,
+            letterSpacing: '0.01em',
+          }}
+        >
           {t(variant === 'admin' ? 'AI operations console' : 'Personal AI workspace')}
         </Typography>
       </Box>
@@ -94,21 +104,21 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
   const active = item.end
     ? location.pathname === item.path
     : location.pathname === item.path || Boolean(item.children?.some((child) => location.pathname === child.path))
+  const activeSurface = active && !item.children?.length
   const Icon = item.icon
   const content = (
     <>
       {Icon ? (
         <ListItemIcon
           sx={{
-            color: 'secondary.contrastText',
-            opacity: active ? 1 : 0.62,
-            minWidth: 34,
+            color: active ? 'primary.main' : tokens.color.inkMuted,
+            minWidth: 32,
           }}
         >
-          <Icon fontSize="small" />
+          <Icon sx={{ fontSize: 18 }} />
         </ListItemIcon>
       ) : (
-        <Box sx={{ width: 34 }} />
+        <Box sx={{ width: 32 }} />
       )}
       <ListItemText
         primary={t(item.label)}
@@ -117,18 +127,18 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
             variant: 'body2',
             noWrap: true,
             sx: {
-              color: 'secondary.contrastText',
-              opacity: active ? 1 : 0.72,
-              fontWeight: active ? 600 : 400,
+              color: active ? 'primary.main' : tokens.color.inkMuted,
+              fontWeight: active ? 500 : 400,
+              fontSize: 13.5,
             },
           },
         }}
       />
       {item.children ? (
         open ? (
-          <ExpandLessIcon sx={{ color: 'secondary.contrastText', opacity: 0.6 }} fontSize="small" />
+          <ExpandLessIcon sx={{ color: active ? 'primary.main' : tokens.color.inkSubtle }} fontSize="small" />
         ) : (
-          <ExpandMoreIcon sx={{ color: 'secondary.contrastText', opacity: 0.6 }} fontSize="small" />
+          <ExpandMoreIcon sx={{ color: active ? 'primary.main' : tokens.color.inkSubtle }} fontSize="small" />
         )
       ) : null}
     </>
@@ -147,21 +157,22 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
         aria-current={!item.children && active ? 'page' : undefined}
         aria-expanded={item.children ? open : undefined}
         sx={{
-          mx: 1.5,
-          mb: 0.5,
-          pl: depth ? 4.5 : 2,
-          pr: 1.5,
-          minHeight: 42,
-          borderRadius: tokens.radius.small,
+          mx: 1,
+          mb: 0.25,
+          pl: depth ? 4 : 1.5,
+          pr: 1,
+          minHeight: 36,
+          borderRadius: `${tokens.radius.small + 2}px`,
           borderLeft: 2,
-          borderColor: active && depth === 0 ? 'primary.light' : 'transparent',
-          color: 'secondary.contrastText',
-          bgcolor: active ? (depth === 0 ? alpha(tokens.color.tealBright, 0.14) : alpha(tokens.color.white, 0.07)) : 'transparent',
+          borderColor: activeSurface && depth === 0 ? 'primary.main' : 'transparent',
+          color: active ? 'primary.main' : tokens.color.inkMuted,
+          bgcolor: activeSurface ? tokens.color.accentSoft : 'transparent',
           '&:hover': {
-            bgcolor: active ? alpha(tokens.color.tealBright, 0.2) : alpha(tokens.color.white, 0.07),
+            bgcolor: tokens.color.accentSoft,
+            color: 'text.primary',
           },
           '&:focus-visible': {
-            outline: `2px solid ${tokens.color.tealBright}`,
+            outline: `2px solid ${tokens.color.accent}`,
             outlineOffset: -2,
           },
         }}
@@ -190,8 +201,8 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        bgcolor: 'secondary.main',
-        color: 'white',
+        bgcolor: 'background.default',
+        color: 'text.primary',
       }}
     >
       <Box
@@ -203,7 +214,7 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
       >
         <Brand variant={variant} />
       </Box>
-      <Divider sx={{ borderColor: alpha(tokens.color.white, 0.1) }} />
+      <Divider sx={{ borderColor: 'divider' }} />
       <List
         component="nav"
         aria-label={t(variant === 'admin' ? 'Administration navigation' : 'Employee workspace navigation')}
@@ -215,13 +226,15 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
               disableSticky
               sx={{
                 bgcolor: 'transparent',
-                color: 'secondary.contrastText',
-                opacity: 0.46,
-                lineHeight: 2.4,
-                px: 3.5,
-                fontSize: 11,
-                fontWeight: 600,
-                letterSpacing: '0.03em',
+                color: tokens.color.inkSubtle,
+                lineHeight: 2.2,
+                px: 2.5,
+                pt: 1.5,
+                fontFamily: tokens.font.mono,
+                fontSize: 10.5,
+                fontWeight: 500,
+                letterSpacing: '0.02em',
+                textTransform: 'none',
               }}
             >
               {t(section.label)}
@@ -234,13 +247,21 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
       </List>
       <Box
         sx={{
-          px: 3,
-          py: 2.5,
+          px: 2.5,
+          py: 2,
           borderTop: 1,
-          borderColor: alpha(tokens.color.white, 0.1),
+          borderColor: 'divider',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1,
         }}
       >
-        <Typography variant="caption" sx={{ color: 'secondary.contrastText', opacity: 0.44 }} translate="no">
+        <Box aria-hidden="true" sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'primary.main' }} />
+        <Typography
+          variant="caption"
+          sx={{ color: tokens.color.inkSubtle, fontFamily: tokens.font.mono, fontSize: 10.5 }}
+          translate="no"
+        >
           Anex v1.0 · Apache 2.0
         </Typography>
       </Box>
@@ -255,6 +276,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
   const [mobileOpen, setMobileOpen] = useState(false)
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const location = useLocation()
+  const fullBleed = location.pathname === '/admin/routing' || location.pathname.startsWith('/admin/routing/')
   const navigation = variant === 'admin' ? adminNavigation : employeeNavigation
   const current = findNavigationItem(navigation, location.pathname)
   const root = variant === 'admin' ? '/admin' : '/employee'
@@ -278,9 +300,11 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           zIndex: (theme) => theme.zIndex.modal + 1,
           px: 2,
           py: 1,
-          borderRadius: tokens.radius.small,
+          borderRadius: `${tokens.radius.small + 2}px`,
           bgcolor: 'primary.main',
           color: 'primary.contrastText',
+          fontWeight: 500,
+          textDecoration: 'none',
           transform: 'translateY(-150%)',
           '&:focus': { transform: 'translateY(0)' },
         }}
@@ -299,6 +323,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           left: 0,
           borderRight: 1,
           borderColor: 'divider',
+          bgcolor: 'background.default',
         }}
       >
         <SidebarContent variant={variant} />
@@ -309,7 +334,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
         ModalProps={{ keepMounted: true }}
         sx={{
           display: { xs: 'block', md: 'none' },
-          '& .MuiDrawer-paper': { width: drawerWidth, border: 0 },
+          '& .MuiDrawer-paper': { width: drawerWidth, border: 0, bgcolor: 'background.default' },
         }}
       >
         <SidebarContent variant={variant} onNavigate={() => setMobileOpen(false)} />
@@ -322,6 +347,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           display: 'flex',
           flexDirection: 'column',
           minHeight: '100vh',
+          bgcolor: 'background.default',
         }}
       >
         <AppBar
@@ -329,7 +355,8 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           color="inherit"
           elevation={0}
           sx={{
-            bgcolor: 'rgba(255,255,255,0.96)',
+            bgcolor: 'background.default',
+            backgroundImage: 'none',
             borderBottom: 1,
             borderColor: 'divider',
           }}
@@ -359,12 +386,14 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                   color: 'text.secondary',
                   textDecoration: 'none',
                   whiteSpace: 'nowrap',
+                  fontFamily: tokens.font.mono,
+                  fontSize: 11,
                 }}
               >
                 {t(variant === 'admin' ? 'Administration' : 'My workspace')}
               </Typography>
-              <ChevronRightIcon sx={{ color: 'text.disabled', fontSize: 16 }} aria-hidden="true" />
-              <Typography noWrap sx={{ fontSize: 13, fontWeight: 600 }}>
+              <ChevronRightIcon sx={{ color: 'text.disabled', fontSize: 14 }} aria-hidden="true" />
+              <Typography noWrap sx={{ fontSize: 13, fontWeight: 500 }}>
                 {t(current?.label ?? 'Overview')}
               </Typography>
             </Stack>
@@ -385,6 +414,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                     height: 7,
                     borderRadius: '50%',
                     bgcolor: simulated || connected ? 'success.main' : 'warning.main',
+                    animation: simulated || connected ? 'anex-breathe 2.4s ease-in-out infinite' : 'none',
                   }}
                   aria-hidden="true"
                 />
@@ -431,10 +461,10 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                   width: 26,
                   height: 26,
                   borderRadius: '50%',
-                  bgcolor: tokens.color.tealSoft,
+                  bgcolor: tokens.color.accentSoft,
                   color: 'primary.main',
                   fontSize: 12,
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
                 aria-hidden="true"
               >
@@ -470,7 +500,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
               </Typography>
             </Box>
           </MenuItem>
-          <Divider />
+          <Divider sx={{ borderColor: 'divider', my: 0.5 }} />
           <MenuItem component={Link} to={home} onClick={() => setAnchor(null)}>
             {t('Go to {area}', {
               area: t(home === '/admin' ? 'administration' : 'my workspace'),
@@ -491,12 +521,17 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           id="main-content"
           tabIndex={-1}
           sx={{
-            p: { xs: 2, md: `${tokens.layout.gutter}px` },
-            pt: { xs: 3, md: 4 },
-            maxWidth: tokens.layout.contentMaxWidth,
-            mx: 'auto',
+            p: fullBleed ? 0 : { xs: 2.5, md: `${tokens.layout.gutter}px` },
+            pt: fullBleed ? 0 : { xs: 3, md: 4 },
+            maxWidth: fullBleed ? 'none' : tokens.layout.contentMaxWidth,
+            mx: fullBleed ? 0 : 'auto',
             width: '100%',
             flexGrow: 1,
+            height: fullBleed ? `calc(100vh - ${tokens.layout.topbarHeight}px)` : undefined,
+            minHeight: fullBleed ? 0 : undefined,
+            overflow: fullBleed ? { xs: 'auto', md: 'hidden' } : undefined,
+            display: 'flex',
+            flexDirection: 'column',
           }}
         >
           {children ?? <Outlet />}

@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -58,7 +59,7 @@ export function ErrorState({
       }
       sx={{
         py: 2,
-        borderRadius: `${tokens.radius.medium}px`,
+        borderRadius: `${tokens.radius.large}px`,
         bgcolor: 'background.paper',
       }}
     >
@@ -89,8 +90,8 @@ export function EmptyState({
         px: compact ? 1.5 : 3,
         textAlign: 'center',
         minHeight: compact ? 0 : 220,
-        border: compact ? 0 : `1px dashed ${tokens.color.line}`,
-        borderRadius: compact ? 0 : `${tokens.radius.medium}px`,
+        border: compact ? 0 : `1px solid ${tokens.color.line}`,
+        borderRadius: compact ? 0 : `${tokens.radius.large}px`,
         bgcolor: compact ? 'transparent' : 'background.paper',
       }}
       role="status"

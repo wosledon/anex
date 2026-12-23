@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -23,8 +24,10 @@ export function CodeBlock({ code, language = 'bash' }: { code: string; language?
     <Box
       sx={{
         position: 'relative',
-        bgcolor: 'secondary.main',
-        color: 'white',
+        bgcolor: 'background.default',
+        color: 'text.primary',
+        border: 1,
+        borderColor: 'divider',
         borderRadius: 1.5,
         p: 2.5,
         overflow: 'auto',

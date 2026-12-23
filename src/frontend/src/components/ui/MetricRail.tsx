@@ -8,10 +8,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-// Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { type ReactNode } from 'react'
-import Stack from '@mui/material/Stack'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import { useI18n } from '../../shared/i18n'
@@ -34,82 +33,104 @@ export function MetricRail({
   variant?: 'outlined' | 'plain'
 }) {
   const { t } = useI18n()
+  const columns =
+    metrics.length >= 6
+      ? { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(6, minmax(0, 1fr))' }
+      : { xs: 'repeat(2, minmax(0, 1fr))', md: `repeat(${Math.min(metrics.length, 4)}, minmax(0, 1fr))` }
+
   return (
-    <Stack
-      direction="row"
+    <Box
+      role="list"
       sx={{
         display: 'grid',
-        gridTemplateColumns: {
-          xs: 'repeat(2, minmax(0, 1fr))',
-          md: `repeat(${Math.min(metrics.length, metrics.length === 6 ? 3 : 2)}, minmax(0, 1fr))`,
-          xl: `repeat(${Math.min(metrics.length, 6)}, minmax(0, 1fr))`,
-        },
-        ...(variant === 'outlined'
-          ? {
-              border: 1,
-              borderColor: 'divider',
-              borderRadius: `${tokens.radius.medium}px`,
-              bgcolor: 'background.paper',
-              boxShadow: tokens.shadow.card,
-              overflow: 'hidden',
-            }
-          : { bgcolor: 'transparent' }),
+        gridTemplateColumns: columns,
+        columnGap: { xs: 2, md: 3 },
+        rowGap: dense ? 1.5 : 2,
+        m: 0,
       }}
-      role="list"
     >
-      {metrics.map((metric) => (
-        <Box
-          key={metric.label}
-          role="listitem"
-          sx={{
-            p: dense ? 1.75 : { xs: 2, md: 2.5 },
-            minWidth: 0,
-            bgcolor: variant === 'outlined' ? 'background.paper' : 'transparent',
-            ...(variant === 'outlined'
-              ? {
-              borderRight: { xs: 0, md: 1 },
-                  borderBottom: 1,
-                  borderColor: 'divider',
-                }
-              : {}),
-            ...(variant === 'outlined'
-              ? {
-                  '&:nth-of-type(2n)': { borderRight: { xs: 0, md: 1 } },
-                  '&:nth-of-type(3n)': { borderRight: { md: metrics.length === 6 ? 0 : 1, xl: 1 } },
-                  '&:last-of-type': { borderRight: 0 },
-                }
-              : {}),
-          }}
-        >
-          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>
-            {t(metric.label)}
-          </Typography>
-          <Typography variant={dense ? 'h4' : 'h2'}
+      {metrics.map((metric) => {
+        const toneColor =
+          metric.tone === 'positive'
+            ? 'success.main'
+            : metric.tone === 'warning'
+              ? 'warning.main'
+              : metric.tone === 'critical'
+                ? 'error.main'
+                : undefined
+        return (
+          <Box
+            key={metric.label}
+            role="listitem"
             sx={{
-              mt: dense ? 0.5 : 1.25,
-              fontSize: dense ? undefined : { xs: 22, md: 28 },
-              letterSpacing: '-0.035em',
-              color:
-                metric.tone === 'positive'
-                  ? 'success.main'
-                  : metric.tone === 'warning'
-                    ? 'warning.main'
-                    : metric.tone === 'critical'
-                      ? 'error.main'
-                      : 'text.primary',
-              fontVariantNumeric: 'tabular-nums',
-              overflowWrap: 'anywhere',
+              minWidth: 0,
+              position: 'relative',
+              pt: dense ? 1.25 : 1.75,
+              borderTop: variant === 'outlined' ? 1 : 0,
+              borderColor: 'divider',
             }}
           >
-            {metric.value}
-          </Typography>
-          {metric.detail ? (
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
-              {typeof metric.detail === 'string' ? t(metric.detail) : metric.detail}
+            {variant === 'outlined' ? (
+              <Box
+                aria-hidden="true"
+                sx={{
+                  position: 'absolute',
+                  top: -1,
+                  left: 0,
+                  width: 28,
+                  height: 2,
+                  bgcolor: toneColor ?? 'primary.main',
+                }}
+              />
+            ) : null}
+            <Typography
+              component="dt"
+              variant="caption"
+              sx={{
+                display: 'block',
+                color: 'text.secondary',
+                fontFamily: tokens.font.mono,
+                fontSize: 11.5,
+                letterSpacing: '0.01em',
+              }}
+            >
+              {t(metric.label)}
             </Typography>
-          ) : null}
-        </Box>
-      ))}
-    </Stack>
+            <Typography
+              component="dd"
+              variant={dense ? 'h4' : 'h2'}
+              sx={{
+                m: 0,
+                mt: dense ? 0.5 : 1,
+                fontSize: dense ? 21 : { xs: 28, md: 34 },
+                lineHeight: 1.02,
+                fontWeight: 500,
+                letterSpacing: '-0.04em',
+                color: toneColor ?? 'text.primary',
+                fontVariantNumeric: 'tabular-nums',
+                overflowWrap: 'anywhere',
+              }}
+            >
+              {metric.value}
+            </Typography>
+            {metric.detail ? (
+              <Typography
+                component="dd"
+                variant="caption"
+                sx={{
+                  m: 0,
+                  mt: 0.75,
+                  display: 'block',
+                  color: 'text.secondary',
+                  lineHeight: 1.4,
+                }}
+              >
+                {typeof metric.detail === 'string' ? t(metric.detail) : metric.detail}
+              </Typography>
+            ) : null}
+          </Box>
+        )
+      })}
+    </Box>
   )
 }

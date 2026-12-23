@@ -2,6 +2,10 @@
 
 The redesigned enterprise AI operations console uses one React application and a shared visual system for the admin console and employee workspace. The admin overview combines request and latency trends, supplier distribution, organization activity, service health and alerts. Time-range filters are applied by the backend overview query, and zero-traffic ranges use a compact setup state instead of empty chart frames. The employee overview prioritizes authorized models, personal workspace context, usage and client connections. Both preserve the existing role and data boundaries.
 
+## Visual system
+
+The console uses a dark soot ground (`#0F0F0F`), one pale-lime signal accent (`#DAFA9C`), IBM Plex Sans and IBM Plex Mono, and open technical surfaces instead of stacked cards. Theme tokens live in `src/theme`; pages consume the theme palette and the base components in `src/components/ui`. The login screen shows a route evaluation preview built from the gateway's real model → policy → supplier structure. The Routing & reliability page is a full-bleed, pannable DAG canvas with the route switcher, actions, health metrics, reliability controls, validation and node inspector floating over the graph. Motion is limited to the login entrance, route pulse, hover/press feedback and focus rings, and rests under `prefers-reduced-motion`.
+
 ## Run locally
 
 ```powershell

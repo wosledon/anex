@@ -10,6 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhExtra } from './zh-extra'
@@ -189,6 +190,16 @@ const zh: Record<string, string> = {
   'Explore employee workspace': '预览员工工作区',
   'Explore admin console': '预览管理控制台',
   'Local preview': '本地预览',
+  'Enterprise AI gateway': '企业 AI 网关',
+  'Route every model call through one policy checkpoint. OpenAI, OpenAI Responses and Anthropic Messages keep their native protocols.':
+    '让每次模型调用经过同一个策略检查点。OpenAI、OpenAI Responses 与 Anthropic Messages 保持各自的原生协议。',
+  'Native protocols': '原生协议',
+  'Route evaluation preview: model, policy and supplier': '路由评估预览：模型、策略与供应商',
+  'Route evaluation': '路由评估',
+  'Priority failover': '优先级故障转移',
+  'Audit event recorded': '审计事件已记录',
+  'Secure access': '安全访问',
+  'Development sign-in failed.': '开发登录失败。',
   'Back to sign in': '返回登录',
   'Return to my workspace': '返回我的工作区',
   'Return to Anex': '返回 Anex',

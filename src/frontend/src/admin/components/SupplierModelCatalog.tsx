@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
@@ -413,8 +414,12 @@ export function SupplierModelCatalog() {
               sx={{
                 width: 32,
                 height: 32,
-                bgcolor: 'primary.main',
-                fontSize: 14,
+                bgcolor: 'background.default',
+                color: 'text.secondary',
+                border: 1,
+                borderColor: 'divider',
+                fontSize: 13,
+                fontWeight: 500,
               }}
             >
               {row.supplier.name.slice(0, 1).toUpperCase()}

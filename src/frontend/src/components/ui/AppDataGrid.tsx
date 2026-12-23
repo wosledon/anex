@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { DataGrid, type DataGridProps, type GridColDef, type GridValidRowModel } from '@mui/x-data-grid'
 import { enUS, zhCN } from '@mui/x-data-grid/locales'
@@ -53,10 +54,17 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
             backgroundColor: tokens.color.surfaceMuted,
             borderColor: tokens.color.line,
             minHeight: '44px !important',
-            '& .MuiDataGrid-columnHeaderTitle': { fontWeight: 620, color: tokens.color.slate },
+            '& .MuiDataGrid-columnHeaderTitle': {
+              fontWeight: 500,
+              color: tokens.color.inkMuted,
+              fontFamily: tokens.font.mono,
+              fontSize: 11.5,
+              letterSpacing: '0.01em',
+            },
           },
           '& .MuiDataGrid-cell': {
             borderColor: tokens.color.line,
+            color: tokens.color.ink,
             fontVariantNumeric: 'tabular-nums',
             display: 'flex',
             alignItems: 'center',
@@ -70,19 +78,26 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
             textOverflow: 'ellipsis',
           },
           '& .MuiDataGrid-row:hover': {
-            backgroundColor: tokens.color.tealSoft,
+            backgroundColor: tokens.color.accentSoft,
+          },
+          '& .MuiDataGrid-row.Mui-selected': {
+            backgroundColor: tokens.color.accentSoft,
           },
           '& .MuiDataGrid-footerContainer': {
             borderColor: tokens.color.line,
             backgroundColor: tokens.color.surface,
+            color: tokens.color.inkMuted,
           },
           '& .MuiDataGrid-columnHeader:focus-within, & .MuiDataGrid-cell:focus-within': {
-            outline: `2px solid ${tokens.color.teal}`,
+            outline: `2px solid ${tokens.color.accent}`,
             outlineOffset: -2,
           },
           '& .MuiDataGrid-noRowsOverlay': {
-            color: tokens.color.slate,
+            color: tokens.color.inkMuted,
             fontSize: 13,
+          },
+          '& .MuiTablePagination-root': {
+            color: tokens.color.inkMuted,
           },
         },
         ...(Array.isArray(props.sx) ? props.sx : [props.sx]),

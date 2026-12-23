@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -29,20 +30,21 @@ export function PageHeader({ title, description, actions, meta }: PageHeaderProp
     <Stack
       direction={{ xs: 'column', md: 'row' }}
       justifyContent="space-between"
-      alignItems={{ md: 'flex-start' }}
+      alignItems={{ md: 'flex-end' }}
       spacing={2}
       sx={{ mb: { xs: 3, md: 4 } }}
     >
       <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Box aria-hidden="true" sx={{ width: 28, height: 2, bgcolor: 'primary.main', mb: 1.5 }} />
         <Typography variant="h1" component="h1">
           {t(title)}
         </Typography>
         {description ? (
-          <Typography variant="body1" color="text.secondary" sx={{ mt: 1.25, maxWidth: 720, lineHeight: 1.65 }}>
+          <Typography variant="body1" color="text.secondary" sx={{ mt: 1.25, maxWidth: 700, lineHeight: 1.65 }}>
             {t(description)}
           </Typography>
         ) : null}
-        {meta ? <Box sx={{ mt: 1.5 }}>{meta}</Box> : null}
+        {meta ? <Box sx={{ mt: 1.25 }}>{meta}</Box> : null}
       </Box>
       {actions ? (
         <Stack

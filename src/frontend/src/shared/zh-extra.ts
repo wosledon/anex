@@ -10,6 +10,8 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the full-canvas routing DAG (2026-12-23).
+// Modified for the mind-map routing hierarchy (2026-12-23).
 
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
@@ -1087,6 +1089,10 @@ export const zhExtra: Record<string, string> = {
   'Promote asset': '提升资产',
   'Register resource': '注册资源',
   Reliability: '可靠性',
+  'Health & performance': '健康与性能',
+  'Healthy upstreams': '健康上游',
+  'Failovers today': '今日故障转移',
+  Strategies: '策略',
   Remove: '移除',
   'Request metadata': '请求元数据',
   Retention: '保留',
@@ -1323,4 +1329,35 @@ export const zhExtra: Record<string, string> = {
   'Resolve {count} validation issue(s) before publishing: {message}': '发布前请解决 {count} 个校验问题：{message}',
   'the selected route': '所选路由',
   '{name} · {status} v{version}': '{name} · {status} v{version}',
+  'Enterprise route graph': '企业路由图',
+  Gateway: '网关',
+  Routing: '路由',
+  'Supplier + model': '供应商 + 模型',
+  '{count} public models': '{count} 个公开模型',
+  'Gateway → public models → routing nodes → supplier + model.': '网关 → 公开模型 → 路由节点 → 供应商 + 模型。',
+  'Model source': '模型来源',
+  'Configured model': '已配置模型',
+  'Custom model name': '自定义模型名称',
+  'Select a configured model.': '请选择已配置模型。',
+  'Select a base configured model.': '请选择基础已配置模型。',
+  'Base configured model': '基础已配置模型',
+  'Enter a public model name.': '请输入公开模型名称。',
+  'Custom public model': '自定义公开模型',
+  'A public model with this name already exists.': '已存在同名公开模型。',
+  'Select a supplier and upstream model.': '请选择供应商和上游模型。',
+  'Add a parent node before adding this node.': '请先添加父节点，再添加此节点。',
+  'This supplier and model is already attached to this routing node.': '该路由节点已包含此供应商与模型。',
+  'Add a public model before saving the route graph.': '保存路由图前请先添加公开模型。',
+  'Add a public model before publishing the route graph.': '发布路由图前请先添加公开模型。',
+  'Upstream model': '上游模型',
+  'Add child node': '添加子节点',
+  'Add target': '添加目标',
+  'Gateway root': '网关根节点',
+  'Level 2 · Public model': '二级 · 公开模型',
+  'Level 3 · Routing': '三级 · 路由节点',
+  'Level 4 · Supplier + model': '四级 · 供应商 + 模型',
+  'Publish the enterprise route graph?': '发布企业路由图？',
+  'The enterprise route graph will be validated, audited and published for every employee and workload that uses these models. Personal routes are not changed. You can roll back from Config releases.':
+    '企业路由图将通过校验和审计，并发布给使用这些模型的所有员工和工作负载。个人路由不会改变。您可以在配置发布中回滚。',
+  'Public model name': '公开模型名称',
 }

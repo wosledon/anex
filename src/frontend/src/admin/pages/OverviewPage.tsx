@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -76,7 +77,7 @@ function TrafficEmptyState() {
             placeItems: 'center',
             flexShrink: 0,
             borderRadius: `${tokens.radius.medium}px`,
-            bgcolor: tokens.color.tealSoft,
+            bgcolor: tokens.color.accentSoft,
             color: 'primary.main',
           }}
           aria-hidden="true"
@@ -106,7 +107,12 @@ function TrafficEmptyState() {
                 borderColor: 'divider',
                 borderRadius: `${tokens.radius.medium}px`,
                 bgcolor: 'background.default',
-                '&:hover': { borderColor: 'primary.main', bgcolor: 'background.paper' },
+                transition: 'transform 150ms ease, border-color 150ms ease, background-color 150ms ease',
+                '&:hover': {
+                  borderColor: 'primary.main',
+                  bgcolor: tokens.color.accentSoft,
+                  transform: 'translateY(-2px)',
+                },
                 '&:focus-visible': { outlineOffset: 3 },
               }}
             >
@@ -200,7 +206,7 @@ export function OverviewPage() {
   const activeSuppliers = data.suppliers.filter((supplier) => supplier.value > 0)
   const activeOrganizations = data.organizations.filter((organization) => organization.activeEmployees > 0)
   const approvalCount = data.approvals.approved + data.approvals.rejected + data.approvals.timedOut + data.approvals.revoked
-  const chartColors = [theme.palette.primary.main, tokens.color.chartBlue, tokens.color.chartAmber, tokens.color.slate]
+  const chartColors = [theme.palette.primary.main, tokens.color.chartBlue, tokens.color.chartAmber, tokens.color.chartSlate]
   const serviceHealthPanel = (
     <Panel
       title={t('Service health')}

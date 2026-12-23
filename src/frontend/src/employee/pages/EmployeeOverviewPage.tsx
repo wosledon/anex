@@ -9,8 +9,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { Link } from 'react-router-dom'
+import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Grid from '@mui/material/Grid2'
 import Stack from '@mui/material/Stack'
@@ -32,6 +34,26 @@ import TerminalOutlinedIcon from '@mui/icons-material/TerminalOutlined'
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined'
 import { useI18n } from '../../shared/i18n'
 
+function IconTile({ children }: { children: ReactNode }) {
+  return (
+    <Box
+      sx={{
+        width: 40,
+        height: 40,
+        display: 'grid',
+        placeItems: 'center',
+        flexShrink: 0,
+        borderRadius: `${tokens.radius.medium}px`,
+        bgcolor: tokens.color.accentSoft,
+        color: 'primary.main',
+      }}
+      aria-hidden="true"
+    >
+      {children}
+    </Box>
+  )
+}
+
 export function EmployeeOverviewPage() {
   const { t } = useI18n()
   const { data, isLoading, isError, refetch } = useApiQuery<EmployeeOverviewView>(
@@ -51,19 +73,52 @@ export function EmployeeOverviewPage() {
       />
       <Grid container spacing={2.5}>
         <Grid size={{ xs: 12, lg: 8 }}>
-          <Panel sx={{ height: '100%', bgcolor: 'secondary.main', borderColor: 'secondary.main' }} bodySx={{ p: { xs: 3, md: 4 }, color: 'secondary.contrastText' }}>
+          <Panel
+            sx={{ height: '100%', borderTop: 2, borderTopColor: 'primary.main' }}
+            bodySx={{ p: { xs: 3, md: 4 }, color: 'text.primary' }}
+          >
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} justifyContent="space-between" alignItems={{ sm: 'center' }} sx={{ height: '100%' }}>
-              <Box sx={{ maxWidth: 500 }}>
-                <AutoAwesomeOutlinedIcon sx={{ color: 'primary.light', mb: 2, fontSize: 30 }} />
-                <Typography variant="h2" sx={{ color: 'inherit' }}>{t('Start with a model')}</Typography>
-                <Typography sx={{ color: 'secondary.contrastText', opacity: 0.7, mt: 1.5 }}>{t('Choose an authorized company model or continue with one you use often.')}</Typography>
+              <Box sx={{ maxWidth: 520 }}>
+                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2.5 }}>
+                  <IconTile>
+                    <AutoAwesomeOutlinedIcon sx={{ fontSize: 20 }} />
+                  </IconTile>
+                  <Typography
+                    variant="caption"
+                    sx={{ color: 'primary.main', fontFamily: tokens.font.mono, fontSize: 11, letterSpacing: '0.01em' }}
+                  >
+                    {t('Authorized company models')}
+                  </Typography>
+                </Stack>
+                <Typography variant="h2" sx={{ color: 'text.primary' }}>{t('Start with a model')}</Typography>
+                <Typography sx={{ color: 'text.secondary', mt: 1.5 }}>{t('Choose an authorized company model or continue with one you use often.')}</Typography>
                 <AppButton component={Link} to="/employee/models" variant="contained" endIcon={<ArrowOutwardIcon />} sx={{ mt: 3 }}>{t('View model center')}</AppButton>
               </Box>
-              <Stack spacing={1.25} sx={{ minWidth: { sm: 230 } }}>
+              <Stack spacing={1} sx={{ minWidth: { sm: 240 }, width: { xs: '100%', sm: 'auto' } }}>
                 {data.favoriteModels.slice(0, 3).map((model) => (
-                  <Box key={model.code} component={Link} to={`/employee/models?model=${model.code}`} sx={{ p: 1.5, border: 1, borderColor: 'secondary.light', borderRadius: `${tokens.radius.small}px`, color: 'inherit', textDecoration: 'none', display: 'block', '&:hover': { bgcolor: 'secondary.light' } }}>
-                    <Typography variant="body2" fontWeight={600}>{model.name}</Typography>
-                    <Typography component="code" variant="caption" sx={{ fontFamily: tokens.font.mono, opacity: 0.6 }}>{model.code}</Typography>
+                  <Box
+                    key={model.code}
+                    component={Link}
+                    to={`/employee/models?model=${model.code}`}
+                    sx={{
+                      p: 1.5,
+                      border: 1,
+                      borderColor: 'divider',
+                      borderRadius: `${tokens.radius.medium}px`,
+                      color: 'inherit',
+                      textDecoration: 'none',
+                      display: 'block',
+                      bgcolor: 'background.default',
+                      transition: 'transform 150ms ease, border-color 150ms ease, background-color 150ms ease',
+                      '&:hover': {
+                        transform: 'translateY(-2px)',
+                        borderColor: 'primary.main',
+                        bgcolor: tokens.color.accentSoft,
+                      },
+                    }}
+                  >
+                    <Typography variant="body2" fontWeight={500}>{model.name}</Typography>
+                    <Typography component="code" variant="caption" sx={{ fontFamily: tokens.font.mono, color: 'text.secondary' }}>{model.code}</Typography>
                   </Box>
                 ))}
               </Stack>
@@ -72,10 +127,10 @@ export function EmployeeOverviewPage() {
         </Grid>
         <Grid size={{ xs: 12, lg: 4 }}>
           <Panel title={t('Workspace connected')} description={t('Only workspace ID, name and hashes are reported. Local paths are not uploaded.')} actions={<StatusChip label={data.workspace.status} />} sx={{ height: '100%' }}>
-            <Typography variant="h2">{data.workspace.name}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('Project code:')} {data.workspace.projectCode}</Typography>
+            <Typography variant="h2" sx={{ fontSize: 26 }}>{data.workspace.name}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('Project code:')} <Box component="code" sx={{ fontFamily: tokens.font.mono, color: 'text.primary' }}>{data.workspace.projectCode}</Box></Typography>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 3 }}>{t('Last heartbeat:')} {formatDate(data.workspace.lastSeen)}</Typography>
-            <AppButton component={Link} to="/employee/workspace" size="small" endIcon={<ArrowOutwardIcon />} sx={{ mt: 2 }}>{t('Inspect workspace')}</AppButton>
+            <AppButton component={Link} to="/employee/workspace" size="small" variant="outlined" endIcon={<ArrowOutwardIcon />} sx={{ mt: 2 }}>{t('Inspect workspace')}</AppButton>
           </Panel>
         </Grid>
         <Grid size={{ xs: 12 }}>
@@ -92,19 +147,23 @@ export function EmployeeOverviewPage() {
         <Grid size={{ xs: 12, md: 6, lg: 4 }}>
           <Panel title={t('Connection & security')} description={t('Short-lived credentials are managed automatically on this device.')} sx={{ height: '100%' }}>
             <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2.5 }}>
-              <ShieldOutlinedIcon color="primary" />
-              <Box><Typography variant="body2" fontWeight={600}>{data.session.client}</Typography><Typography variant="caption" color="text.secondary">{data.session.device}</Typography></Box>
+              <IconTile>
+                <ShieldOutlinedIcon sx={{ fontSize: 20 }} />
+              </IconTile>
+              <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={500}>{data.session.client}</Typography><Typography variant="caption" color="text.secondary">{data.session.device}</Typography></Box>
               <StatusChip label={t('active')} sx={{ ml: 'auto' }} />
             </Stack>
             <Typography variant="body2" color="text.secondary">{data.session.status}</Typography>
-            <AppButton component={Link} to="/employee/devices" size="small" sx={{ mt: 2 }}>{t('Manage devices')}</AppButton>
+            <AppButton component={Link} to="/employee/devices" size="small" variant="outlined" sx={{ mt: 2 }}>{t('Manage devices')}</AppButton>
           </Panel>
         </Grid>
         <Grid size={{ xs: 12, md: 6, lg: 4 }}>
           <Panel title={t('Continue in your tools')} description={t('Set up Anex Desktop, CLI or IDE integrations.')} sx={{ height: '100%' }}>
             <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2.5 }}>
-              <TerminalOutlinedIcon color="primary" />
-              <Typography variant="body2">{t('Short-lived credentials refresh automatically; no long-term Anex API key is required.')}</Typography>
+              <IconTile>
+                <TerminalOutlinedIcon sx={{ fontSize: 20 }} />
+              </IconTile>
+              <Typography variant="body2" color="text.secondary">{t('Short-lived credentials refresh automatically; no long-term Anex API key is required.')}</Typography>
             </Stack>
             <AppButton component={Link} to="/employee/help" variant="outlined" endIcon={<ArrowOutwardIcon />}>{t('Open connection help')}</AppButton>
           </Panel>
@@ -119,7 +178,7 @@ export function EmployeeOverviewPage() {
                 </Box>
               ))}
             </Stack>
-            <AppButton component={Link} to="/employee/usage" size="small" sx={{ mt: 2.5 }}>{t('View all usage')}</AppButton>
+            <AppButton component={Link} to="/employee/usage" size="small" variant="outlined" sx={{ mt: 2.5 }}>{t('View all usage')}</AppButton>
           </Panel>
         </Grid>
       </Grid>

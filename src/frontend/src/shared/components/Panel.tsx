@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified for the soot and lime console redesign (2026-12-23).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -40,9 +41,7 @@ export function Panel({
       sx={{
         border: 1,
         borderColor: 'divider',
-        borderTop: 1,
-        borderTopColor: 'divider',
-        borderRadius: `${tokens.radius.medium}px`,
+        borderRadius: `${tokens.radius.large}px`,
         bgcolor: variant === 'muted' ? 'background.default' : 'background.paper',
         boxShadow: tokens.shadow.card,
         overflow: 'hidden',
@@ -59,7 +58,7 @@ export function Panel({
           alignItems={{ sm: 'center' }}
           spacing={1.5}
           sx={{
-            px: { xs: 2, sm: 2.5 },
+            px: { xs: 2, sm: 2.5, md: 3 },
             py: 2.25,
             borderBottom: 1,
             borderColor: 'divider',
@@ -84,7 +83,7 @@ export function Panel({
           ) : null}
         </Stack>
       ) : null}
-      <Box sx={{ p: bodySx ? undefined : { xs: 2, sm: 2.5 }, flexGrow: 1, ...bodySx }}>{children}</Box>
+      <Box sx={{ p: bodySx ? undefined : { xs: 2, sm: 2.5, md: 3 }, flexGrow: 1, ...bodySx }}>{children}</Box>
     </Box>
   )
 }
