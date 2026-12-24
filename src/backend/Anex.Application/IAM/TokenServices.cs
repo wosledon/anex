@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to add configurable external identity provider contracts (2026-12-24).
 
 using Anex.Contracts.Auth;
 using Anex.Domain.Iam;
@@ -31,17 +32,32 @@ public interface IAuthConfiguration
     bool DevelopmentIdentitiesEnabled { get; }
     string DevelopmentSubject { get; }
     string Issuer { get; }
+    string? DefaultProviderId { get; }
+    bool LegacyOidcCompatibilityEnabled { get; }
     IReadOnlyCollection<string> AllowedRedirectUris { get; }
+    IReadOnlyCollection<ExternalIdentityProvider> ExternalIdentityProviders { get; }
+    bool LocalPasswordEnabled { get; }
 }
 
-public interface IOidcClient
+public sealed record ExternalIdentityProvider(
+    string Id,
+    string DisplayName,
+    string Kind,
+    string ClientId,
+    string ClientSecret,
+    string? Authority,
+    string? Scopes);
+
+public interface IExternalIdentityClient
 {
-    string BuildAuthorizationUrl(string requestId, Uri callbackUri, string codeChallenge, string state, string nonce, string scopes, string? loginHint);
+    string BuildAuthorizationUrl(ExternalIdentityProvider provider, Uri callbackUri, string codeChallenge,
+        string state, string nonce, string scopes, string? loginHint);
 
-    Task<OidcIdentity> ExchangeCodeAsync(string code, Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default);
+    Task<ExternalIdentityResult> ExchangeCodeAsync(ExternalIdentityProvider provider, string code,
+        Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default);
 }
 
-public sealed record OidcIdentity(string Subject, string? DisplayName, string? Email,
+public sealed record ExternalIdentityResult(string Subject, string? TenantId, string? DisplayName, string? Email,
     IReadOnlyCollection<string> AuthenticationMethods, DateTimeOffset AuthenticationTime);
 
 public interface IEmployeeTokenIssuer

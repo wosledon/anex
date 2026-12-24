@@ -12,6 +12,7 @@
 // limitations under the License.
 
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to support multiple identity providers and optional local passwords (2026-12-24).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -34,10 +35,177 @@ namespace Anex.Application.Iam;
 public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
     IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
     IEmployeeTokenIssuer employeeTokens, IWorkloadTokenIssuer workloadTokens, ITokenPolicy tokenPolicy,
-    IAuthConfiguration configuration, IOidcClient oidcClient, ISecretProtector secrets,
+    IAuthConfiguration configuration, IExternalIdentityClient externalIdentityClient, ISecretProtector secrets,
     IWorkloadAuthenticator workloadAuthenticator)
     : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), IAuthenticationService
 {
+    private const int PasswordIterations = 600_000;
+    private const int PasswordSaltLength = 32;
+    private const int PasswordHashLength = 32;
+    private const string DefaultEmployeeScopes = "openid profile email offline_access model:invoke workspace:report telemetry:write tool:report mcp:report";
+    private static readonly byte[] DummyPasswordSalt = RandomNumberGenerator.GetBytes(PasswordSaltLength);
+    private static readonly byte[] DummyPasswordHash = Rfc2898DeriveBytes.Pbkdf2("anex-invalid-login",
+        DummyPasswordSalt, PasswordIterations, HashAlgorithmName.SHA256, PasswordHashLength);
+
+    public Task<Result<AuthProviderDiscoveryResponse>> GetAuthProvidersAsync() =>
+        ExecuteAsync(() => Task.FromResult(new AuthProviderDiscoveryResponse(
+            configuration.ExternalIdentityProviders
+                .Select(provider => new AuthProviderSummary(provider.Id, provider.DisplayName, provider.Kind))
+                .ToArray(),
+            configuration.LocalPasswordEnabled)));
+
+    public Task<Result<TokenResponse>> LoginWithPasswordAsync(PasswordLoginRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            if (!configuration.LocalPasswordEnabled)
+            {
+                throw new ApplicationException(404, "local-password-disabled", "Local password sign-in is not enabled.");
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Username) || request.Username.Length > 320 ||
+                string.IsNullOrWhiteSpace(request.Password) || request.Password.Length > 1024 ||
+                request.DeviceId?.Length > 128)
+            {
+                throw new ApplicationException(401, "invalid-credentials", "The username or password is incorrect.");
+            }
+
+            var normalizedUsername = NormalizeUsername(request.Username);
+            var credential = UnitOfWork.Repository<LocalPasswordCredential>().Query(c => c.User)
+                .SingleOrDefault(c => c.NormalizedUsername == normalizedUsername);
+            var validPassword = credential is null
+                ? VerifyPassword(request.Password, DummyPasswordSalt, DummyPasswordHash, PasswordIterations)
+                : VerifyPassword(request.Password, Convert.FromBase64String(credential.Salt),
+                    Convert.FromBase64String(credential.PasswordHash), credential.Iterations);
+            if (credential is null || credential.IsLocked(Clock.UtcNow) || !validPassword ||
+                credential.User?.Status != EntityStatus.Enabled)
+            {
+                credential?.RecordFailure(Clock.UtcNow);
+                await UnitOfWork.SaveChangesAsync();
+                await AuditWriter.WriteAsync("auth.password.failure", "Identity", "local-password",
+                    "Failure", TraceContext.TraceId, category: "Authentication");
+                throw new ApplicationException(401, "invalid-credentials", "The username or password is incorrect.");
+            }
+
+            credential.ResetFailures(Clock.UtcNow);
+            var user = credential.User!;
+            var response = await IssueEmployeeSessionAsync(user,
+                string.IsNullOrWhiteSpace(request.DeviceId) ? Guid.NewGuid().ToString("N") : request.DeviceId,
+                request.ClientId ?? "anex-web", DefaultEmployeeScopes, Clock.UtcNow, ["pwd"]);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.password.success", "Session", user.Id.ToString(),
+                category: "Authentication", organizationId: user.OrganizationId);
+            return response with { RefreshTokenExpiresIn = (int)tokenPolicy.RefreshTokenLifetime.TotalSeconds };
+        });
+
+    public Task<Result<LocalPasswordStatus>> GetLocalPasswordStatusAsync(string userId) =>
+        ExecuteAsync(() =>
+        {
+            RequirePlatformAdmin();
+            var id = ParseId(userId);
+            var credential = UnitOfWork.Repository<LocalPasswordCredential>().Query()
+                .SingleOrDefault(item => item.UserId == id);
+            return Task.FromResult(new LocalPasswordStatus(configuration.LocalPasswordEnabled,
+                credential?.NormalizedUsername, credential?.UpdatedAt));
+        });
+
+    public Task<Result<LocalPasswordStatus>> SetLocalPasswordAsync(string userId, SetLocalPasswordRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            RequirePlatformAdmin();
+            if (!configuration.LocalPasswordEnabled)
+            {
+                throw new ApplicationException(409, "local-password-disabled", "Enable local password sign-in before setting a password.");
+            }
+
+            ValidateNewPassword(request.Password);
+            var userIdValue = ParseId(userId);
+            var user = await UnitOfWork.Repository<User>().FindAsync(userIdValue) ?? throw new KeyNotFoundException();
+            if (string.IsNullOrWhiteSpace(user.Email))
+            {
+                throw new ApplicationException(400, "user-email-required", "A user email is required for local password sign-in.");
+            }
+
+            var username = NormalizeUsername(user.Email);
+            if (UnitOfWork.Repository<LocalPasswordCredential>().Query()
+                .Any(item => item.UserId != user.Id && item.NormalizedUsername == username))
+            {
+                throw new ApplicationException(409, "username-already-used", "Another account already uses this email for local sign-in.");
+            }
+
+            var (hash, salt) = HashPassword(request.Password);
+            var credential = UnitOfWork.Repository<LocalPasswordCredential>().Query()
+                .SingleOrDefault(item => item.UserId == user.Id);
+            if (credential is null)
+            {
+                credential = new LocalPasswordCredential(Guid.NewGuid(), user.Id, username, hash, salt, PasswordIterations);
+                await UnitOfWork.Repository<LocalPasswordCredential>().AddAsync(credential);
+            }
+            else
+            {
+                credential.ChangePassword(username, hash, salt, PasswordIterations, Clock.UtcNow);
+            }
+
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.password.admin-reset", "User", user.Id.ToString(),
+                category: "Authentication", organizationId: user.OrganizationId);
+            return new LocalPasswordStatus(true, credential.NormalizedUsername, credential.UpdatedAt);
+        });
+
+    public Task<Result<IReadOnlyList<ExternalIdentitySummary>>> GetExternalIdentitiesAsync(string userId) =>
+        ExecuteAsync(() =>
+        {
+            RequirePlatformAdmin();
+            var id = ParseId(userId);
+            var identities = UnitOfWork.Repository<ExternalIdentity>().Query()
+                .Where(identity => identity.UserId == id)
+                .OrderBy(identity => identity.ProviderId)
+                .ToArray()
+                .Select(ToExternalIdentitySummary)
+                .ToArray();
+            return Task.FromResult<IReadOnlyList<ExternalIdentitySummary>>(identities);
+        });
+
+    public Task<Result<ExternalIdentitySummary>> LinkExternalIdentityAsync(string userId, LinkExternalIdentityRequest request) =>
+        ExecuteAsync(async () =>
+        {
+            RequirePlatformAdmin();
+            var user = await UnitOfWork.Repository<User>().FindAsync(ParseId(userId)) ?? throw new KeyNotFoundException();
+            var provider = FindExternalProvider(request.ProviderId);
+            if (string.IsNullOrWhiteSpace(request.Subject) || request.Subject.Length > 512 ||
+                request.TenantId?.Length > 256)
+            {
+                throw new ApplicationException(400, "invalid-external-identity", "The external identity is invalid.");
+            }
+
+            if (UnitOfWork.Repository<ExternalIdentity>().Query().Any(identity =>
+                identity.ProviderId == provider.Id && identity.Subject == request.Subject.Trim() &&
+                identity.TenantId == NormalizeTenantId(request.TenantId)))
+            {
+                throw new ApplicationException(409, "external-identity-linked", "This external identity is already linked.");
+            }
+
+            var identity = new ExternalIdentity(Guid.NewGuid(), user.Id, provider.Id, request.Subject, request.TenantId);
+            await UnitOfWork.Repository<ExternalIdentity>().AddAsync(identity);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.identity.link", "User", user.Id.ToString(),
+                Serialize(new { providerId = provider.Id }), "Authentication", user.OrganizationId);
+            return ToExternalIdentitySummary(identity);
+        });
+
+    public Task<Result> RemoveExternalIdentityAsync(string userId, string identityId) =>
+        ExecuteAsync(async () =>
+        {
+            RequirePlatformAdmin();
+            var user = await UnitOfWork.Repository<User>().FindAsync(ParseId(userId)) ?? throw new KeyNotFoundException();
+            var identity = UnitOfWork.Repository<ExternalIdentity>().Query()
+                .SingleOrDefault(item => item.Id == ParseId(identityId) && item.UserId == user.Id)
+                ?? throw new KeyNotFoundException();
+            UnitOfWork.Repository<ExternalIdentity>().Remove(identity);
+            await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.identity.unlink", "User", user.Id.ToString(),
+                Serialize(new { providerId = identity.ProviderId }), "Authentication", user.OrganizationId);
+        });
+
     public Task<Result<AuthorizationStartResponse>> StartAuthorizationAsync(Anex.Contracts.Auth.AuthorizationRequest request) =>
         ExecuteAsync(async () =>
         {
@@ -47,18 +215,28 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             var challenge = PkceChallenge(verifier);
             var state = RandomToken();
             var nonce = RandomToken();
+            var provider = string.IsNullOrWhiteSpace(request.ProviderId) &&
+                           configuration.DevelopmentIdentitiesEnabled &&
+                           configuration.ExternalIdentityProviders.Count == 0
+                ? new ExternalIdentityProvider("development", "Development", "Development", string.Empty,
+                    string.Empty, null, null)
+                : FindExternalProvider(string.IsNullOrWhiteSpace(request.ProviderId)
+                    ? configuration.DefaultProviderId ?? "company"
+                    : request.ProviderId);
+            var providerId = provider.Id;
             var callbackUri = new Uri(configuration.Issuer.TrimEnd('/') + "/oauth/authorize/callback");
             var pending = new AuthorizationRequestDomain(Guid.NewGuid(), request.ClientId, request.DeviceId,
                 request.RedirectUri, challenge, "S256", request.Scope, Clock.UtcNow.AddMinutes(10),
-                await secrets.ProtectAsync(verifier), nonce);
+                await secrets.ProtectAsync(verifier), nonce, providerId: provider.Id);
             pending.AttachState(Hash(state));
             pending.AttachStateValue(state);
             await UnitOfWork.Repository<AuthorizationRequestDomain>().AddAsync(pending);
             await UnitOfWork.SaveChangesAsync();
-            var url = configuration.DevelopmentIdentitiesEnabled
+            var url = configuration.DevelopmentIdentitiesEnabled && provider.Kind.Equals("Development", StringComparison.OrdinalIgnoreCase)
                 ? $"{configuration.Issuer.TrimEnd('/')}/oauth/authorize?request_id={pending.Id}"
-                : oidcClient.BuildAuthorizationUrl(pending.Id.ToString(), callbackUri, challenge, state, nonce,
-                    request.Scope, request.LoginHint);
+                : externalIdentityClient.BuildAuthorizationUrl(provider, callbackUri, challenge, state, nonce,
+                    string.IsNullOrWhiteSpace(request.Scope) ? provider.Scopes ?? DefaultEmployeeScopes : request.Scope,
+                    request.LoginHint);
             return new AuthorizationStartResponse(url, state, verifier, pending.ExpiresAt);
         });
 
@@ -67,14 +245,28 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
         {
             var pending = UnitOfWork.Repository<AuthorizationRequestDomain>().Query()
                 .SingleOrDefault(r => r.StateHash == Hash(state)) ?? throw new ApplicationException(400, "invalid-state", "The authorization state is invalid.");
-            var identity = await oidcClient.ExchangeCodeAsync(code, new Uri(callbackUri),
+            var provider = FindExternalProvider(pending.ProviderId);
+            var identity = await externalIdentityClient.ExchangeCodeAsync(provider, code, new Uri(callbackUri),
                 await secrets.UnprotectAsync(pending.ProtectedCodeVerifier), pending.Nonce);
-            var user = UnitOfWork.Repository<User>().Query().SingleOrDefault(u => u.Subject == identity.Subject)
-                       ?? throw new ApplicationException(403, "identity-not-provisioned", "The identity has not been provisioned by organization synchronization.");
+            var linkedIdentity = UnitOfWork.Repository<ExternalIdentity>().Query()
+                .SingleOrDefault(item => item.ProviderId == provider.Id && item.Subject == identity.Subject &&
+                    item.TenantId == NormalizeTenantId(identity.TenantId));
+            var user = linkedIdentity is not null
+                ? await UnitOfWork.Repository<User>().FindAsync(linkedIdentity.UserId)
+                : configuration.LegacyOidcCompatibilityEnabled && provider.Id == "company"
+                    ? UnitOfWork.Repository<User>().Query().SingleOrDefault(item => item.Subject == identity.Subject)
+                    : null;
+            if (user is null)
+            {
+                throw new ApplicationException(403, "identity-not-linked", "This identity is not linked to an Anex account.");
+            }
             EnsureUserActive(user);
             var authorizationCode = RandomToken();
-            pending.Approve(user.Id, Hash(authorizationCode), null, Hash(state), Hash(identity.Subject), Clock.UtcNow);
+            pending.Approve(user.Id, Hash(authorizationCode), null, Hash(state), Hash(identity.Subject), Clock.UtcNow,
+                identity.AuthenticationMethods, identity.AuthenticationTime);
             await UnitOfWork.SaveChangesAsync();
+            await AuditAsync("auth.external.success", "Session", user.Id.ToString(),
+                Serialize(new { providerId = provider.Id }), "Authentication", user.OrganizationId);
             return new ExternalAuthorizationRedirect(pending.RedirectUri, authorizationCode, state);
         });
 
@@ -117,7 +309,8 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             var user = await UnitOfWork.Repository<User>().FindAsync(pending.UserId!.Value) ?? throw new KeyNotFoundException();
             EnsureUserActive(user);
             var response = await IssueEmployeeSessionAsync(user, pending.DeviceId ?? Guid.NewGuid().ToString("N"),
-                request.ClientId, pending.Scopes, Clock.UtcNow, ["pwd", "mfa"]);
+                request.ClientId, pending.Scopes, pending.AuthenticationTime ?? Clock.UtcNow,
+                (pending.AuthenticationMethods ?? "oidc").Split(',', StringSplitOptions.RemoveEmptyEntries));
             pending.Complete(Clock.UtcNow);
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("auth.token.issue", "Session", response.RefreshToken is null ? user.Id.ToString() : user.Id.ToString(),
@@ -729,6 +922,47 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
         new(workload.Id.ToString(), workload.Name, workload.OwnerUserId.ToString(), workload.OrganizationId.ToString(),
             workload.OrganizationId.ToString(), [WorkloadAuthenticationMethod.MutualTls, WorkloadAuthenticationMethod.SignedRequest],
             [workload.CertificateThumbprint], DtoMapping.ToContract(workload.Status), workload.CreatedAt, workload.LastUsedAt);
+
+    private ExternalIdentityProvider FindExternalProvider(string providerId) =>
+        configuration.ExternalIdentityProviders.SingleOrDefault(provider =>
+            provider.Id.Equals(providerId, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ApplicationException(404, "auth-provider-not-found", "The requested authentication provider is not configured.");
+
+    private static ExternalIdentitySummary ToExternalIdentitySummary(ExternalIdentity identity) =>
+        new(identity.Id.ToString(), identity.UserId.ToString(), identity.ProviderId, identity.Subject,
+            string.IsNullOrEmpty(identity.TenantId) ? null : identity.TenantId, identity.CreatedAt);
+
+    private void RequirePlatformAdmin() =>
+        Permissions.Current.Require(Anex.Domain.Permissions.PlatformAdmin);
+
+    private static string NormalizeUsername(string username) => username.Trim().ToUpperInvariant();
+
+    private static string NormalizeTenantId(string? tenantId) =>
+        string.IsNullOrWhiteSpace(tenantId) ? string.Empty : tenantId.Trim();
+
+    private static void ValidateNewPassword(string password)
+    {
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 12 || password.Length > 128)
+        {
+            throw new ApplicationException(400, "invalid-password",
+                "Passwords must be between 12 and 128 characters.");
+        }
+    }
+
+    private static (string Hash, string Salt) HashPassword(string password)
+    {
+        var salt = RandomNumberGenerator.GetBytes(PasswordSaltLength);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, PasswordIterations,
+            HashAlgorithmName.SHA256, PasswordHashLength);
+        return (Convert.ToBase64String(hash), Convert.ToBase64String(salt));
+    }
+
+    private static bool VerifyPassword(string password, byte[] salt, byte[] expectedHash, int iterations)
+    {
+        var actualHash = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations,
+            HashAlgorithmName.SHA256, expectedHash.Length);
+        return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+    }
 
     private void EnsureUserActive(User user)
     {

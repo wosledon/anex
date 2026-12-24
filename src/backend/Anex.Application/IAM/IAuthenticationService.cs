@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to expose multi-provider and optional local-password authentication operations (2026-12-24).
 
 using Anex.Contracts.Auth;
 using Anex.Contracts.Common;
@@ -24,6 +25,13 @@ namespace Anex.Application.Iam;
 
 public interface IAuthenticationService
 {
+    Task<Result<AuthProviderDiscoveryResponse>> GetAuthProvidersAsync();
+    Task<Result<TokenResponse>> LoginWithPasswordAsync(PasswordLoginRequest request);
+    Task<Result<LocalPasswordStatus>> GetLocalPasswordStatusAsync(string userId);
+    Task<Result<LocalPasswordStatus>> SetLocalPasswordAsync(string userId, SetLocalPasswordRequest request);
+    Task<Result<IReadOnlyList<ExternalIdentitySummary>>> GetExternalIdentitiesAsync(string userId);
+    Task<Result<ExternalIdentitySummary>> LinkExternalIdentityAsync(string userId, LinkExternalIdentityRequest request);
+    Task<Result> RemoveExternalIdentityAsync(string userId, string identityId);
     Task<Result<AuthorizationStartResponse>> StartAuthorizationAsync(Anex.Contracts.Auth.AuthorizationRequest request);
     Task<Result<ExternalAuthorizationRedirect>> CompleteExternalAuthorizationAsync(string state, string code, string callbackUri);
     Task<Result<ExternalAuthorizationRedirect>> ApproveDevelopmentAuthorizationAsync(Guid requestId);

@@ -10,11 +10,14 @@ Gateway 已实现：
 - OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Embeddings、Rerank 原生协议。
 - 文件上传/查询/下载/删除、批处理提交/查询/取消/重试/结果下载、Token 计数。
 - Web HttpOnly Refresh Cookie + 内存 Access Token、Development 登录、OIDC/PKCE、设备码、工作负载 Token。
+- 多身份源认证支持配置多个 OIDC、飞书、钉钉入口；保留旧版单个 `Auth:Authority` 兼容配置。外部身份必须由平台管理员通过 API 显式绑定，不会按邮箱自动合并。
+- 可选本地用户名/密码登录默认关闭；启用后由管理员为既有用户设置密码，使用 PBKDF2-SHA256、独立随机盐、失败锁定、限速和审计。Web 登录页按配置展示外部身份源和密码表单。
+- 认证身份源目前通过部署配置管理，没有管理端身份源编辑/测试界面；本地密码尚无自助恢复渠道或本地 MFA。外部身份源已做适配，但真实租户/IdP 联调尚未验证。
 - `/health/live`、`/health/ready`、`/health`、OpenAPI、Swagger UI、Hangfire Dashboard。
 - 静态文件、SPA fallback、启动迁移、Serilog、可选 OTLP、SignalR 和 Hangfire 后台任务。
 - SQLite/PostgreSQL 迁移；PostgreSQL JSONB、全文索引和月度分区初始化。
 
-前端已实现管理端/员工端页面、live/mock API 模式、`en`/`zh-CN` 语言切换、SignalR 查询失效和 Development 登录入口。CLI/Desktop 已实现登录、状态、Token、连接器、工作区/事件和诊断等流程。
+前端已实现管理端/员工端页面、live/mock API 模式、`en`/`zh-CN` 语言切换、SignalR 查询失效和 Development 登录入口。登录页支持多身份源选择及可配置的本地账号密码表单；Demo 按钮仅在 mock 模式展示。CLI/Desktop 可使用单个已配置身份源，或配置 `Auth:DefaultProviderId` 选择默认身份源；CLI/Desktop 尚无交互式身份源选择界面。
 
 这些能力表示代码和部分本地运行检查已经存在，不代表真实 IdP、上游、macOS 或生产高可用已验证。
 

@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to scope model codes to their supplier (2026-12-22).
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to persist external identity links and local password credentials (2026-12-24).
 
 using System.Text.Json;
 using Anex.Domain;
@@ -34,6 +35,8 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
     public DbSet<OrganizationSyncRun> OrganizationSyncRuns => Set<OrganizationSyncRun>();
     public DbSet<OrganizationSyncConflict> OrganizationSyncConflicts => Set<OrganizationSyncConflict>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<ExternalIdentity> ExternalIdentities => Set<ExternalIdentity>();
+    public DbSet<LocalPasswordCredential> LocalPasswordCredentials => Set<LocalPasswordCredential>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<UserRole> UserRoles => Set<UserRole>();
@@ -126,10 +129,24 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
             entity.ToTable("Users");
             entity.HasIndex(e => e.Subject).IsUnique();
             entity.HasIndex(e => e.OrganizationId);
+            entity.HasMany<ExternalIdentity>().WithOne(identity => identity.User).HasForeignKey(identity => identity.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany<LocalPasswordCredential>().WithOne(credential => credential.User).HasForeignKey(credential => credential.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasMany(e => e.Roles).WithOne(r => r.User!).HasForeignKey(r => r.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasMany(e => e.Sessions).WithOne(s => s.User!).HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasMany(e => e.PersonalSuppliers).WithOne(s => s.Employee!).HasForeignKey(s => s.EmployeeId).OnDelete(DeleteBehavior.Cascade);
             entity.HasMany(e => e.PersonalRoutes).WithOne(r => r.Employee!).HasForeignKey(r => r.EmployeeId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ExternalIdentity>(entity =>
+        {
+            entity.ToTable("ExternalIdentities");
+            entity.HasIndex(identity => new { identity.ProviderId, identity.TenantId, identity.Subject }).IsUnique();
+            entity.HasIndex(identity => identity.UserId);
+        });
+        modelBuilder.Entity<LocalPasswordCredential>(entity =>
+        {
+            entity.ToTable("LocalPasswordCredentials");
+            entity.HasIndex(credential => credential.UserId).IsUnique();
+            entity.HasIndex(credential => credential.NormalizedUsername).IsUnique();
         });
 
         modelBuilder.Entity<Role>(entity =>
@@ -176,6 +193,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
             entity.ToTable("AuthorizationRequests");
             entity.HasIndex(e => e.AuthorizationCodeHash).IsUnique();
             entity.HasIndex(e => e.UserCodeHash).IsUnique();
+            entity.Property(e => e.ProviderId).HasDefaultValue("company");
             entity.Property(e => e.RowVersion).IsConcurrencyToken();
         });
 

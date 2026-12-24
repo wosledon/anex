@@ -9,6 +9,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to support provider selection and local-password sign-in (2026-12-24).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getLocale, translate } from './i18n'
@@ -21,6 +22,7 @@ type AuthContextValue = {
   ready: boolean
   loginDemo: (destination: 'admin' | 'employee') => void
   loginDevelopment: (subject: 'dev-platform-admin' | 'dev-employee') => Promise<void>
+  loginWithPassword: (username: string, password: string) => Promise<SessionUser>
   completeAuthorization: () => Promise<void>
   logout: () => Promise<void>
 }
@@ -109,7 +111,7 @@ function persistSession(user: SessionUser) {
   localStorage.setItem(SESSION_KEY, JSON.stringify(user))
 }
 
-export async function beginAuthorization() {
+export async function beginAuthorization(providerId?: string) {
   const verifier = base64UrlEncode(crypto.getRandomValues(new Uint8Array(48)))
   const state = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)))
   const nonce = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)))
@@ -127,6 +129,7 @@ export async function beginAuthorization() {
     codeChallengeMethod: 'S256',
     clientType: 'web',
     responseType: 'code',
+    ...(providerId ? { providerId } : {}),
   }
   const start = await apiRequest<AuthorizationStartResponse>('/api/v1/auth/authorize', {
     method: 'POST',
@@ -181,6 +184,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(next)
   }, [])
 
+  const loginWithPassword = useCallback(async (username: string, password: string) => {
+    const body: components['schemas']['PasswordLoginRequest'] = { username, password, deviceId: browserDeviceId() }
+    const token = await apiRequest<TokenResponse>('/api/v1/auth/password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    const next = await loadSessionUser(token)
+    persistSession(next)
+    setUser(next)
+    return next
+  }, [])
+
   const completeAuthorization = useCallback(async () => {
     const params = new URLSearchParams(window.location.search)
     const code = params.get('code')
@@ -226,8 +241,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo(
-    () => ({ user, ready, loginDemo, loginDevelopment, completeAuthorization, logout }),
-    [user, ready, loginDemo, loginDevelopment, completeAuthorization, logout],
+    () => ({ user, ready, loginDemo, loginDevelopment, loginWithPassword, completeAuthorization, logout }),
+    [user, ready, loginDemo, loginDevelopment, loginWithPassword, completeAuthorization, logout],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

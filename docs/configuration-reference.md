@@ -42,11 +42,14 @@ ASP.NET Core 默认按以下顺序加载配置，后加载的来源覆盖先加�
 | `ANEX_DATABASE_AUTO_MIGRATE` | `true` | 启动自动迁移 |
 | `ANEX_SEED_DEVELOPMENT_DATA` | `false` | Production 种子数据开关 |
 | `ANEX_AUTH_ISSUER` | `http://127.0.0.1:8080` | Token 签发方；必须与外部访问 Origin 一致 |
-| `ANEX_AUTH_AUTHORITY` | 空 | 企业 OIDC Authority |
+| `ANEX_AUTH_AUTHORITY` | 空 | 兼容旧版的单个企业 OIDC Authority |
 | `ANEX_CORS_ORIGIN` | `http://127.0.0.1:8080` | Gateway CORS Origin |
 | `ANEX_DEVELOPMENT_IDENTITIES_ENABLED` | `false` | Gateway Development 登录/Mock 总开关 |
-| `ANEX_AUTH_CLIENT_ID` | `anex-web` | OIDC Client ID；与前端和 IdP 注册一致 |
-| `ANEX_AUTH_CLIENT_SECRET` | 空 | OIDC Client Secret；部署秘密 |
+| `ANEX_AUTH_CLIENT_ID` | `anex-web` | 旧版 OIDC Client ID；多身份源请在 JSON 中分别配置 |
+| `ANEX_AUTH_CLIENT_SECRET` | 空 | 旧版 OIDC Client Secret；部署秘密 |
+| `ANEX_AUTH_PROVIDERS_JSON` | 空 | 身份源 JSON 数组；支持 OIDC、飞书、钉钉，含 Client Secret 时必须用 Secret 注入 |
+| `ANEX_AUTH_DEFAULT_PROVIDER_ID` | 空 | CLI/Desktop 未指定身份源时使用；仅配置一个身份源时自动选择 |
+| `ANEX_AUTH_LOCAL_PASSWORD_ENABLED` | `false` | 显式启用本地账号密码认证 |
 | `ANEX_OBSERVABILITY_ENABLED` | `false` | 外部 OTLP 导出总开关 |
 | `ANEX_OBSERVABILITY_OTLP_ENDPOINT` | 空 | OTLP Collector 地址 |
 | `ANEX_LOG_LEVEL` | `Information` | 默认日志级别 |
@@ -119,9 +122,20 @@ Host=db;Port=5432;Database=anex;Username=anex;Password=<deployment-secret>
 | 键 | 默认/示例 | 说明 |
 | --- | --- | --- |
 | `Auth:Issuer` | `http://localhost:5022` | Anex Token 签发方；必须与部署 Origin 一致 |
-| `Auth:Authority` | 空 | 企业 IdP HTTPS 地址；未配置时外部 OIDC 登录不可用 |
-| `Auth:ClientId` | `anex-employee` | 与 IdP 回调配置一致；Web 前端使用 `anex-web` |
-| `Auth:ClientSecret` | 空 | OIDC token exchange 使用；属于部署秘密 |
+| `Auth:Providers:{id}:Id` | 配置项 ID | 多身份源 ID；也可直接用 section 名作为 ID |
+| `Auth:Providers:{id}:Enabled` | `true` | 可临时禁用该身份源 |
+| `Auth:Providers:{id}:Kind` | 必填 | `Oidc`、`Feishu` 或 `DingTalk` |
+| `Auth:Providers:{id}:DisplayName` | 必填 | 登录页展示名称 |
+| `Auth:Providers:{id}:ClientId` | 必填 | 外部身份源应用 ID |
+| `Auth:Providers:{id}:ClientSecret` | OIDC 可空 | 飞书/钉钉必填；部署秘密，不能放入前端 |
+| `Auth:Providers:{id}:Authority` | OIDC 必填 | OIDC Discovery Authority；必须 HTTPS，开发回环地址可用 HTTP |
+| `Auth:Providers:{id}:Scopes` | 默认 scope | 以空格分隔的身份源授权范围 |
+| `Auth:ProvidersJson` | 空 | Compose 使用的身份源 JSON 数组；与 `Auth:Providers` 不可同时配置 |
+| `Auth:DefaultProviderId` | 空 | 多身份源下 CLI/Desktop 的默认项；必须匹配已启用 ID |
+| `Auth:LocalPasswordEnabled` | `false` | 显式启用后才允许管理员为既有用户设置本地密码 |
+| `Auth:Authority` | 空 | 兼容旧部署的单一 OIDC Authority；未配置新身份源时读取 |
+| `Auth:ClientId` | `anex-employee` | 旧版 OIDC Client ID；Web 前端使用 `anex-web` |
+| `Auth:ClientSecret` | 空 | 旧版 OIDC token exchange 秘密 |
 | `Auth:AccessTokenMinutes` | `15` | Access Token 有效期，代码限制 1～60 分钟 |
 | `Auth:RefreshTokenHours` | `8` | Refresh Token 有效期，代码限制 1～720 小时 |
 | `Auth:DevelopmentIdentitiesEnabled` | `false` | 开启 Development 登录和 `/mock/v1/*`；生产必须关闭 |
@@ -130,6 +144,35 @@ Host=db;Port=5432;Database=anex;Username=anex;Password=<deployment-secret>
 | `Auth:ClientCertificateMode` | `Optional` | Kestrel 客户端证书模式 |
 | `Auth:SigningCertificatePath` | 空 | PFX 签名证书路径；为空时使用临时签名密钥 |
 | `Auth:SigningCertificatePassword` | 空 | PFX 密码；部署秘密 |
+
+身份源可通过常规 `Auth:Providers` 配置节或 Compose 的 `Auth:ProvidersJson` 配置。多身份源示例（将秘密放在部署 Secret，不要提交真实值）：
+
+```json
+[
+  {
+    "id": "company",
+    "enabled": true,
+    "displayName": "Company SSO",
+    "kind": "Oidc",
+    "clientId": "anex-web",
+    "clientSecret": "",
+    "authority": "https://idp.corp.example",
+    "scopes": "openid profile email"
+  },
+  {
+    "id": "feishu",
+    "enabled": true,
+    "displayName": "飞书",
+    "kind": "Feishu",
+    "clientId": "app-id",
+    "clientSecret": "injected-from-deployment-secret",
+    "authority": null,
+    "scopes": "auth:user.id:read user_profile"
+  }
+]
+```
+
+OIDC Client Secret 可空（例如受 PKCE 保护的公开客户端）；飞书和钉钉 Client Secret 必填。本地密码登录默认关闭，管理员只能为已有用户设置密码；密码使用 PBKDF2-SHA256 和独立随机盐保存，至少 12 个字符，连续失败会临时锁定。当前尚无自助密码恢复或本地 MFA；不要在没有组织级密码恢复策略时启用本地密码。
 
 Web 客户端 ID 为 `anex-web` 时，Refresh Token 通过 `anex_refresh` HttpOnly Cookie 返回，JSON 中不回显 Refresh Token。Cookie 为 `SameSite=Strict`、`Path=/`，HTTPS 请求时标记 `Secure`。
 

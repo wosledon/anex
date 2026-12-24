@@ -11,8 +11,9 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to show configured identity providers and optional password sign-in (2026-12-24).
 
-import { useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
@@ -20,11 +21,16 @@ import Typography from '@mui/material/Typography'
 import Divider from '@mui/material/Divider'
 import { alpha, useTheme } from '@mui/material/styles'
 import { AppButton } from '../../components/ui/AppButton'
+import { AppTextField } from '../../components/ui/AppTextField'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { useAuth, beginAuthorization } from '../auth'
+import { ApiError, apiRequest } from '../api/client'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { tokens } from '../../theme/tokens'
 import { useI18n } from '../i18n'
+import type { components } from '../api-schema'
+
+type AuthProviderDiscovery = components['schemas']['AuthProviderDiscoveryResponse']
 
 function TraceNode({ kind, value }: { kind: string; value: string }) {
   const { t } = useI18n()
@@ -174,28 +180,74 @@ function TracePreview() {
 }
 
 export function LoginPage() {
-  const { user, loginDemo, loginDevelopment } = useAuth()
+  const { user, loginDemo, loginDevelopment, loginWithPassword } = useAuth()
   const { t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const theme = useTheme()
   const [loading, setLoading] = useState(false)
+  const [passwordLoading, setPasswordLoading] = useState(false)
+  const [authProviders, setAuthProviders] = useState<AuthProviderDiscovery | null>(null)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
   const [developmentLoading, setDevelopmentLoading] = useState<'admin' | 'employee' | null>(null)
   const { showSnackbar } = useSnackbar()
   const from = (location.state as { from?: string } | null)?.from
+
+  useEffect(() => {
+    if (import.meta.env.VITE_API_MODE !== 'live') return
+    let active = true
+    void apiRequest<AuthProviderDiscovery>('/api/v1/auth/providers')
+      .then((providers) => {
+        if (active) setAuthProviders(providers)
+      })
+      .catch((error: unknown) => {
+        if (active) showSnackbar(error instanceof Error ? error.message : t('Sign-in options could not be loaded.'), 'error')
+      })
+    return () => {
+      active = false
+    }
+  }, [showSnackbar, t])
 
   const enterDemo = (destination: 'admin' | 'employee') => {
     loginDemo(destination)
     navigate(from ?? (destination === 'admin' ? '/admin' : '/employee'), { replace: true })
   }
 
-  const signIn = async () => {
+  const signIn = async (providerId: string) => {
     setLoading(true)
     try {
-      await beginAuthorization()
+      await beginAuthorization(providerId)
     } catch (error) {
       setLoading(false)
-      showSnackbar(error instanceof Error ? error.message : t('Company sign-in could not start.'), 'error')
+      showSnackbar(error instanceof Error ? error.message : t('Sign-in could not start.'), 'error')
+    }
+  }
+
+  const signInWithPassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setPasswordLoading(true)
+    try {
+      const signedInUser = await loginWithPassword(username, password)
+      const defaultDestination =
+        signedInUser.roles.includes('employee') && !signedInUser.roles.includes('platform-admin') ? '/employee' : '/admin'
+      const fromAllowed =
+        from &&
+        (from.startsWith('/admin')
+          ? signedInUser.permissions.includes('admin:access')
+          : from.startsWith('/employee')
+            ? signedInUser.permissions.includes('employee:access')
+            : true)
+      navigate(fromAllowed ? from : defaultDestination, { replace: true })
+    } catch (error) {
+      const message = error instanceof ApiError && error.status === 401
+        ? t('The username or password is incorrect.')
+        : error instanceof Error
+          ? error.message
+          : t('The username or password is incorrect.')
+      showSnackbar(message, 'error')
+    } finally {
+      setPasswordLoading(false)
     }
   }
 
@@ -380,16 +432,75 @@ export function LoginPage() {
             {t('Sign in to Anex')}
           </Typography>
           <Typography color="text.secondary" sx={{ mt: 1.25 }}>
-            {t('Use your company identity. MFA and conditional access stay with your identity provider.')}
+            {t('Choose an enabled sign-in method. MFA and conditional access stay with your identity provider.')}
           </Typography>
           <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ my: 3 }}>
             {['model:invoke', 'workspace:report', 'telemetry:write', 'tool:report', 'mcp:report'].map((scope) => (
               <StatusChip key={scope} label={scope} tone="info" variant="outlined" />
             ))}
           </Stack>
-          <AppButton fullWidth size="large" variant="contained" loading={loading} onClick={() => void signIn()}>
-            {t('Continue with company SSO')}
-          </AppButton>
+          {authProviders?.providers.map((provider) => (
+            <AppButton
+              key={provider.id}
+              fullWidth
+              size="large"
+              variant={provider === authProviders.providers[0] ? 'contained' : 'outlined'}
+              loading={loading}
+              disabled={loading || passwordLoading}
+              onClick={() => void signIn(provider.id)}
+              sx={{ mb: 1 }}
+            >
+              {t('Continue with {provider}', { provider: provider.displayName })}
+            </AppButton>
+          ))}
+          {authProviders?.localPasswordEnabled ? (
+            <>
+              {authProviders.providers.length ? (
+                <Stack direction="row" spacing={1.5} alignItems="center" sx={{ my: 2.5 }}>
+                  <Divider sx={{ flexGrow: 1 }} />
+                  <Typography variant="caption" color="text.secondary">
+                    {t('Or sign in with an account')}
+                  </Typography>
+                  <Divider sx={{ flexGrow: 1 }} />
+                </Stack>
+              ) : null}
+              <Box component="form" onSubmit={(event) => void signInWithPassword(event)}>
+                <Stack spacing={1.5}>
+                  <AppTextField
+                    label={t('Email')}
+                    name="username"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    required
+                    fullWidth
+                    disabled={passwordLoading}
+                  />
+                  <AppTextField
+                    label={t('Password')}
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    required
+                    fullWidth
+                    disabled={passwordLoading}
+                  />
+                  <AppButton
+                    type="submit"
+                    fullWidth
+                    size="large"
+                    variant={authProviders.providers.length ? 'outlined' : 'contained'}
+                    loading={passwordLoading}
+                    disabled={loading}
+                  >
+                    {t('Sign in')}
+                  </AppButton>
+                </Stack>
+              </Box>
+            </>
+          ) : null}
           {import.meta.env.VITE_ENABLE_DEVELOPMENT_LOGIN === 'true' ? (
             <Stack spacing={1.25} sx={{ mt: 1.5 }}>
               <AppButton
@@ -432,24 +543,33 @@ export function LoginPage() {
               </AppButton>
             </Stack>
           ) : null}
-          <Stack direction="row" spacing={1.5} alignItems="center" sx={{ my: 3 }}>
-            <Divider sx={{ flexGrow: 1 }} />
-            <Typography variant="caption" color="text.secondary" sx={{ fontFamily: tokens.font.mono, fontSize: 11 }}>
-              {t('Local preview')}
+          {authProviders && authProviders.providers.length === 0 && !authProviders.localPasswordEnabled ? (
+            <Typography role="status" color="text.secondary" sx={{ mt: 2 }}>
+              {t('No sign-in method is configured. Ask your administrator to configure an identity provider.')}
             </Typography>
-            <Divider sx={{ flexGrow: 1 }} />
-          </Stack>
-          <Stack direction="column" spacing={1.25}>
-            <AppButton fullWidth variant="outlined" onClick={() => enterDemo('employee')}>
-              {t('Explore employee workspace')}
-            </AppButton>
-            <AppButton fullWidth variant="outlined" onClick={() => enterDemo('admin')}>
-              {t('Explore admin console')}
-            </AppButton>
-          </Stack>
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 2.5, display: 'block', lineHeight: 1.55 }}>
-            {t('Demo sessions use local mock data. Configure OIDC and live API variables to connect your deployment.')}
-          </Typography>
+          ) : null}
+          {import.meta.env.VITE_API_MODE !== 'live' ? (
+            <>
+              <Stack direction="row" spacing={1.5} alignItems="center" sx={{ my: 3 }}>
+                <Divider sx={{ flexGrow: 1 }} />
+                <Typography variant="caption" color="text.secondary" sx={{ fontFamily: tokens.font.mono, fontSize: 11 }}>
+                  {t('Local preview')}
+                </Typography>
+                <Divider sx={{ flexGrow: 1 }} />
+              </Stack>
+              <Stack direction="column" spacing={1.25}>
+                <AppButton fullWidth variant="outlined" onClick={() => enterDemo('employee')}>
+                  {t('Explore employee workspace')}
+                </AppButton>
+                <AppButton fullWidth variant="outlined" onClick={() => enterDemo('admin')}>
+                  {t('Explore admin console')}
+                </AppButton>
+              </Stack>
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 2.5, display: 'block', lineHeight: 1.55 }}>
+                {t('Demo sessions use local mock data. Configure authentication providers and live API variables for deployment sign-in.')}
+              </Typography>
+            </>
+          ) : null}
         </Box>
       </Box>
     </Box>

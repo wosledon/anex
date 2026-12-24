@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to allow selecting a configured authentication provider (2026-12-24).
 
 using System.Text.Json.Serialization;
 using Anex.Core.Primitives;
@@ -70,7 +71,8 @@ public sealed record AuthorizationRequest(
     [property: JsonPropertyName("deviceId")] string? DeviceId = null,
     [property: JsonPropertyName("clientType")] ClientType ClientType = ClientType.Web,
     [property: JsonPropertyName("loginHint")] string? LoginHint = null,
-    [property: JsonPropertyName("responseType")] string ResponseType = "code");
+    [property: JsonPropertyName("responseType")] string ResponseType = "code",
+    [property: JsonPropertyName("providerId")] string? ProviderId = null);
 
 public sealed record AuthorizationStartResponse(
     [property: JsonPropertyName("authorizationUrl")] string AuthorizationUrl,

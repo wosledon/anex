@@ -49,11 +49,27 @@ Gateway 必须以 Development、临时 SQLite 数据库和 `Auth:DevelopmentIden
 
 ### 员工
 
-1. 使用企业 OIDC/OAuth 2.0 授权码 + PKCE 或设备授权码。
-2. 企业 IdP 完成登录和 MFA。
-3. Anex 签发短期 Access Token，默认 15 分钟。
-4. Refresh Token 默认 8 小时，使用后轮转；重放会撤销会话。
+1. 从 Anex 公布的已启用认证方式中选择通用 OIDC/企业 SSO、飞书、钉钉；若部署方启用本地认证，也可使用用户名/密码。
+2. 外部身份源完成登录和 MFA（如适用）；本地认证仅在部署方显式启用后由 Anex 校验密码。
+3. Anex 将认证身份绑定到既有 Anex 用户，并按本地 RBAC 和组织数据建立设备会话。
+4. Anex 签发短期 Access Token，默认 15 分钟；Refresh Token 默认 8 小时，使用后轮转，重放会撤销会话。
 5. 调用 API 时发送 `Authorization: Bearer <access-token>`。
+
+外部身份源由部署配置启用；登录页只展示发现接口返回的身份源。OIDC 使用授权码与 PKCE，飞书/钉钉使用服务端适配器完成授权码兑换。多身份源登录接口如下：
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /api/v1/auth/providers` | 返回已启用身份源 ID、类型、名称及本地密码开关；不返回秘密或内部配置 |
+| `POST /api/v1/auth/authorize` | 以 `providerId` 选择身份源并创建一次性授权事务；不传时使用默认身份源（只配置一个时自动选择） |
+| `GET /oauth/authorize/callback` | 接收身份源回调并由服务端兑换授权码、验证身份及查找已绑定 Anex 用户 |
+| `POST /api/v1/auth/password` | 本地密码启用时校验既有用户凭据并建立 Web Cookie 会话；无效账号、密码使用统一错误 |
+| `GET /api/v1/admin/users/{userId}/auth/identities` | 查看用户已绑定的外部身份 |
+| `POST /api/v1/admin/users/{userId}/auth/identities`、`DELETE /api/v1/admin/users/{userId}/auth/identities/{identityId}` | 平台管理员绑定或解除外部身份；绑定使用身份源稳定 Subject 与可选租户 ID，不按邮箱自动合并 |
+| `GET /api/v1/admin/users/{userId}/auth/local-password`、`PUT /api/v1/admin/users/{userId}/auth/local-password` | 平台管理员查看本地密码状态或为既有用户设置/重置密码；密码值不会回显 |
+
+本地密码默认关闭，只允许管理员为已有用户设置。当前没有自助找回/重置渠道，也没有本地 MFA；部署启用前应确认其密码策略和恢复流程满足组织要求。
+
+外部身份绑定与本地密码管理接口只允许平台管理员调用，并使用统一 Problem Details、TraceId 和审计日志。身份源配置通过部署配置管理；Client Secret 等秘密不由 API 回显。
 
 ### Web Cookie 会话
 

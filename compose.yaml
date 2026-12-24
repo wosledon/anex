@@ -39,6 +39,9 @@ services:
       Auth__Authority: ${ANEX_AUTH_AUTHORITY:-}
       Auth__ClientId: ${ANEX_AUTH_CLIENT_ID:-anex-web}
       Auth__ClientSecret: ${ANEX_AUTH_CLIENT_SECRET:-}
+      Auth__ProvidersJson: ${ANEX_AUTH_PROVIDERS_JSON:-}
+      Auth__DefaultProviderId: ${ANEX_AUTH_DEFAULT_PROVIDER_ID:-}
+      Auth__LocalPasswordEnabled: ${ANEX_AUTH_LOCAL_PASSWORD_ENABLED:-false}
       Auth__DevelopmentIdentitiesEnabled: ${ANEX_DEVELOPMENT_IDENTITIES_ENABLED:-false}
       Auth__AllowedRedirectUris__0: ${ANEX_AUTH_REDIRECT_URI:-http://127.0.0.1:8080/auth/callback}
       Cors__AllowedOrigins__0: ${ANEX_CORS_ORIGIN:-http://127.0.0.1:8080}

@@ -11,6 +11,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified to retain the selected identity provider and verified authentication context (2026-12-24).
+// Modified to persist authentication time for the issued session (2026-12-24).
+
 namespace Anex.Domain.Iam;
 
 public sealed class Device : AggregateRoot
@@ -271,7 +274,7 @@ public sealed class AuthorizationRequest : AggregateRoot
 {
     public AuthorizationRequest(Guid id, string clientId, string? deviceId, string redirectUri,
         string codeChallenge, string codeChallengeMethod, string scopes, DateTimeOffset expiresAt,
-        string protectedCodeVerifier, string nonce, bool deviceFlow = false)
+        string protectedCodeVerifier, string nonce, bool deviceFlow = false, string providerId = "company")
         : base(id)
     {
         ClientId = clientId;
@@ -284,6 +287,7 @@ public sealed class AuthorizationRequest : AggregateRoot
         Nonce = nonce;
         ExpiresAt = expiresAt;
         DeviceFlow = deviceFlow;
+        ProviderId = string.IsNullOrWhiteSpace(providerId) ? "company" : providerId.Trim();
         CreatedAt = DateTimeOffset.UtcNow;
         Status = EntityStatus.Enabled;
     }
@@ -309,6 +313,9 @@ public sealed class AuthorizationRequest : AggregateRoot
     public DateTimeOffset ExpiresAt { get; private set; }
     public EntityStatus Status { get; private set; }
     public bool DeviceFlow { get; private set; }
+    public string ProviderId { get; private set; } = "company";
+    public string? AuthenticationMethods { get; private set; }
+    public DateTimeOffset? AuthenticationTime { get; private set; }
     public uint RowVersion { get; private set; }
 
     public void AttachState(string stateHash)
@@ -332,7 +339,8 @@ public sealed class AuthorizationRequest : AggregateRoot
     }
 
     public void Approve(Guid userId, string authorizationCodeHash, string? userCodeHash,
-        string? stateHash, string? nonceHash, DateTimeOffset now)
+        string? stateHash, string? nonceHash, DateTimeOffset now,
+        IReadOnlyCollection<string>? authenticationMethods = null, DateTimeOffset? authenticationTime = null)
     {
         if (Status != EntityStatus.Enabled || now >= ExpiresAt)
         {
@@ -344,6 +352,10 @@ public sealed class AuthorizationRequest : AggregateRoot
         UserCodeHash = userCodeHash;
         StateHash = stateHash;
         NonceHash = nonceHash;
+        AuthenticationMethods = authenticationMethods is { Count: > 0 }
+            ? string.Join(',', authenticationMethods)
+            : "oidc";
+        AuthenticationTime = authenticationTime ?? now;
     }
 
     public void Complete(DateTimeOffset now)

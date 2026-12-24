@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to register the external identity provider client (2026-12-24).
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -83,7 +84,7 @@ builder.Services.AddScoped<IPermissionContextAccessor, PermissionContextAccessor
 builder.Services.AddSingleton<ITraceContextAccessor, HttpTraceContextAccessor>();
 builder.Services.AddScoped<IEmployeeTokenIssuer, EmployeeTokenIssuer>();
 builder.Services.AddScoped<IWorkloadTokenIssuer, WorkloadTokenIssuer>();
-builder.Services.AddScoped<IOidcClient, OidcClient>();
+builder.Services.AddScoped<IExternalIdentityClient, OidcClient>();
 builder.Services.AddScoped<IWorkloadAuthenticator, ClientCertificateWorkloadAuthenticator>();
 builder.Services.AddScoped<IRealtimePublisher, SignalRRealtimePublisher>();
 builder.Services.AddHttpContextAccessor();
