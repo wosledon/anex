@@ -9,15 +9,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified to assert that mock mode hides external identity providers (2026-12-24).
 
 import { test, expect } from '@playwright/test'
 import { mockApi } from './fixtures'
 
-test('company sign-in page exposes SSO and scoped demo entry points', async ({ page }) => {
+test('mock sign-in page exposes demo entry points without external providers', async ({ page }) => {
   await mockApi(page)
   await page.goto('/login')
   await expect(page.getByRole('heading', { name: 'Sign in to Anex' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Continue with company SSO' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Explore employee workspace' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Explore admin console' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Continue with company SSO' })).toHaveCount(0)
   await expect(page.getByText('model:invoke')).toBeVisible()
   await expect(page.getByText('mcp:report')).toBeVisible()
 })

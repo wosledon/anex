@@ -11,9 +11,9 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation, type MemoryRouterProps } from 'react-router-dom'
 import { SnackbarProvider } from '../../components/ui/SnackbarProvider'
-import { apiRequest } from '../api/client'
+import { ApiError, apiRequest } from '../api/client'
 import { AuthProvider } from '../auth'
 import { LocaleProvider } from '../i18n'
 import { LoginPage } from './LoginPage'
@@ -23,13 +23,24 @@ vi.mock('../api/client', async (importOriginal) => {
   return { ...actual, apiRequest: vi.fn() }
 })
 
-function renderLogin() {
+let passwordLoginError: unknown = null
+let providerDiscovery = {
+  providers: [{ id: 'feishu', displayName: 'Feishu', kind: 'Feishu' }],
+  localPasswordEnabled: true,
+}
+
+function CurrentPath() {
+  return <span data-testid="current-path">{useLocation().pathname}</span>
+}
+
+function renderLogin(initialEntries: MemoryRouterProps['initialEntries'] = ['/login']) {
   return render(
     <LocaleProvider>
       <SnackbarProvider>
         <AuthProvider>
-          <MemoryRouter>
+          <MemoryRouter initialEntries={initialEntries}>
             <LoginPage />
+            <CurrentPath />
           </MemoryRouter>
         </AuthProvider>
       </SnackbarProvider>
@@ -42,15 +53,18 @@ describe('live login options', () => {
     localStorage.clear()
     sessionStorage.clear()
     vi.clearAllMocks()
+    passwordLoginError = null
+    providerDiscovery = {
+      providers: [{ id: 'feishu', displayName: 'Feishu', kind: 'Feishu' }],
+      localPasswordEnabled: true,
+    }
     vi.stubEnv('VITE_API_MODE', 'live')
     vi.mocked(apiRequest).mockImplementation(async (path) => {
       if (path === '/api/v1/auth/providers') {
-        return {
-          providers: [{ id: 'feishu', displayName: 'Feishu', kind: 'Feishu' }],
-          localPasswordEnabled: true,
-        } as never
+        return providerDiscovery as never
       }
       if (path === '/api/v1/auth/password') {
+        if (passwordLoginError) throw passwordLoginError
         return { access_token: 'access-token', token_type: 'Bearer', expires_in: 900 } as never
       }
       if (path === '/oauth/userinfo') {
@@ -91,8 +105,89 @@ describe('live login options', () => {
     await waitFor(() => expect(authorization).toHaveBeenCalledWith('feishu'))
   })
 
-  it('completes local password login through the shared session flow', async () => {
+  it('explains when no live sign-in method is configured', async () => {
+    providerDiscovery = { providers: [], localPasswordEnabled: false }
     renderLogin()
+
+    expect(await screen.findByRole('status')).toHaveTextContent('No sign-in method is configured')
+    expect(screen.queryByLabelText(/Email|邮箱/)).not.toBeInTheDocument()
+  })
+
+  it('reports provider discovery failures', async () => {
+    vi.mocked(apiRequest).mockRejectedValueOnce(new Error('Provider options are unavailable.'))
+    renderLogin()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Provider options are unavailable.')
+  })
+
+  it('offers a local password form when no external provider is configured', async () => {
+    providerDiscovery = { providers: [], localPasswordEnabled: true }
+    renderLogin()
+
+    expect(await screen.findByLabelText(/Email|邮箱/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Sign in|登录/ })).toHaveAttribute('type', 'submit')
+    expect(screen.queryByText('Or sign in with an account')).not.toBeInTheDocument()
+  })
+
+  it('renders additional identity providers as secondary options', async () => {
+    providerDiscovery = {
+      providers: [
+        { id: 'company', displayName: 'Company SSO', kind: 'Oidc' },
+        { id: 'feishu', displayName: 'Feishu', kind: 'Feishu' },
+      ],
+      localPasswordEnabled: false,
+    }
+    const authorization = vi.spyOn(await import('../auth'), 'beginAuthorization').mockResolvedValue()
+    renderLogin()
+
+    const additionalProvider = await screen.findByRole('button', { name: 'Continue with Feishu' })
+    expect(additionalProvider.className).toContain('MuiButton-outlined')
+    fireEvent.click(additionalProvider)
+    await waitFor(() => expect(authorization).toHaveBeenCalledWith('feishu'))
+  })
+
+  it('shows demo shortcuts only in mock mode', async () => {
+    vi.stubEnv('VITE_API_MODE', 'mock')
+    renderLogin()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Explore employee workspace' }))
+
+    expect(JSON.parse(localStorage.getItem('anex.session') ?? '{}').roles).toContain('employee')
+  })
+
+  it('shows a generic message when local credentials are rejected', async () => {
+    passwordLoginError = new ApiError('invalid credentials', 401)
+    renderLogin()
+
+    fireEvent.change(await screen.findByLabelText(/Email|邮箱/), { target: { value: 'employee@example.com' } })
+    fireEvent.change(screen.getByLabelText(/Sign-in password|密码/), { target: { value: 'wrong-password' } })
+    fireEvent.click(screen.getByRole('button', { name: /Sign in|登录/ }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The sign-in details are incorrect.')
+  })
+
+  it('surfaces unexpected local sign-in errors', async () => {
+    passwordLoginError = new Error('The authentication service is unavailable.')
+    renderLogin()
+
+    fireEvent.change(await screen.findByLabelText(/Email|邮箱/), { target: { value: 'employee@example.com' } })
+    fireEvent.change(screen.getByLabelText(/Sign-in password|密码/), { target: { value: 'correct-password' } })
+    fireEvent.click(screen.getByRole('button', { name: /Sign in|登录/ }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The authentication service is unavailable.')
+  })
+
+  it('surfaces an identity-provider authorization error', async () => {
+    vi.spyOn(await import('../auth'), 'beginAuthorization').mockRejectedValue(new Error('Provider unavailable.'))
+    renderLogin()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue with Feishu' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Provider unavailable.')
+  })
+
+  it('completes local password login through the shared session flow', async () => {
+    renderLogin([{ pathname: '/login', state: { from: '/employee/models' } }])
     const email = await screen.findByLabelText(/Email|邮箱/)
     const password = screen.getByLabelText(/Sign-in password|密码/)
 
@@ -101,9 +196,29 @@ describe('live login options', () => {
     fireEvent.click(screen.getByRole('button', { name: /Sign in|登录/ }))
 
     await waitFor(() => expect(localStorage.getItem('anex.session')).not.toBeNull())
+    await waitFor(() => expect(screen.getByTestId('current-path')).toHaveTextContent('/employee/models'))
     expect(apiRequest).toHaveBeenCalledWith(
       '/api/v1/auth/password',
       expect.objectContaining({ method: 'POST' }),
     )
+  })
+
+  it('redirects existing employees away from routes outside their permissions', async () => {
+    vi.stubEnv('VITE_API_MODE', 'mock')
+    localStorage.setItem(
+      'anex.session',
+      JSON.stringify({
+        id: 'employee-1',
+        name: 'Test Employee',
+        email: 'employee@example.com',
+        organization: 'org-1',
+        roles: ['employee'],
+        permissions: ['employee:access'],
+        scopes: [],
+      }),
+    )
+    renderLogin([{ pathname: '/login', state: { from: '/admin/models' } }])
+
+    await waitFor(() => expect(screen.getByTestId('current-path')).toHaveTextContent('/employee'))
   })
 })
