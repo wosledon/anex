@@ -189,9 +189,9 @@ const zh: Record<string, string> = {
   'Continue with company SSO': '使用公司单点登录',
   'Or sign in with an account': '或使用账号登录',
   Email: '邮箱',
-  Password: '密码',
+  'Sign-in password': '密码',
   'Sign in': '登录',
-  'The username or password is incorrect.': '账号或密码错误。',
+  'The sign-in details are incorrect.': '账号或密码错误。',
   'Sign-in options could not be loaded.': '无法加载登录方式。',
   'Sign-in could not start.': '无法开始登录。',
   'No sign-in method is configured. Ask your administrator to configure an identity provider.':

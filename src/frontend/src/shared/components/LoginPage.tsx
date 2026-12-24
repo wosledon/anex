@@ -241,10 +241,10 @@ export function LoginPage() {
       navigate(fromAllowed ? from : defaultDestination, { replace: true })
     } catch (error) {
       const message = error instanceof ApiError && error.status === 401
-        ? t('The username or password is incorrect.')
+        ? t('The sign-in details are incorrect.')
         : error instanceof Error
           ? error.message
-          : t('The username or password is incorrect.')
+          : t('The sign-in details are incorrect.')
       showSnackbar(message, 'error')
     } finally {
       setPasswordLoading(false)
@@ -477,7 +477,7 @@ export function LoginPage() {
                     disabled={passwordLoading}
                   />
                   <AppTextField
-                    label={t('Password')}
+                    label={t('Sign-in password')}
                     name="password"
                     type="password"
                     autoComplete="current-password"

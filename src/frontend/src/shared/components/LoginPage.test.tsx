@@ -84,7 +84,7 @@ describe('live login options', () => {
 
     await screen.findByRole('button', { name: 'Continue with Feishu' })
     expect(screen.getByLabelText(/Email|邮箱/)).toBeInTheDocument()
-    expect(screen.getByLabelText(/Password|密码/)).toHaveAttribute('type', 'password')
+    expect(screen.getByLabelText(/Sign-in password|密码/)).toHaveAttribute('type', 'password')
     expect(screen.queryByRole('button', { name: 'Explore employee workspace' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Continue with Feishu' }))
@@ -94,7 +94,7 @@ describe('live login options', () => {
   it('completes local password login through the shared session flow', async () => {
     renderLogin()
     const email = await screen.findByLabelText(/Email|邮箱/)
-    const password = screen.getByLabelText(/Password|密码/)
+    const password = screen.getByLabelText(/Sign-in password|密码/)
 
     fireEvent.change(email, { target: { value: 'employee@example.com' } })
     fireEvent.change(password, { target: { value: 'correct-password' } })
