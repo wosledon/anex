@@ -13,12 +13,14 @@
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
+// Modified to cover multi-provider linking and local-password authentication (2026-12-24).
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Anex.Application.Common;
 using Anex.Application.Gateway;
+using Anex.Application.Iam;
 using Anex.Contracts.Auth;
 using Anex.Contracts.Catalog;
 using Anex.Contracts.Common;
@@ -51,6 +53,124 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.Equal(HttpStatusCode.OK, openApi.StatusCode);
         var document = await openApi.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(document.GetProperty("paths").EnumerateObject().Count() > 100);
+    }
+
+    [Fact]
+    public async Task LocalPasswordLoginAndExternalIdentityBindingRequireConfigurationAndAdmin()
+    {
+        using var factory = new GatewayFactory
+        {
+            LocalPasswordEnabled = true,
+            ConfigureOidcProvider = true
+        };
+        using var client = factory.CreateClient();
+        var providers = await client.GetFromJsonAsync<AuthProviderDiscoveryResponse>("/api/v1/auth/providers",
+            ContractJson.DefaultOptions);
+        Assert.True(providers!.LocalPasswordEnabled);
+        Assert.Equal("corp-sso", Assert.Single(providers.Providers).Id);
+
+        var admin = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var employee = unitOfWork.Repository<User>().Query().Single(user => user.Subject == "dev-employee");
+        var adminUser = unitOfWork.Repository<User>().Query().Single(user => user.Subject == "dev-platform-admin");
+        using (var employeeClient = factory.CreateClient())
+        {
+            var employeeLogin = await LoginAsync(employeeClient, "dev-employee");
+            employeeClient.DefaultRequestHeaders.Authorization = new("Bearer", employeeLogin.AccessToken);
+            using var forbiddenLink = await employeeClient.PostAsJsonAsync(
+                $"/api/v1/admin/users/{adminUser.Id}/auth/identities",
+                new LinkExternalIdentityRequest("corp-sso", "subject-admin", "tenant-123"));
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenLink.StatusCode);
+        }
+
+        using var setPassword = await client.PutAsJsonAsync(
+            $"/api/v1/admin/users/{employee.Id}/auth/local-password",
+            new SetLocalPasswordRequest("a-secure-password"));
+        Assert.Equal(HttpStatusCode.OK, setPassword.StatusCode);
+        var passwordStatus = await setPassword.Content.ReadFromJsonAsync<LocalPasswordStatus>(ContractJson.DefaultOptions);
+        Assert.Equal("EMPLOYEE@ANEX.INVALID", passwordStatus!.Username);
+
+        using var link = await client.PostAsJsonAsync(
+            $"/api/v1/admin/users/{employee.Id}/auth/identities",
+            new LinkExternalIdentityRequest("corp-sso", "subject-123", "tenant-123"));
+        Assert.Equal(HttpStatusCode.Created, link.StatusCode);
+        var linked = await link.Content.ReadFromJsonAsync<ExternalIdentitySummary>(ContractJson.DefaultOptions);
+        Assert.Equal("subject-123", linked!.Subject);
+
+        using var duplicate = await client.PostAsJsonAsync(
+            $"/api/v1/admin/users/{employee.Id}/auth/identities",
+            new LinkExternalIdentityRequest("corp-sso", "subject-123", "tenant-123"));
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = null;
+        using var passwordLogin = await client.PostAsJsonAsync("/api/v1/auth/password",
+            new PasswordLoginRequest("employee@anex.invalid", "a-secure-password"));
+        Assert.Equal(HttpStatusCode.OK, passwordLogin.StatusCode);
+        Assert.True(passwordLogin.Headers.Contains("Set-Cookie"));
+        var token = await passwordLogin.Content.ReadFromJsonAsync<TokenResponse>(ContractJson.DefaultOptions);
+        Assert.False(string.IsNullOrWhiteSpace(token!.AccessToken));
+        Assert.Null(token.RefreshToken);
+
+        using var wrongPassword = await client.PostAsJsonAsync("/api/v1/auth/password",
+            new PasswordLoginRequest("employee@anex.invalid", "incorrect-password"));
+        Assert.Equal(HttpStatusCode.Unauthorized, wrongPassword.StatusCode);
+    }
+
+    [Fact]
+    public async Task LocalPasswordSignInIsDisabledByDefault()
+    {
+        using var client = _factory.CreateClient();
+        var providers = await client.GetFromJsonAsync<AuthProviderDiscoveryResponse>("/api/v1/auth/providers",
+            ContractJson.DefaultOptions);
+        Assert.False(providers!.LocalPasswordEnabled);
+
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/password",
+            new PasswordLoginRequest("employee@anex.invalid", "a-secure-password"));
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ExternalIdentityMustBeExplicitlyLinkedEvenWhenEmailMatches()
+    {
+        using var factory = new GatewayFactory { ConfigureOidcProvider = true };
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var admin = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
+
+        var request = new Anex.Contracts.Auth.AuthorizationRequest("test-client", "http://127.0.0.1:5173/auth/callback",
+            "openid profile model:invoke offline_access", "ignored-state", "ignored-nonce",
+            "ignored-challenge", "S256", "device", ClientType.Web, ProviderId: "corp-sso");
+        using var startResponse = await client.PostAsJsonAsync("/api/v1/auth/authorize", request);
+        Assert.Equal(HttpStatusCode.OK, startResponse.StatusCode);
+        var start = await startResponse.Content.ReadFromJsonAsync<AuthorizationStartResponse>();
+
+        using var unlinked = await client.GetAsync(
+            $"/oauth/authorize/callback?code=provider-code&state={Uri.EscapeDataString(start!.State)}");
+        Assert.Equal(HttpStatusCode.Forbidden, unlinked.StatusCode);
+
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var employee = unitOfWork.Repository<User>().Query().Single(user => user.Subject == "dev-employee");
+        using var link = await client.PostAsJsonAsync(
+            $"/api/v1/admin/users/{employee.Id}/auth/identities",
+            new LinkExternalIdentityRequest("corp-sso", "external-subject", "external-tenant"));
+        Assert.Equal(HttpStatusCode.Created, link.StatusCode);
+
+        using var callback = await client.GetAsync(
+            $"/oauth/authorize/callback?code=provider-code&state={Uri.EscapeDataString(start.State)}");
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        var callbackParameters = QueryHelpers.ParseQuery(callback.Headers.Location!.Query);
+        var authorizationCode = callbackParameters["code"].ToString();
+        using var tokenResponse = await client.PostAsJsonAsync("/api/v1/auth/token",
+            new TokenRequest("authorization_code", authorizationCode, request.RedirectUri, request.ClientId,
+                start.CodeVerifier));
+        Assert.Equal(HttpStatusCode.OK, tokenResponse.StatusCode);
+        var tokens = await tokenResponse.Content.ReadFromJsonAsync<TokenResponse>();
+        var claims = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(tokens!.AccessToken).Claims;
+        Assert.Equal(FakeExternalIdentityClient.AuthenticationTime.ToUnixTimeSeconds().ToString(),
+            claims.Single(claim => claim.Type == "auth_time").Value);
     }
 
     [Fact]
@@ -465,6 +585,9 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
     private readonly string _keys;
     private readonly SqliteConnection _keepAlive;
 
+    public bool LocalPasswordEnabled { get; init; }
+    public bool ConfigureOidcProvider { get; init; }
+
     public GatewayFactory()
     {
         Directory.CreateDirectory(_directory);
@@ -483,6 +606,7 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
             .UseSetting("Database:AutoMigrate", "true")
             .UseSetting("Database:SeedDevelopmentData", "true")
             .UseSetting("Auth:DevelopmentIdentitiesEnabled", "true")
+            .UseSetting("Auth:LocalPasswordEnabled", LocalPasswordEnabled.ToString())
             .UseSetting("Auth:Issuer", "http://localhost")
             .UseSetting("Auth:Authority", string.Empty)
             .UseSetting("Security:KeysDirectory", _keys)
@@ -492,12 +616,23 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
             .UseSetting("Observability:Enabled", "false")
             .UseSetting("Cors:AllowedOrigins:0", "http://localhost:5173")
             .UseSetting("Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command", "Warning");
+        if (ConfigureOidcProvider)
+        {
+            builder.UseSetting("Auth:ProvidersJson",
+                """[{"id":"corp-sso","displayName":"Corporate SSO","kind":"Oidc","clientId":"test-client","clientSecret":"","authority":"https://identity.example"}]""");
+        }
+
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IUpstreamTransport>();
             services.RemoveAll<IAuxiliaryUpstreamTransport>();
             services.AddSingleton<IUpstreamTransport, FakeUpstreamTransport>();
             services.AddSingleton<IAuxiliaryUpstreamTransport, FakeAuxiliaryUpstreamTransport>();
+            if (ConfigureOidcProvider)
+            {
+                services.RemoveAll<IExternalIdentityClient>();
+                services.AddSingleton<IExternalIdentityClient, FakeExternalIdentityClient>();
+            }
         });
     }
 
@@ -513,6 +648,19 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
             if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
         }
     }
+}
+
+internal sealed class FakeExternalIdentityClient : IExternalIdentityClient
+{
+    public static DateTimeOffset AuthenticationTime { get; } = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
+
+    public string BuildAuthorizationUrl(ExternalIdentityProvider provider, Uri callbackUri, string codeChallenge,
+        string state, string nonce, string scopes, string? loginHint) => "https://identity.example/authorize";
+
+    public Task<ExternalIdentityResult> ExchangeCodeAsync(ExternalIdentityProvider provider, string code,
+        Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ExternalIdentityResult("external-subject", "external-tenant", "Development Employee",
+            "employee@anex.invalid", ["pwd", "mfa"], AuthenticationTime));
 }
 
 internal sealed class FakeUpstreamTransport : IUpstreamTransport

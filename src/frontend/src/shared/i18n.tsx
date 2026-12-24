@@ -11,6 +11,7 @@
 // limitations under the License.
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to translate authentication provider and password sign-in copy (2026-12-24).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhExtra } from './zh-extra'
@@ -180,11 +181,21 @@ const zh: Record<string, string> = {
   'One signal desk for enterprise AI.': '一个统一的企业 AI 信号台。',
   'Trace every request, govern every route and keep personal workspaces private.':
     '追踪每次请求，治理每条路由，并保护个人工作区隐私。',
-  'Use your company identity. MFA and conditional access stay with your identity provider.':
-    '使用公司身份登录。MFA 和条件访问由身份提供商负责。',
-  'Demo sessions use local mock data. Configure OIDC and live API variables to connect your deployment.':
-    '演示会话使用本地模拟数据。配置 OIDC 和实时 API 变量即可连接部署。',
+  'Choose an enabled sign-in method. MFA and conditional access stay with your identity provider.':
+    '选择已启用的登录方式。MFA 和条件访问由身份提供商负责。',
+  'Demo sessions use local mock data. Configure authentication providers and live API variables for deployment sign-in.':
+    '演示会话使用本地模拟数据。部署登录前请配置认证身份源和实时 API。',
+  'Continue with {provider}': '使用 {provider} 登录',
   'Continue with company SSO': '使用公司单点登录',
+  'Or sign in with an account': '或使用账号登录',
+  Email: '邮箱',
+  'Sign-in password': '密码',
+  'Sign in': '登录',
+  'The sign-in details are incorrect.': '账号或密码错误。',
+  'Sign-in options could not be loaded.': '无法加载登录方式。',
+  'Sign-in could not start.': '无法开始登录。',
+  'No sign-in method is configured. Ask your administrator to configure an identity provider.':
+    '尚未配置登录方式，请联系管理员配置身份提供商。',
   'Development admin sign-in': '开发管理员登录',
   'Development employee sign-in': '开发员工登录',
   'Explore employee workspace': '预览员工工作区',

@@ -25,7 +25,7 @@ Anex 第一阶段采用 **模块化单体 + 双数据库 Provider** 架构，先
 - 管理端：运行总览、调用分析、供应商与模型、路由 DAG、组织与用户、权限与访问控制、登录设备、智能体资产、智能体资源管理、成本与预算、配额与限流、安全与合规、告警中心、审计日志、开发者门户、系统设置和配置发布。
 - 员工端：概览、模型中心、个人路由 DAG、供应商配置、使用记录、配额与费用、登录设备、接入与帮助。
 - 模型网关：OpenAI 兼容、OpenAI Responses、Anthropic Messages、Embeddings、流式响应、路由、重试、熔断、降级和计量。
-- 员工授权：公司 OIDC/SSO、MFA 由企业 IdP 完成、短期 Access Token、Refresh Token 轮转、设备会话和工作负载身份。
+- 员工授权：可配置多个 OIDC/企业 SSO、飞书/钉钉等身份源；可选启用本地用户名/密码；统一签发短期 Access Token、Refresh Token 轮转和设备会话。
 - Anex CLI：提供 `anex login`、`anex token --print`、`anex connect copilot`、`anex connect zcode`、`anex status` 等命令，并内置本地连接器代理。
 - Anex Desktop：使用 Avalonia 11 + Material.Avalonia 提供跨平台桌面入口，覆盖登录、状态、Token 复制、客户端配置和本地连接器管理。
 - 数据存储：SQLite 开发数据库，后续切换 PostgreSQL。
@@ -267,7 +267,7 @@ Anex/
 
 | 模块 | 主要职责 |
 | --- | --- |
-| Authentication | OIDC 登录、令牌签发、轮转、撤销、设备会话、工作负载身份 |
+| Authentication | OIDC/第三方身份提供方适配、可选本地密码认证、身份绑定、令牌签发/轮转/撤销、设备会话、工作负载身份 |
 | Identity | 组织树、用户、角色、权限、数据范围、组织同步和迁移 |
 | Suppliers | 企业供应商、多凭据、Endpoint、区域、健康检查和变更通知 |
 | Models | 模型映射、别名、版本、能力、价格、上下架和 models.dev 同步 |
@@ -331,7 +331,7 @@ CLI 面向熟练用户；桌面端面向不习惯命令行的员工。
 
 | 命令 | 作用 |
 | --- | --- |
-| `anex login` | 使用授权码 + PKCE 或设备码完成公司 SSO / MFA 登录 |
+| `anex login` | 使用授权码 + PKCE 或设备码，通过部署启用的身份源完成登录 |
 | `anex logout` | 撤销当前设备会话和刷新凭证 |
 | `anex status` | 显示当前账号、组织、设备、Token 到期时间和连接状态 |
 | `anex token --print` | 输出短期 Bearer Token，供 Copilot CLI 凭据命令捕获 |
@@ -373,7 +373,7 @@ CLI 面向熟练用户；桌面端面向不习惯命令行的员工。
 
 **第一阶段功能：**
 
-- 公司 SSO / MFA 登录和退出。
+- 通过部署启用的身份源登录和退出；外部 MFA 由身份提供方完成。
 - 当前账号、组织、设备和 Token 状态。
 - 一键复制当前短期 Token。
 - 配置 Copilot CLI、ZCode 和 IDE 插件接入。
@@ -422,8 +422,9 @@ Anex.Desktop/
 
 - `/admin/*`：侧栏管理布局，面向平台管理员、组织管理员、节点管理员和安全人员。
 - `/employee/*`：员工工作台布局，只展示本人数据和公司只读信息。
-- `/login`：公司统一身份登录入口。
-- `/auth/callback`：OIDC 回调。
+- `/login`：统一登录入口，根据部署配置展示可用身份源和（可选）本地账号认证。
+- `/auth/callback/:provider`：外部身份源回调；OIDC 可使用统一回调别名。
+- 登录页只展示已启用的身份源；本地账号密码认证仅在部署方显式启用时显示。
 
 优点：
 
@@ -621,18 +622,18 @@ sequenceDiagram
 
 ### 8.1 员工登录
 
-1. 员工在 React 登录页或客户端发起 OIDC 授权码 + PKCE。
-2. Anex 跳转企业 IdP，IdP 完成公司登录和 MFA。
-3. IdP 返回身份信息，Anex 校验并建立设备会话。
-4. Anex 签发绑定 `employee_id`、`org_node_id`、`session_id`、`device_id`、`client_id`、`scope` 的短期 JWT。
-5. Access Token 默认 15 分钟，Refresh Token 默认 8 小时且每次使用后轮转。
-6. 客户端将凭证保存到系统密钥链或凭据管理器。
+1. 登录页从 Anex 获取已启用的认证方式，可选择通用 OIDC/企业 SSO、飞书、钉钉；本地用户名/密码仅在显式开启后展示。
+2. 外部身份源通过 OIDC/OAuth 适配器完成认证；本地认证在服务端校验已邀请用户的密码哈希和登录策略。
+3. Anex 验证外部身份唯一标识并绑定现有 Anex 用户；拒绝未经确认的邮箱自动合并和歧义匹配。
+4. Anex 根据本地用户、HR 组织同步和 RBAC 建立设备会话；外部 IdP Token 不透传给 Anex 客户端。
+5. Anex 签发绑定 `employee_id`、`org_node_id`、`session_id`、`device_id`、`client_id`、`scope` 的短期 JWT。
+6. Access Token 默认 15 分钟，Refresh Token 默认 8 小时且每次使用后轮转；客户端将凭证保存到系统密钥链或凭据管理器。
 
 ### 8.2 管理端登录
 
-- 管理端复用公司 OIDC/SSO 和同一设备会话体系。
+- 管理端复用已启用的身份源和同一设备会话体系；高权限角色可按组织策略要求企业 IdP MFA 或本地 MFA。
 - 登录后根据角色、组织和数据范围加载菜单与 API 权限。
-- 管理端不另行维护账号密码。
+- 本地用户名/密码不是管理端专属账号体系；它是可选部署级认证方式，仅能认证已创建/邀请的 Anex 用户，授权仍由 Anex RBAC 决定。
 
 ### 8.3 服务间调用
 
@@ -1122,7 +1123,7 @@ SQLite (单文件)
 | 前端应用 | 单 React 应用、双布局 | 共用组件和权限体系，同时隔离管理端与员工端 |
 | DAG | 自研 SVG 组件 | 可控、可测试、与 MUI 风格一致 |
 | 数据库 | SQLite 优先，PostgreSQL 为目标 | 降低本地开发成本，保持 Provider 抽象便于切换 |
-| 认证 | OIDC + OpenIddict + JWT + Refresh Token 轮转 | 对接企业 IdP，避免长期密钥 |
+| 认证 | OpenIddict + JWT + Refresh Token 轮转 + 可插拔身份源适配 | 通用 OIDC/企业 SSO 优先；飞书/钉钉可选；本地密码默认关闭并可配置启用 |
 | CLI | .NET 11 + System.CommandLine + 本地连接器 | 面向熟练用户，提供自动化接入和 Token 输出 |
 | 桌面端 | Avalonia 11 + Material.Avalonia | 面向不习惯命令行的员工，跨平台提供登录、状态和客户端配置 |
 | 共享层 | Core + Contracts + Protocol | 后端、CLI、桌面端复用基础原语、API 契约和协议适配，避免重复实现 |

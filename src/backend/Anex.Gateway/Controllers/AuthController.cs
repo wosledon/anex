@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to expose provider discovery, local sign-in, and identity-management endpoints (2026-12-24).
 
 using System.Text.Json;
 using Anex.Application.Iam;
@@ -35,6 +36,19 @@ public sealed class AuthController(IAuthenticationService authentication, IAuthC
     private const string WebClientId = "anex-web";
     private const string RefreshCookieName = "anex_refresh";
     private const string AccessCookieName = "anex_access";
+
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(AuthProviderDiscoveryResponse), StatusCodes.Status200OK)]
+    [HttpGet("api/v1/auth/providers")]
+    public Task<ActionResult> ProvidersAsync() => Handle(authentication.GetAuthProvidersAsync());
+
+    [AllowAnonymous]
+    [HttpPost("api/v1/auth/password")]
+    public async Task<ActionResult> PasswordLoginAsync(PasswordLoginRequest request)
+    {
+        var result = await authentication.LoginWithPasswordAsync(request with { ClientId = WebClientId });
+        return TokenResult(result, WebClientId, cookieAuthentication: true);
+    }
 
     [AllowAnonymous]
     [HttpPost("api/v1/auth/authorize")]
@@ -213,6 +227,31 @@ public sealed class AuthController(IAuthenticationService authentication, IAuthC
     [Authorize]
     [HttpGet("api/v1/me/permissions")]
     public Task<ActionResult> PermissionsAsync() => Handle(authentication.ValidateCurrentSessionAsync());
+
+    [Authorize]
+    [HttpGet("api/v1/admin/users/{userId}/auth/local-password")]
+    public Task<ActionResult> LocalPasswordStatusAsync(string userId) =>
+        Handle(authentication.GetLocalPasswordStatusAsync(userId));
+
+    [Authorize]
+    [HttpPut("api/v1/admin/users/{userId}/auth/local-password")]
+    public Task<ActionResult> SetLocalPasswordAsync(string userId, SetLocalPasswordRequest request) =>
+        Handle(authentication.SetLocalPasswordAsync(userId, request));
+
+    [Authorize]
+    [HttpGet("api/v1/admin/users/{userId}/auth/identities")]
+    public Task<ActionResult> ExternalIdentitiesAsync(string userId) =>
+        Handle(authentication.GetExternalIdentitiesAsync(userId));
+
+    [Authorize]
+    [HttpPost("api/v1/admin/users/{userId}/auth/identities")]
+    public Task<ActionResult> LinkExternalIdentityAsync(string userId, LinkExternalIdentityRequest request) =>
+        Handle(authentication.LinkExternalIdentityAsync(userId, request), StatusCodes.Status201Created);
+
+    [Authorize]
+    [HttpDelete("api/v1/admin/users/{userId}/auth/identities/{identityId}")]
+    public Task<ActionResult> RemoveExternalIdentityAsync(string userId, string identityId) =>
+        Handle(authentication.RemoveExternalIdentityAsync(userId, identityId));
 
     [Authorize]
     [HttpPost("api/v1/me/sessions/heartbeat")]
