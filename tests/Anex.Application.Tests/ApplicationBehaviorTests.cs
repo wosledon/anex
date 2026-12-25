@@ -15,6 +15,7 @@
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
 // Modified to register currency conversion for cost tests (2026-12-25).
 // Modified to cover usage reservation settlement, release, and expiry recovery (2026-12-25).
+// Modified to cover personal supplier updates preserving offer identity and stopping routes (2026-12-25).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -501,6 +502,45 @@ public sealed class ApplicationBehaviorTests
         Assert.Equal(5m, budget.UsedAmount);
         var expiredReservation = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(expiring.Value.Id);
         Assert.Equal(UsageReservation.SettledStatus, expiredReservation!.Status);
+    }
+
+    [Fact]
+    public async Task PersonalSupplierUpdatePreservesOfferIdentityAndStopsAffectedRoutes()
+    {
+        var fixture = new Fixture();
+        var employeeId = Guid.NewGuid();
+        var organizationId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Self,
+            [Anex.Domain.Permissions.ModelRead], []);
+        var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employeeId, "Personal",
+            Anex.Domain.ModelProtocol.OpenAiCompletions, new Uri("https://personal.example/v1"), "BearerToken", "protected");
+        supplier.ConfirmPolicy(false, now);
+        var modelA = supplier.AddModel("model-a", "model-a", 1m, 2m, "CNY", 4096);
+        var modelB = supplier.AddModel("model-b", "model-b", 1m, 2m, "CNY", 4096);
+        var routeA = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employeeId, "model-a",
+            Anex.Domain.RouteStrategy.Priority, supplier.Id, modelA.Id, null, null);
+        var routeB = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employeeId, "model-b",
+            Anex.Domain.RouteStrategy.Priority, supplier.Id, modelB.Id, null, null);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(supplier);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(routeA);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(routeB);
+        var catalog = fixture.GetService<CatalogService>(s => s.AddScoped<ICatalogService, CatalogService>());
+        var request = new UpdatePersonalSupplierRequest("Personal", "https://personal.example/v1",
+            SupplierAuthenticationMethod.BearerToken, "personal", null,
+            [new PersonalSupplierModel("model-a", "model-a",
+                new ModelPrice("price", "model-a", 3m, 4m, 1m, "USD", now))],
+            Anex.Contracts.Common.EntityStatus.Disabled, true);
+
+        var updated = await catalog.UpdatePersonalSupplierAsync(supplier.Id.ToString(), request);
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        Assert.Equal([modelA.Id], supplier.Models.Where(model => model.Status == Anex.Domain.EntityStatus.Enabled).Select(model => model.Id));
+        Assert.Equal(modelA.Id, supplier.Models.Single(model => model.ModelName == "model-a").Id);
+        Assert.Equal(3m, supplier.Models.Single(model => model.ModelName == "model-a").InputPricePerMillion);
+        Assert.Equal("USD", supplier.Models.Single(model => model.ModelName == "model-a").Currency);
+        Assert.Equal(Anex.Domain.EntityStatus.Disabled, supplier.Models.Single(model => model.ModelName == "model-b").Status);
+        Assert.False(routeA.IsUsable);
+        Assert.False(routeB.IsUsable);
     }
 
     [Fact]

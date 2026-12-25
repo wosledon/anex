@@ -221,6 +221,20 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
             Assert.True((await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
         }
 
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var testResponse = await client.PostAsync($"/api/v1/me/suppliers/{supplierId}/test", null))
+        {
+            Assert.True(testResponse.IsSuccessStatusCode, await testResponse.Content.ReadAsStringAsync());
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.False((await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().FindAsync(supplierId))!.Healthy);
+            Assert.True((await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
+        }
+
         probe.Healthy = true;
         await job.ExecuteAsync();
         using var finalScope = factory.Services.CreateScope();

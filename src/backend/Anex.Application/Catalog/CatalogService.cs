@@ -14,6 +14,7 @@
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to list only configured catalog entries (2026-12-23).
 // Modified to retain cached input pricing on personal supplier offers (2026-12-25).
+// Modified to keep personal routes enabled when a supplier connection test fails (2026-12-25).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -304,7 +305,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                 .Where(m => supplierIds.Contains(m.SupplierId)).ToArray().ToLookup(m => m.SupplierId);
             return PageAsync(suppliers.Select(s =>
             {
-                var offers = s.Models.Count > 0 ? s.Models.AsEnumerable() : modelsBySupplier[s.Id].AsEnumerable();
+                var offers = (s.Models.Count > 0 ? s.Models.AsEnumerable() : modelsBySupplier[s.Id].AsEnumerable())
+                    .Where(m => m.Status == EntityStatus.Enabled);
                 return new PersonalSupplierSummary(s.Id.ToString(), s.EmployeeId.ToString(),
                     s.Name, DtoMapping.ToContract(s.Protocol), DtoMapping.ToContract(s.Status), s.IsEnterpriseDefault,
                     !string.IsNullOrWhiteSpace(s.EncryptedSecret), offers.Select(m => m.ModelName).ToArray(), s.Healthy);
@@ -319,7 +321,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
             return new PersonalSupplierDetail(ToPersonalSummary(supplier),
                 supplier.IsEnterpriseDefault ? null : supplier.Endpoint.ToString(),
                 ParseAuthentication(supplier.AuthenticationMode), supplier.Region,
-                UnitOfWork.Repository<PersonalModelOffer>().Query().Where(m => m.SupplierId == supplier.Id).ToArray()
+                UnitOfWork.Repository<PersonalModelOffer>().Query()
+                    .Where(m => m.SupplierId == supplier.Id && m.Status == EntityStatus.Enabled).ToArray()
                     .Select(m => new PersonalSupplierModel(m.ModelName, m.ModelName,
                         m.InputPricePerMillion is null || m.OutputPricePerMillion is null ? null :
                             new Anex.Contracts.Catalog.ModelPrice(m.Id.ToString(), m.ModelName, m.InputPricePerMillion.Value,
@@ -357,7 +360,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
     public Task<Result<PersonalSupplierSummary>> UpdatePersonalSupplierAsync(string id, UpdatePersonalSupplierRequest request) =>
         ExecuteAsync(async () =>
         {
-            var supplier = await UnitOfWork.Repository<PersonalSupplier>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            var supplier = UnitOfWork.Repository<PersonalSupplier>().Query(s => s.Models)
+                .SingleOrDefault(s => s.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             EnsurePersonalOwner(supplier);
             if (supplier.IsEnterpriseDefault)
             {
@@ -376,13 +380,52 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                 supplier.ReplaceCredential(await secrets.ProtectAsync(request.Secret), Clock.UtcNow);
             }
 
-            foreach (var offer in UnitOfWork.Repository<PersonalModelOffer>().Query().Where(m => m.SupplierId == supplier.Id).ToArray())
+            var requestedModels = request.Models
+                .GroupBy(model => model.ModelId, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .ToArray();
+            var requestedNames = requestedModels.Select(model => model.ModelId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var disabledOfferIds = new HashSet<Guid>();
+            foreach (var offer in supplier.Models.Where(model => !requestedNames.Contains(model.ModelName)))
             {
-                UnitOfWork.Repository<PersonalModelOffer>().Remove(offer);
+                offer.Disable();
+                disabledOfferIds.Add(offer.Id);
             }
 
-            supplier.ReplaceModels();
-            AddPersonalModels(supplier, request.Models);
+            foreach (var model in requestedModels)
+            {
+                var inputPrice = model.Price?.InputPerMillionTokens;
+                var outputPrice = model.Price?.OutputPerMillionTokens;
+                var cachedPrice = model.Price?.CachedInputPerMillionTokens;
+                var currency = model.Price?.Currency ?? "CNY";
+                var existing = supplier.Models.FirstOrDefault(offer =>
+                    string.Equals(offer.ModelName, model.ModelId, StringComparison.OrdinalIgnoreCase));
+                if (existing is null)
+                {
+                    supplier.AddModel(model.ModelId, model.ModelId, inputPrice, outputPrice, currency, 8192, cachedPrice);
+                }
+                else
+                {
+                    existing.Update(model.ModelId, model.ModelId, inputPrice, outputPrice, currency, 8192, cachedPrice);
+                }
+            }
+
+            if (supplier.Status != EntityStatus.Enabled || disabledOfferIds.Count > 0)
+            {
+                foreach (var route in UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().Query()
+                             .Where(route => route.EmployeeId == supplier.EmployeeId &&
+                                 route.Status == EntityStatus.Enabled && route.StopReason == null).ToArray())
+                {
+                    var referencesSupplier = route.PrimarySupplierId == supplier.Id || route.FallbackSupplierId == supplier.Id;
+                    var referencesRemovedModel = disabledOfferIds.Contains(route.PrimaryModelOfferId) ||
+                                                 (route.FallbackModelOfferId is { } fallback && disabledOfferIds.Contains(fallback));
+                    if (referencesSupplier || referencesRemovedModel)
+                    {
+                        route.Stop("referenced-model-or-supplier-unavailable", Clock.UtcNow);
+                    }
+                }
+            }
+
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("personal-supplier.update", "PersonalSupplier", id, category: "Credential", organizationId: Permissions.Current.OrganizationId);
             return ToPersonalSummary(supplier);
@@ -415,17 +458,6 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
             EnsurePersonalOwner(supplier);
             var result = await probe.ProbeAsync(supplier);
             supplier.SetHealth(result.Healthy, result.LatencyMilliseconds ?? 0, Clock.UtcNow);
-            if (!result.Healthy)
-            {
-                foreach (var route in UnitOfWork.Repository<PersonalRoute>().Query()
-                             .Where(r => r.EmployeeId == supplier.EmployeeId &&
-                                 r.Status == EntityStatus.Enabled && r.StopReason == null &&
-                                 (r.PrimarySupplierId == supplier.Id || r.FallbackSupplierId == supplier.Id)).ToArray())
-                {
-                    route.Stop("supplier-unhealthy", Clock.UtcNow);
-                }
-            }
-
             await UnitOfWork.SaveChangesAsync();
             return result;
         });
@@ -441,7 +473,7 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
     private static PersonalSupplierSummary ToPersonalSummary(PersonalSupplier supplier) =>
         new(supplier.Id.ToString(), supplier.EmployeeId.ToString(), supplier.Name, DtoMapping.ToContract(supplier.Protocol),
             DtoMapping.ToContract(supplier.Status), supplier.IsEnterpriseDefault, !string.IsNullOrWhiteSpace(supplier.EncryptedSecret),
-            supplier.Models.Select(m => m.ModelName).ToArray(), supplier.Healthy);
+            supplier.Models.Where(model => model.Status == EntityStatus.Enabled).Select(m => m.ModelName).ToArray(), supplier.Healthy);
 
     private static SupplierSummary ToSupplierSummary(Supplier supplier) =>
         new(supplier.Id.ToString(), supplier.Name, DtoMapping.ToContract(supplier.Protocol), supplier.Region,

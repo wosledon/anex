@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to support cached input pricing on personal model offers (2026-12-25).
+// Modified to update and disable personal model offers in place (2026-12-25).
 
 using Anex.Domain.Iam;
 
@@ -98,7 +99,7 @@ public sealed class PersonalSupplier : AggregateRoot
         UpdatedAt = now;
     }
 
-    public void AddModel(string modelName, string upstreamModelId, decimal? inputPrice, decimal? outputPrice,
+    public PersonalModelOffer AddModel(string modelName, string upstreamModelId, decimal? inputPrice, decimal? outputPrice,
         string currency, int contextLength, decimal? cachedInputPrice = null)
     {
         if (string.IsNullOrWhiteSpace(modelName))
@@ -106,6 +107,25 @@ public sealed class PersonalSupplier : AggregateRoot
             throw new ArgumentException("A personal model name is required.", nameof(modelName));
         }
 
+        var normalizedCurrency = ValidatePrice(inputPrice, outputPrice, cachedInputPrice, currency);
+        var offer = new PersonalModelOffer
+        {
+            Id = Guid.NewGuid(),
+            SupplierId = Id,
+            ModelName = modelName.Trim(),
+            UpstreamModelId = upstreamModelId,
+            InputPricePerMillion = inputPrice,
+            OutputPricePerMillion = outputPrice,
+            CachedInputPerMillion = cachedInputPrice,
+            Currency = normalizedCurrency,
+            ContextLength = contextLength
+        };
+        Models.Add(offer);
+        return offer;
+    }
+
+    public static string ValidatePrice(decimal? inputPrice, decimal? outputPrice, decimal? cachedInputPrice, string currency)
+    {
         if (inputPrice < 0 || outputPrice < 0 || cachedInputPrice < 0)
         {
             throw new ArgumentException("Personal model prices cannot be negative.", nameof(inputPrice));
@@ -117,18 +137,7 @@ public sealed class PersonalSupplier : AggregateRoot
             new Money(inputPrice ?? 0, normalizedCurrency).Validate();
         }
 
-        Models.Add(new PersonalModelOffer
-        {
-            Id = Guid.NewGuid(),
-            SupplierId = Id,
-            ModelName = modelName,
-            UpstreamModelId = upstreamModelId,
-            InputPricePerMillion = inputPrice,
-            OutputPricePerMillion = outputPrice,
-            CachedInputPerMillion = cachedInputPrice,
-            Currency = normalizedCurrency,
-            ContextLength = contextLength
-        });
+        return normalizedCurrency;
     }
 
     public void Disable(DateTimeOffset now)
@@ -162,4 +171,24 @@ public sealed class PersonalModelOffer
     public string Currency { get; set; } = "CNY";
     public int ContextLength { get; set; }
     public EntityStatus Status { get; set; } = EntityStatus.Enabled;
+
+    public void Update(string modelName, string upstreamModelId, decimal? inputPrice, decimal? outputPrice,
+        string currency, int contextLength, decimal? cachedInputPrice = null)
+    {
+        if (string.IsNullOrWhiteSpace(modelName))
+        {
+            throw new ArgumentException("A personal model name is required.", nameof(modelName));
+        }
+
+        Currency = PersonalSupplier.ValidatePrice(inputPrice, outputPrice, cachedInputPrice, currency);
+        ModelName = modelName.Trim();
+        UpstreamModelId = upstreamModelId;
+        InputPricePerMillion = inputPrice;
+        OutputPricePerMillion = outputPrice;
+        CachedInputPerMillion = cachedInputPrice;
+        ContextLength = contextLength;
+        Status = EntityStatus.Enabled;
+    }
+
+    public void Disable() => Status = EntityStatus.Disabled;
 }
