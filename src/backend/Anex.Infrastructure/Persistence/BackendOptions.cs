@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to load multi-provider and local-password authentication configuration (2026-12-24).
+// Modified to treat a blank default provider as unset (2026-12-25).
 
 using System.Text.Json;
 using Anex.Application.Common;
@@ -35,8 +36,9 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
     public bool DevelopmentIdentitiesEnabled => configuration.GetValue("Auth:DevelopmentIdentitiesEnabled", false);
     public string DevelopmentSubject => configuration["Auth:DevelopmentSubject"] ?? "dev-platform-admin";
     public string Issuer => configuration["Auth:Issuer"] ?? "http://127.0.0.1:5080";
-    public string? DefaultProviderId => configuration["Auth:DefaultProviderId"] ??
-        (_providers.Count == 1 ? _providers.Single().Id : null);
+    public string? DefaultProviderId => !string.IsNullOrWhiteSpace(configuration["Auth:DefaultProviderId"])
+        ? configuration["Auth:DefaultProviderId"]
+        : _providers.Count == 1 ? _providers.Single().Id : null;
     public bool LegacyOidcCompatibilityEnabled =>
         configuration.GetSection("Auth:Providers").GetChildren().Any() == false &&
         string.IsNullOrWhiteSpace(configuration["Auth:ProvidersJson"]) &&

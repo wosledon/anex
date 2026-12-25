@@ -13,6 +13,7 @@
 
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to support multiple identity providers and optional local passwords (2026-12-24).
+// Modified to separate external identity scopes from Anex authorization scopes (2026-12-25).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -235,7 +236,8 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             var url = configuration.DevelopmentIdentitiesEnabled && provider.Kind.Equals("Development", StringComparison.OrdinalIgnoreCase)
                 ? $"{configuration.Issuer.TrimEnd('/')}/oauth/authorize?request_id={pending.Id}"
                 : externalIdentityClient.BuildAuthorizationUrl(provider, callbackUri, challenge, state, nonce,
-                    string.IsNullOrWhiteSpace(request.Scope) ? provider.Scopes ?? DefaultEmployeeScopes : request.Scope,
+                    !string.IsNullOrWhiteSpace(provider.Scopes) ? provider.Scopes :
+                        provider.Kind.Equals("Oidc", StringComparison.OrdinalIgnoreCase) ? "openid profile email" : string.Empty,
                     request.LoginHint);
             return new AuthorizationStartResponse(url, state, verifier, pending.ExpiresAt);
         });

@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover identity provider scope and default selection (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -129,6 +130,21 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         using var response = await client.PostAsJsonAsync("/api/v1/auth/password",
             new PasswordLoginRequest("employee@anex.invalid", "a-secure-password"));
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ExternalAuthorizationUsesProviderScopesAndSelectsTheOnlyProviderWhenDefaultIsBlank()
+    {
+        using var factory = new GatewayFactory { ConfigureOidcProvider = true };
+        using var client = factory.CreateClient();
+        var request = new Anex.Contracts.Auth.AuthorizationRequest("test-client", "http://127.0.0.1:5173/auth/callback",
+            "openid profile model:invoke telemetry:write", "state", "nonce", "challenge", "S256", "device", ClientType.Web);
+
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/authorize", request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var start = await response.Content.ReadFromJsonAsync<AuthorizationStartResponse>();
+        var query = QueryHelpers.ParseQuery(new Uri(start!.AuthorizationUrl).Query);
+        Assert.Equal("openid profile custom-idp-scope", query["scope"].ToString());
     }
 
     [Fact]
@@ -618,8 +634,9 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
             .UseSetting("Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command", "Warning");
         if (ConfigureOidcProvider)
         {
+            builder.UseSetting("Auth:DefaultProviderId", string.Empty);
             builder.UseSetting("Auth:ProvidersJson",
-                """[{"id":"corp-sso","displayName":"Corporate SSO","kind":"Oidc","clientId":"test-client","clientSecret":"","authority":"https://identity.example"}]""");
+                """[{"id":"corp-sso","displayName":"Corporate SSO","kind":"Oidc","clientId":"test-client","clientSecret":"","authority":"https://identity.example","scopes":"openid profile custom-idp-scope"}]""");
         }
 
         builder.ConfigureServices(services =>
@@ -655,7 +672,8 @@ internal sealed class FakeExternalIdentityClient : IExternalIdentityClient
     public static DateTimeOffset AuthenticationTime { get; } = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
 
     public string BuildAuthorizationUrl(ExternalIdentityProvider provider, Uri callbackUri, string codeChallenge,
-        string state, string nonce, string scopes, string? loginHint) => "https://identity.example/authorize";
+        string state, string nonce, string scopes, string? loginHint) =>
+        QueryHelpers.AddQueryString("https://identity.example/authorize", "scope", scopes);
 
     public Task<ExternalIdentityResult> ExchangeCodeAsync(ExternalIdentityProvider provider, string code,
         Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default) =>
