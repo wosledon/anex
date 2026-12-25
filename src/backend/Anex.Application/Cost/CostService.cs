@@ -12,7 +12,9 @@
 // limitations under the License.
 // Modified to convert costs into the configured base currency with locked historical rates (2026-12-25).
 // Modified to use explicit currencies for amount quotas and budgets (2026-12-25).
+// Modified to reserve quota and budget usage atomically and settle or release it (2026-12-25).
 
+using System.Text.Json;
 using Anex.Application.Common;
 using Anex.Contracts.Common;
 using Anex.Contracts.Cost;
@@ -29,6 +31,7 @@ using ModelDefinition = Anex.Domain.Catalog.ModelDefinition;
 using ModelProtocol = Anex.Domain.ModelProtocol;
 using QuotaDimension = Anex.Domain.QuotaDimension;
 using QuotaPeriod = Anex.Domain.QuotaPeriod;
+using QuotaUsageEntity = Anex.Domain.Cost.QuotaUsage;
 using RateLimitRule = Anex.Domain.Cost.RateLimitRule;
 using RateLimitRuleEntity = Anex.Domain.Cost.RateLimitRule;
 
@@ -135,7 +138,10 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             var convertedUsed = string.Equals(budget.Currency, budgetCurrency, StringComparison.OrdinalIgnoreCase)
                 ? (decimal?)null
                 : ConvertOrThrow(budget.UsedAmount, budget.Currency, budgetCurrency, Clock.UtcNow);
-            budget.UpdateLimit(request.TotalBudget.Amount, budgetCurrency, Clock.UtcNow, convertedUsed);
+            var convertedReserved = string.Equals(budget.Currency, budgetCurrency, StringComparison.OrdinalIgnoreCase)
+                ? (decimal?)null
+                : ConvertOrThrow(budget.ReservedAmount, budget.Currency, budgetCurrency, Clock.UtcNow);
+            budget.UpdateLimit(request.TotalBudget.Amount, budgetCurrency, Clock.UtcNow, convertedUsed, convertedReserved);
             budget.ConfigurePolicy(DtoMapping.ToDomain(request.OverQuotaPolicy),
                 request.OverQuotaPolicy == Contracts.Cost.OverQuotaPolicy.NotifyThenAllow,
                 request.SoftLimitPercent / 100m);
@@ -312,51 +318,93 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         decimal estimatedCost, string estimatedCurrency = "CNY") =>
         ExecuteAsync(() =>
         {
-            var context = Permissions.Current;
-            var model = UnitOfWork.Repository<ModelDefinition>().Query().FirstOrDefault(m => m.Code == modelCode)
-                        ?? throw new ApplicationException(404, "model-not-found", "The model was not found.");
-            if (context.OrganizationId is not { } organizationId)
+            var evaluation = EvaluateUsage(modelCode, inputTokens, outputTokens, estimatedCost, estimatedCurrency, Clock.UtcNow);
+            return Task.FromResult(new UsageCheckResult(evaluation.Allowed, evaluation.Reason, evaluation.Policy));
+        });
+
+    public Task<Result<UsageReservationLease>> ReserveUsageAsync(string modelCode, long inputTokens, long outputTokens,
+        decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default) =>
+        ExecuteWithRetryAsync(async () =>
+        {
+            var now = Clock.UtcNow;
+            await ReleaseExpiredCoreAsync(now, cancellationToken);
+            var evaluation = EvaluateUsage(modelCode, inputTokens, outputTokens, estimatedCost, estimatedCurrency, now);
+            if (!evaluation.Allowed)
             {
-                throw new ApplicationException(403, "organization-required", "An organization attribution is required.");
+                throw new ApplicationException(403, evaluation.Reason, "The request exceeds the configured quota or budget.");
+            }
+
+            if (evaluation.Lines.Count == 0)
+            {
+                await UnitOfWork.SaveChangesAsync(cancellationToken);
+                return new UsageReservationLease(Guid.Empty, false, expiresAt);
+            }
+
+            var organizationId = Permissions.Current.OrganizationId
+                                 ?? throw new ApplicationException(403, "organization-required", "An organization attribution is required.");
+            foreach (var line in evaluation.Lines.Where(line => line.Kind == ReservationKinds.Quota))
+            {
+                var usage = await GetOrCreateQuotaUsageAsync(line.TargetId, line.PeriodStart, line.PeriodEnd, cancellationToken);
+                usage.Reserve(line.Amount);
+            }
+
+            foreach (var line in evaluation.Lines.Where(line => line.Kind == ReservationKinds.Budget))
+            {
+                var budget = await UnitOfWork.Repository<Budget>().FindAsync(line.TargetId, cancellationToken)
+                             ?? throw new ApplicationException(409, "budget-missing", "The reserved budget is no longer available.");
+                budget.Reserve(line.Amount);
+            }
+
+            var traceId = string.IsNullOrWhiteSpace(TraceContext.TraceId) ? Guid.NewGuid().ToString() : TraceContext.TraceId;
+            var reservation = new UsageReservation(Guid.NewGuid(), organizationId, traceId, now, expiresAt, now,
+                JsonSerializer.Serialize(evaluation.Lines));
+            await UnitOfWork.Repository<UsageReservation>().AddAsync(reservation, cancellationToken);
+            await UnitOfWork.SaveChangesAsync(cancellationToken);
+            return new UsageReservationLease(reservation.Id, true, expiresAt);
+        }, cancellationToken);
+
+    public Task<Result> SettleUsageAsync(Guid reservationId, UsageSettlement settlement, CancellationToken cancellationToken = default) =>
+        ExecuteWithRetryAsync(async () =>
+        {
+            var reservation = UnitOfWork.Repository<UsageReservation>().Query()
+                .FirstOrDefault(item => item.Id == reservationId);
+            if (reservation is null || !reservation.IsReserved)
+            {
+                return;
             }
 
             var now = Clock.UtcNow;
-            var estimatedInBase = ConvertOrThrow(estimatedCost, estimatedCurrency, converter.DefaultCurrency, now);
-            IQueryable<Quota> quotaQuery = UnitOfWork.Repository<Quota>().Query();
-            quotaQuery = context.WorkloadIdentityId is { } workloadId
-                ? quotaQuery.Where(q => q.WorkloadIdentityId == workloadId || q.OrganizationId == organizationId || q.ModelId == model.Id)
-                : quotaQuery.Where(q => q.EmployeeId == context.SubjectId || q.OrganizationId == organizationId || q.ModelId == model.Id);
+            ApplySettlement(reservation, settlement);
+            reservation.Settle(now);
+            await UnitOfWork.SaveChangesAsync(cancellationToken);
+        }, cancellationToken);
 
-            foreach (var quota in quotaQuery.Where(q => q.Limit > 0).ToArray())
+    public Task<Result> ReleaseUsageAsync(Guid reservationId, CancellationToken cancellationToken = default) =>
+        ExecuteWithRetryAsync(async () =>
+        {
+            var reservation = UnitOfWork.Repository<UsageReservation>().Query()
+                .FirstOrDefault(item => item.Id == reservationId);
+            if (reservation is null || !reservation.IsReserved)
             {
-                decimal required = quota.Dimension switch
-                {
-                    QuotaDimension.Requests => 1,
-                    QuotaDimension.InputTokens => inputTokens,
-                    QuotaDimension.OutputTokens => outputTokens,
-                    QuotaDimension.TotalTokens => inputTokens + outputTokens,
-                    QuotaDimension.Amount => ConvertOrThrow(estimatedInBase, converter.DefaultCurrency,
-                        quota.Currency ?? converter.DefaultCurrency, now),
-                    _ => 0
-                };
-                if (!CanProceed(quota, UsageFor(quota), required))
-                {
-                    return Task.FromResult(new UsageCheckResult(false, "quota-exceeded", quota.OverQuotaPolicy.ToString()));
-                }
+                return;
             }
 
-            foreach (var budget in UnitOfWork.Repository<Budget>().Query().Where(b => b.OrganizationId == organizationId &&
-                         b.PeriodStart <= now && b.PeriodEnd > now).ToArray())
+            ApplyRelease(reservation);
+            reservation.Release(Clock.UtcNow);
+            await UnitOfWork.SaveChangesAsync(cancellationToken);
+        }, cancellationToken);
+
+    public Task<Result<int>> ReleaseExpiredReservationsAsync(CancellationToken cancellationToken = default) =>
+        ExecuteWithRetryAsync(async () =>
+        {
+            var released = await ReleaseExpiredCoreAsync(Clock.UtcNow, cancellationToken);
+            if (released > 0)
             {
-                var required = ConvertOrThrow(estimatedInBase, converter.DefaultCurrency, budget.Currency, now);
-                if (!budget.Allows(required))
-                {
-                    return Task.FromResult(new UsageCheckResult(false, "budget-exceeded", budget.OverQuotaPolicy.ToString()));
-                }
+                await UnitOfWork.SaveChangesAsync(cancellationToken);
             }
 
-            return Task.FromResult(new UsageCheckResult(true, "allowed", "WithinLimits"));
-        });
+            return released;
+        }, cancellationToken);
 
     public Task<Result<string>> ExportCostsAsync(DateTimeOffset? from, DateTimeOffset? to) =>
         ExecuteAsync(() =>
@@ -453,15 +501,228 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             }
         }
 
-        return quota.Dimension switch
+        var actual = quota.Dimension switch
         {
-            QuotaDimension.Requests => query.LongCount(),
+            QuotaDimension.Requests => (decimal)query.LongCount(),
             QuotaDimension.InputTokens => query.Sum(c => c.InputTokens),
             QuotaDimension.OutputTokens => query.Sum(c => c.OutputTokens),
             QuotaDimension.TotalTokens => query.Sum(c => c.InputTokens + c.OutputTokens),
             QuotaDimension.Amount => query.ToArray().Sum(c => CallCost(c, quota.Currency ?? converter.DefaultCurrency)),
-            _ => 0
+            _ => 0m
         };
+        return actual + (FindQuotaUsage(quota.Id, start, end)?.Reserved ?? 0m);
+    }
+
+    private UsageEvaluation EvaluateUsage(string modelCode, long inputTokens, long outputTokens,
+        decimal estimatedCost, string estimatedCurrency, DateTimeOffset now)
+    {
+        var context = Permissions.Current;
+        var model = UnitOfWork.Repository<ModelDefinition>().Query().FirstOrDefault(m => m.Code == modelCode)
+                    ?? throw new ApplicationException(404, "model-not-found", "The model was not found.");
+        if (context.OrganizationId is not { } organizationId)
+        {
+            throw new ApplicationException(403, "organization-required", "An organization attribution is required.");
+        }
+
+        var estimatedInBase = ConvertOrThrow(estimatedCost, estimatedCurrency, converter.DefaultCurrency, now);
+        var lines = new List<ReservationLine>();
+        var quotaQuery = UnitOfWork.Repository<Quota>().Query();
+        quotaQuery = context.WorkloadIdentityId is { } workloadId
+            ? quotaQuery.Where(q => q.WorkloadIdentityId == workloadId || q.OrganizationId == organizationId || q.ModelId == model.Id)
+            : quotaQuery.Where(q => q.EmployeeId == context.SubjectId || q.OrganizationId == organizationId || q.ModelId == model.Id);
+        foreach (var quota in quotaQuery.Where(q => q.Limit > 0).ToArray())
+        {
+            decimal required = quota.Dimension switch
+            {
+                QuotaDimension.Requests => 1,
+                QuotaDimension.InputTokens => inputTokens,
+                QuotaDimension.OutputTokens => outputTokens,
+                QuotaDimension.TotalTokens => inputTokens + outputTokens,
+                QuotaDimension.Amount => ConvertOrThrow(estimatedInBase, converter.DefaultCurrency,
+                    quota.Currency ?? converter.DefaultCurrency, now),
+                _ => 0
+            };
+            if (!CanProceed(quota, UsageFor(quota), required))
+            {
+                return new UsageEvaluation(false, "quota-exceeded", quota.OverQuotaPolicy.ToString(), []);
+            }
+
+            if (required > 0)
+            {
+                var (periodStart, periodEnd) = PeriodWindow(quota);
+                lines.Add(new ReservationLine(ReservationKinds.Quota, quota.Id, periodStart, periodEnd, required,
+                    quota.Dimension == QuotaDimension.Amount ? quota.Currency ?? converter.DefaultCurrency : null));
+            }
+        }
+
+        var budgets = UnitOfWork.Repository<Budget>().Query()
+            .Where(b => b.OrganizationId == organizationId).ToArray()
+            .Where(b => b.PeriodStart <= now && b.PeriodEnd > now);
+        foreach (var budget in budgets)
+        {
+            var required = ConvertOrThrow(estimatedInBase, converter.DefaultCurrency, budget.Currency, now);
+            if (!budget.Allows(required))
+            {
+                return new UsageEvaluation(false, "budget-exceeded", budget.OverQuotaPolicy.ToString(), []);
+            }
+
+            if (required > 0)
+            {
+                lines.Add(new ReservationLine(ReservationKinds.Budget, budget.Id, budget.PeriodStart, budget.PeriodEnd,
+                    required, budget.Currency));
+            }
+        }
+
+        return new UsageEvaluation(true, "allowed", "WithinLimits", lines);
+    }
+
+    private QuotaUsageEntity? FindQuotaUsage(Guid quotaId, DateTimeOffset periodStart, DateTimeOffset periodEnd) =>
+        UnitOfWork.Repository<QuotaUsageEntity>().Query().Where(usage => usage.QuotaId == quotaId).ToArray()
+            .FirstOrDefault(usage => usage.PeriodStart == periodStart && usage.PeriodEnd == periodEnd);
+
+    private async Task<QuotaUsageEntity> GetOrCreateQuotaUsageAsync(Guid quotaId, DateTimeOffset periodStart,
+        DateTimeOffset periodEnd, CancellationToken cancellationToken)
+    {
+        var usage = FindQuotaUsage(quotaId, periodStart, periodEnd);
+        if (usage is not null)
+        {
+            return usage;
+        }
+
+        usage = new QuotaUsageEntity { QuotaId = quotaId, PeriodStart = periodStart, PeriodEnd = periodEnd };
+        await UnitOfWork.Repository<QuotaUsageEntity>().AddAsync(usage, cancellationToken);
+        return usage;
+    }
+
+    private async Task<int> ReleaseExpiredCoreAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var expired = UnitOfWork.Repository<UsageReservation>().Query()
+            .Where(item => item.Status == UsageReservation.ReservedStatus).ToArray()
+            .Where(item => item.ExpiresAt <= now).ToArray();
+        foreach (var reservation in expired)
+        {
+            var call = UnitOfWork.Repository<CallRecord>().Query()
+                .Where(item => item.TraceId == reservation.TraceId)
+                .OrderByDescending(item => item.StartedAt).FirstOrDefault();
+            if (call is not null)
+            {
+                ApplySettlement(reservation, new UsageSettlement(1, call.InputTokens, call.OutputTokens,
+                    call.SupplierReportedCost ?? call.EstimatedCost, call.Currency));
+                reservation.Settle(now);
+            }
+            else
+            {
+                ApplyRelease(reservation);
+                reservation.Release(now);
+            }
+        }
+
+        await Task.CompletedTask;
+        return expired.Length;
+    }
+
+    private void ApplySettlement(UsageReservation reservation, UsageSettlement settlement)
+    {
+        foreach (var line in DeserializeAllocations(reservation))
+        {
+            if (line.Kind == ReservationKinds.Quota)
+            {
+                FindQuotaUsage(line.TargetId, line.PeriodStart, line.PeriodEnd)?.Release(line.Amount);
+                continue;
+            }
+
+            var budget = UnitOfWork.Repository<Budget>().Query().FirstOrDefault(item => item.Id == line.TargetId);
+            if (budget is null)
+            {
+                continue;
+            }
+
+            var actual = ConvertOrThrow(settlement.Cost, settlement.Currency,
+                line.Currency ?? budget.Currency, reservation.RateAt);
+            budget.Settle(line.Amount, actual);
+        }
+    }
+
+    private void ApplyRelease(UsageReservation reservation)
+    {
+        foreach (var line in DeserializeAllocations(reservation))
+        {
+            if (line.Kind == ReservationKinds.Quota)
+            {
+                FindQuotaUsage(line.TargetId, line.PeriodStart, line.PeriodEnd)?.Release(line.Amount);
+                continue;
+            }
+
+            var budget = UnitOfWork.Repository<Budget>().Query().FirstOrDefault(item => item.Id == line.TargetId);
+            budget?.Release(line.Amount);
+        }
+    }
+
+    private static IReadOnlyList<ReservationLine> DeserializeAllocations(UsageReservation reservation) =>
+        JsonSerializer.Deserialize<List<ReservationLine>>(reservation.AllocationsJson) ?? [];
+
+    private async Task<Result<T>> ExecuteWithRetryAsync<T>(Func<Task<T>> operation, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                var result = await UnitOfWork.InTransactionAsync(async () => Result.Success(await operation()), cancellationToken);
+                if (result.IsSuccess)
+                {
+                    return result;
+                }
+
+                if (result.Error?.Code is "concurrency" or "db-conflict")
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)), cancellationToken);
+                    continue;
+                }
+
+                return result;
+            }
+            catch (Exception exception)
+            {
+                return ResultFactory.FromException<T>(exception);
+            }
+        }
+
+        return Result<T>.Failure(new ResultError(ResultErrorKind.Conflict, "concurrency",
+            "The usage reservation conflicted with concurrent requests."));
+    }
+
+    private async Task<Result> ExecuteWithRetryAsync(Func<Task> operation, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                var result = await UnitOfWork.InTransactionAsync(async () =>
+                {
+                    await operation();
+                    return Result.Success();
+                }, cancellationToken);
+                if (result.IsSuccess)
+                {
+                    return result;
+                }
+
+                if (result.Error?.Code is "concurrency" or "db-conflict")
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)), cancellationToken);
+                    continue;
+                }
+
+                return result;
+            }
+            catch (Exception exception)
+            {
+                return ResultFactory.FromException(exception);
+            }
+        }
+
+        return Result.Failure(new ResultError(ResultErrorKind.Conflict, "concurrency",
+            "The usage reservation conflicted with concurrent requests."));
     }
 
     private decimal ConvertOrThrow(decimal amount, string fromCurrency, string toCurrency, DateTimeOffset at)
@@ -574,6 +835,18 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             quota.Dimension == QuotaDimension.Amount ? quota.Currency ?? converter.DefaultCurrency : null, start, end, end,
             CanProceed(quota, used, 0) ? BudgetStatus.Normal : BudgetStatus.Exceeded);
     }
+
+    private static class ReservationKinds
+    {
+        public const string Quota = "quota";
+        public const string Budget = "budget";
+    }
+
+    private sealed record ReservationLine(string Kind, Guid TargetId, DateTimeOffset PeriodStart,
+        DateTimeOffset PeriodEnd, decimal Amount, string? Currency);
+
+    private sealed record UsageEvaluation(bool Allowed, string Reason, string Policy,
+        IReadOnlyList<ReservationLine> Lines);
 
     private static Guid? ParseNullableId(string? value) => string.IsNullOrWhiteSpace(value) ? null : ParseId(value);
 

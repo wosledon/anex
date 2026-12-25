@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to scope model codes to their supplier (2026-12-22).
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to map usage reservations and budget concurrency (2026-12-25).
 // Modified to persist external identity links and local password credentials (2026-12-24).
 
 using System.Text.Json;
@@ -72,6 +73,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
     public DbSet<Budget> Budgets => Set<Budget>();
     public DbSet<Quota> Quotas => Set<Quota>();
     public DbSet<QuotaUsage> QuotaUsages => Set<QuotaUsage>();
+    public DbSet<UsageReservation> UsageReservations => Set<UsageReservation>();
     public DbSet<ExchangeRate> ExchangeRates => Set<ExchangeRate>();
     public DbSet<CostAllocationRule> CostAllocationRules => Set<CostAllocationRule>();
     public DbSet<RateLimitRule> RateLimitRules => Set<RateLimitRule>();
@@ -297,7 +299,12 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
             entity.HasIndex(e => new { e.WorkloadIdentityId, e.StartedAt });
         });
 
-        modelBuilder.Entity<Budget>(entity => entity.ToTable("Budgets").HasIndex(e => new { e.OrganizationId, e.PeriodStart, e.PeriodEnd }));
+        modelBuilder.Entity<Budget>(entity =>
+        {
+            entity.ToTable("Budgets");
+            entity.HasIndex(e => new { e.OrganizationId, e.PeriodStart, e.PeriodEnd });
+            entity.Property(e => e.RowVersion).IsConcurrencyToken();
+        });
         modelBuilder.Entity<Quota>(entity => entity.ToTable("Quotas").HasIndex(e => new { e.OrganizationId, e.EmployeeId, e.WorkloadIdentityId, e.ModelId }));
         modelBuilder.Entity<QuotaUsage>(entity =>
         {
@@ -306,6 +313,12 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
             entity.Property(e => e.RowVersion).IsConcurrencyToken();
             entity.HasIndex(e => new { e.QuotaId, e.PeriodStart, e.PeriodEnd }).IsUnique();
             entity.HasOne(e => e.Quota!).WithMany().HasForeignKey(e => e.QuotaId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<UsageReservation>(entity =>
+        {
+            entity.ToTable("UsageReservations");
+            entity.HasIndex(e => new { e.Status, e.ExpiresAt });
+            entity.HasIndex(e => e.TraceId);
         });
         modelBuilder.Entity<ExchangeRate>(entity => entity.ToTable("ExchangeRates").HasIndex(e => new { e.BaseCurrency, e.QuoteCurrency, e.EffectiveAt }));
         modelBuilder.Entity<CostAllocationRule>(entity => entity.ToTable("CostAllocationRules"));

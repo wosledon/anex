@@ -14,11 +14,13 @@
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
 // Modified to keep personal routes enabled during transient supplier health failures (2026-12-25).
 // Modified to preserve unresolved organization sync conflicts (2026-12-25).
+// Modified to release expired usage reservations before quota cleanup (2026-12-25).
 
 using System.Net.Http.Json;
 using System.Text.Json;
 using Anex.Application.Catalog;
 using Anex.Application.Common;
+using Anex.Application.Cost;
 using Anex.Application.Security;
 using Anex.Contracts.Realtime;
 using Anex.Domain;
@@ -429,11 +431,14 @@ public interface IAuditArchiveJob
     Task ExecuteAsync(CancellationToken cancellationToken = default);
 }
 
-public sealed class QuotaRefreshJob(IUnitOfWork unitOfWork, IApplicationClock clock, IAuditWriter auditWriter) : IQuotaRefreshJob
+public sealed class QuotaRefreshJob(IUnitOfWork unitOfWork, IApplicationClock clock, IAuditWriter auditWriter,
+    ICostService costs) : IQuotaRefreshJob
 {
     public async Task ExecuteAsync(CancellationToken cancellationToken = default)
     {
-        var expired = await unitOfWork.Repository<QuotaUsage>().Query().Where(u => u.PeriodEnd <= clock.UtcNow).ToListAsync(cancellationToken);
+        var released = await costs.ReleaseExpiredReservationsAsync(cancellationToken);
+        var usages = await unitOfWork.Repository<QuotaUsage>().Query().ToListAsync(cancellationToken);
+        var expired = usages.Where(u => u.Reserved == 0 && u.PeriodEnd <= clock.UtcNow).ToList();
         foreach (var usage in expired)
         {
             unitOfWork.Repository<QuotaUsage>().Remove(usage);
@@ -441,7 +446,7 @@ public sealed class QuotaRefreshJob(IUnitOfWork unitOfWork, IApplicationClock cl
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await auditWriter.WriteAsync("quota.refresh", "QuotaUsage", "periodic", "Success", Guid.NewGuid().ToString(),
-            JsonSerializer.Serialize(new { removed = expired.Count }), "Management");
+            JsonSerializer.Serialize(new { removed = expired.Count, releasedReservations = released.IsSuccess ? released.Value : 0 }), "Management");
     }
 }
 

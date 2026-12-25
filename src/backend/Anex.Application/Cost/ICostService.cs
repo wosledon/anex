@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to expose atomic usage reservations and settlement (2026-12-25).
 
 using Anex.Contracts.Common;
 using Anex.Contracts.Cost;
@@ -41,6 +42,11 @@ public interface ICostService
     Task<Result<CostEstimate>> EstimateAsync(string modelId, long inputTokens, long outputTokens, long cachedInputTokens);
     Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens, decimal estimatedCost,
         string estimatedCurrency = "CNY");
+    Task<Result<UsageReservationLease>> ReserveUsageAsync(string modelCode, long inputTokens, long outputTokens,
+        decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default);
+    Task<Result> SettleUsageAsync(Guid reservationId, UsageSettlement settlement, CancellationToken cancellationToken = default);
+    Task<Result> ReleaseUsageAsync(Guid reservationId, CancellationToken cancellationToken = default);
+    Task<Result<int>> ReleaseExpiredReservationsAsync(CancellationToken cancellationToken = default);
     Task<Result<PagedResponse<OrganizationBudget>>> GetMyBudgetsAsync();
     Task RecordUsageAsync(Guid organizationId, decimal cost, string currency, CancellationToken cancellationToken = default,
         DateTimeOffset? rateAt = null);
@@ -48,3 +54,7 @@ public interface ICostService
 }
 
 public sealed record UsageCheckResult(bool Allowed, string Reason, string Policy = "Reject");
+
+public sealed record UsageReservationLease(Guid Id, bool Reserved, DateTimeOffset ExpiresAt);
+
+public sealed record UsageSettlement(int Requests, long InputTokens, long OutputTokens, decimal Cost, string Currency);

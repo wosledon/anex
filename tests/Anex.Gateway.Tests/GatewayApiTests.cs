@@ -18,6 +18,7 @@
 // Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
 // Modified to cover organization sync conflicts and departed users (2026-12-25).
 // Modified to cover cached pricing, currency conversion, and calibrated supplier costs (2026-12-25).
+// Modified to verify streaming holds usage reservations until completion (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -275,6 +276,19 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         using var client = factory.CreateClient();
         var login = await LoginAsync(client, "dev-employee");
         var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(login.AccessToken);
+        Guid budgetId;
+        decimal budgetBefore;
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var setupUnitOfWork = setupScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = setupUnitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var now = DateTimeOffset.UtcNow;
+            var budget = setupUnitOfWork.Repository<Anex.Domain.Cost.Budget>().Query()
+                .Single(item => item.OrganizationId == employee.OrganizationId && item.PeriodStart <= now && item.PeriodEnd > now);
+            budgetId = budget.Id;
+            budgetBefore = budget.UsedAmount;
+        }
+
         using var scope = factory.Services.CreateScope();
         var accessor = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
         accessor.HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
@@ -290,10 +304,28 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.True(result.IsSuccess, result.Error?.ToString());
         var key = Assert.Single(limiter.Entered);
         Assert.Empty(limiter.Exited);
+        using (var heldScope = factory.Services.CreateScope())
+        {
+            var heldBudget = heldScope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .Repository<Anex.Domain.Cost.Budget>().Query().Single(item => item.Id == budgetId);
+            Assert.True(heldBudget.ReservedAmount > 0);
+            Assert.Equal(budgetBefore, heldBudget.UsedAmount);
+        }
 
         var completion = await invocations.CompleteStreamingAsync(result.Value, new StreamingUsage(12, 4), true, false);
         Assert.True(completion.IsSuccess, completion.Error?.ToString());
         Assert.Equal(key, Assert.Single(limiter.Exited));
+        using (var settledScope = factory.Services.CreateScope())
+        {
+            var settledUnitOfWork = settledScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var settledBudget = settledUnitOfWork.Repository<Anex.Domain.Cost.Budget>().Query().Single(item => item.Id == budgetId);
+            Assert.Equal(0m, settledBudget.ReservedAmount);
+            Assert.True(settledBudget.UsedAmount > budgetBefore);
+            var reservation = settledUnitOfWork.Repository<Anex.Domain.Cost.UsageReservation>().Query()
+                .Single(item => item.OrganizationId == settledBudget.OrganizationId);
+            Assert.Equal(Anex.Domain.Cost.UsageReservation.SettledStatus, reservation.Status);
+        }
+
         accessor.HttpContext = null;
     }
 

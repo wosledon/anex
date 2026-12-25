@@ -13,6 +13,7 @@
 // Modified to route using request estimates and configured personal offers (2026-12-25).
 // Modified to hold the actual supplier's concurrency permit for the stream lifetime (2026-12-25).
 // Modified to account invocation costs with target currency, cached prices, and locked exchange rates (2026-12-25).
+// Modified to reserve quota and budget capacity before invocation and settle it on completion (2026-12-25).
 
 using System.Diagnostics;
 using System.Net;
@@ -25,6 +26,7 @@ using Anex.Application.Routing;
 using Anex.Application.Security;
 using Anex.Application.Telemetry;
 using Anex.Contracts.Catalog;
+using Anex.Contracts.Telemetry;
 using Anex.Core.Primitives;
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -53,6 +55,9 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
     {
         var started = clock.UtcNow;
         var timer = Stopwatch.StartNew();
+        UsageReservationLease? reservation = null;
+        var reservationFinalized = false;
+        var streamOwnsReservation = false;
         var context = permissions.Current;
         if (!context.Has(Anex.Domain.Permissions.ModelInvoke))
         {
@@ -180,19 +185,21 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
             targets = costedTargets.Select(item => item.Target).ToList();
             var selected = targets[0];
             var price = costedTargets.Max(item => item.BaseCost);
-            var usageCheck = await costs.CheckUsageAsync(model.Code, inputTokens, outputTokens, price, reportCurrency);
-            if (!usageCheck.IsSuccess)
+            var reservationResult = await costs.ReserveUsageAsync(model.Code, inputTokens, outputTokens, price,
+                reportCurrency, started + reliability.TotalTimeout + TimeSpan.FromMinutes(1), cancellationToken);
+            if (!reservationResult.IsSuccess)
             {
-                return Result<ModelInvocationOutcome>.Failure(usageCheck.Error!);
+                if (reservationResult.Error!.Code is "quota-exceeded" or "budget-exceeded")
+                {
+                    await securityEvents.RecordAsync("quota.rejected", SecurityRisk.Medium, context.SubjectId,
+                        context.WorkloadIdentityId, organizationId, request.TraceId,
+                        metadataHash: Hash(reservationResult.Error.Code));
+                }
+
+                return Result<ModelInvocationOutcome>.Failure(reservationResult.Error);
             }
 
-            if (!usageCheck.Value.Allowed)
-            {
-                await securityEvents.RecordAsync("quota.rejected", SecurityRisk.Medium, context.SubjectId,
-                    context.WorkloadIdentityId, organizationId, request.TraceId, metadataHash: Hash(usageCheck.Value.Reason));
-                return Result<ModelInvocationOutcome>.Failure(new ResultError(ResultErrorKind.Forbidden, usageCheck.Value.Reason,
-                    "The request exceeds the configured quota or budget."));
-            }
+            reservation = reservationResult.Value;
 
             var concurrencyLimit = unitOfWork.Repository<Quota>().Query().Where(q => q.ConcurrencyLimit > 0 &&
                 (q.OrganizationId == organizationId || q.ModelId == model.Id)).Select(q => q.ConcurrencyLimit).FirstOrDefault();
@@ -259,7 +266,8 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
 
                                 await RecordFailureAsync(request, model, target, organizationId, started, timer.ElapsedMilliseconds,
                                     statusCode, code, type, false, cancellationToken.IsCancellationRequested,
-                                    targetIndex, attempt, CancellationToken.None);
+                                    targetIndex, attempt, reservation?.Id ?? Guid.Empty, CancellationToken.None);
+                                reservationFinalized = true;
                                 return Result.Success(ErrorOutcome(request, model.Code, statusCode, code, message, type));
                             }
 
@@ -276,14 +284,16 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                                             var status = cancelled ? 499 : timedOut ? 504 : completed ? 200 : 502;
                                             var cost = CalculateCost(target, usage.InputTokens, usage.OutputTokens, usage.CachedInputTokens);
                                             var cachedSavings = CalculateCachedSavings(target, usage.CachedInputTokens);
-                                            var record = await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId,
+                                            var record = await RecordCallAndSettleAsync(CallInput(request, model, target, organizationId,
                                                 started, timer.ElapsedMilliseconds, status, !cancelled && !timedOut && completed, usage, cost,
                                                 cancelled ? "request_cancelled" : timedOut ? "request_timeout" : completed ? null : "stream_interrupted",
                                                 cancelled ? "cancelled" : timedOut ? "timeout" : completed ? null : "stream", targetIndex, attempt,
                                                 cancelled: cancelled, timedOut: timedOut, cancellationToken: ct,
                                                 currency: target.Currency, exchangeRate: RateToBase(target, started),
-                                                baseCurrency: reportCurrency, cachedSavings: cachedSavings));
-                                            if (completed) await costs.RecordUsageAsync(organizationId, cost, target.Currency, ct, started);
+                                                baseCurrency: reportCurrency, cachedSavings: cachedSavings),
+                                                reservation?.Id ?? Guid.Empty,
+                                                new UsageSettlement(1, usage.InputTokens, usage.OutputTokens, cost, target.Currency), ct);
+                                            reservationFinalized = true;
                                             return record.Map(_ => usage);
                                         }
                                         finally
@@ -293,6 +303,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                                         }
                                     });
                                 streamOwnsPermit = true;
+                                streamOwnsReservation = true;
                                 return Result.Success(streamingOutcome);
                             }
 
@@ -304,12 +315,15 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                             var cachedSavings = CalculateCachedSavings(target, actualUsage.CachedInputTokens);
                             var supplierCost = NormalizeSupplierCost(ExtractSupplierCost(bytes), target.Currency, started);
                             var billableCost = supplierCost ?? actualCost;
-                            await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId, started,
+                            await RecordCallAndSettleAsync(CallInput(request, model, target, organizationId, started,
                                 timer.ElapsedMilliseconds, 200, true, actualUsage, actualCost, null, null, targetIndex, attempt,
                                 cancellationToken: cancellationToken, supplierReportedCost: supplierCost,
                                 currency: target.Currency, exchangeRate: RateToBase(target, started),
-                                baseCurrency: reportCurrency, cachedSavings: cachedSavings));
-                            await costs.RecordUsageAsync(organizationId, billableCost, target.Currency, cancellationToken, started);
+                                baseCurrency: reportCurrency, cachedSavings: cachedSavings),
+                                reservation?.Id ?? Guid.Empty,
+                                new UsageSettlement(1, actualUsage.InputTokens, actualUsage.OutputTokens, billableCost, target.Currency),
+                                cancellationToken);
+                            reservationFinalized = true;
                             if (idempotencyKey is not null)
                             {
                                 await idempotency.StoreAsync(idempotencyKey, bytes, TimeSpan.FromMinutes(5), cancellationToken);
@@ -322,7 +336,9 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                         {
                             response?.Dispose();
                             await RecordFailureAsync(request, model, target, organizationId, started, timer.ElapsedMilliseconds,
-                                499, "request_cancelled", "cancelled", true, true, targetIndex, attempt, CancellationToken.None);
+                                499, "request_cancelled", "cancelled", true, true, targetIndex, attempt,
+                                reservation?.Id ?? Guid.Empty, CancellationToken.None);
+                            reservationFinalized = true;
                             throw;
                         }
                         catch (OperationCanceledException exception)
@@ -362,13 +378,16 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
             var timedOut = lastException is OperationCanceledException;
             await RecordFailureAsync(request, model, selected, organizationId, started, timer.ElapsedMilliseconds,
                 timedOut ? 504 : 503, timedOut ? "request_timeout" : "upstream_unavailable", timedOut ? "timeout" : "upstream",
-                timedOut, cancellationToken.IsCancellationRequested, targets.Count - 1, maxAttempts, CancellationToken.None);
+                timedOut, cancellationToken.IsCancellationRequested, targets.Count - 1, maxAttempts,
+                reservation?.Id ?? Guid.Empty, CancellationToken.None);
+            reservationFinalized = true;
             return Result<ModelInvocationOutcome>.Failure(new ResultError(ResultErrorKind.Unavailable,
                 timedOut ? "request_timeout" : overloaded ? "overloaded" : "upstream_unavailable",
                 timedOut ? "The model request timed out." : overloaded ? "The upstream concurrency limit has been reached." : "No healthy upstream completed the request."));
         }
         catch (ApplicationException exception)
         {
+            await ReleaseOwnedReservationAsync(reservation, reservationFinalized, streamOwnsReservation);
             return Result<ModelInvocationOutcome>.Failure(new ResultError(
                 exception.StatusCode switch
                 {
@@ -383,9 +402,40 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         }
         catch (Exception)
         {
+            await ReleaseOwnedReservationAsync(reservation, reservationFinalized, streamOwnsReservation);
             return Result<ModelInvocationOutcome>.Failure(new ResultError(ResultErrorKind.Failure,
                 "internal_error", "The model invocation could not be completed."));
         }
+    }
+
+    private async Task ReleaseOwnedReservationAsync(UsageReservationLease? reservation, bool finalized, bool streamOwnsReservation)
+    {
+        if (reservation is { Reserved: true } && !finalized && !streamOwnsReservation)
+        {
+            await costs.ReleaseUsageAsync(reservation.Id, CancellationToken.None);
+        }
+    }
+
+    private async Task<Result<CallDetail>> RecordCallAndSettleAsync(CallRecordInput input, Guid reservationId,
+        UsageSettlement settlement, CancellationToken cancellationToken)
+    {
+        var record = await telemetry.RecordCallAsync(input);
+        if (!record.IsSuccess)
+        {
+            if (reservationId != Guid.Empty)
+            {
+                await costs.ReleaseUsageAsync(reservationId, CancellationToken.None);
+            }
+
+            return record;
+        }
+
+        if (reservationId != Guid.Empty)
+        {
+            await costs.SettleUsageAsync(reservationId, settlement, cancellationToken);
+        }
+
+        return record;
     }
 
     public Task<Result<StreamingUsage>> CompleteStreamingAsync(ModelInvocationOutcome outcome, StreamingUsage usage,
@@ -529,13 +579,14 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
 
     private async Task RecordFailureAsync(ModelInvocationRequest request, ModelDefinition model, InvocationTarget target,
         Guid organizationId, DateTimeOffset started, long duration, int status, string code, string category,
-        bool timedOut, bool cancelled, int failoverCount, int retryCount, CancellationToken cancellationToken)
+        bool timedOut, bool cancelled, int failoverCount, int retryCount, Guid reservationId, CancellationToken cancellationToken)
     {
         var usage = new StreamingUsage();
-        await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId, started, duration, status,
-            false, usage, 0, code, category, failoverCount, retryCount,
-            cancelled: cancelled, timedOut: timedOut, cancellationToken: cancellationToken,
-            currency: target.Currency, exchangeRate: RateToBase(target, started), baseCurrency: currencies.DefaultCurrency));
+        await RecordCallAndSettleAsync(CallInput(request, model, target, organizationId, started, duration, status,
+                false, usage, 0, code, category, failoverCount, retryCount,
+                cancelled: cancelled, timedOut: timedOut, cancellationToken: cancellationToken,
+                currency: target.Currency, exchangeRate: RateToBase(target, started), baseCurrency: currencies.DefaultCurrency),
+            reservationId, new UsageSettlement(1, 0, 0, 0, target.Currency), cancellationToken);
     }
 
     private CallRecordInput CallInput(ModelInvocationRequest request, ModelDefinition model, InvocationTarget target,
