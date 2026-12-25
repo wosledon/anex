@@ -297,7 +297,7 @@ public sealed class DomainInvariantTests
     public void PersonalModelCachedPriceRequiresBasePrices()
     {
         var supplier = new PersonalSupplier(Guid.NewGuid(), Guid.NewGuid(), "Personal",
-            ModelProtocol.OpenAiCompletions, new Uri("https://personal.example/v1"), "BearerToken", "protected");
+            ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:8787/v1"), "BearerToken", "protected");
         Assert.Throws<ArgumentException>(() => supplier.AddModel("cached-only", "cached-only", null, null, "CNY", 4096, 0.5m));
         Assert.Throws<ArgumentException>(() => supplier.AddModel("missing-output", "missing-output", 1m, null, "CNY", 4096, 0.5m));
         var offer = supplier.AddModel("valid", "valid", 1m, 2m, "CNY", 4096, 0.5m);

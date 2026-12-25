@@ -250,7 +250,7 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
             var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Personal",
-                ModelProtocol.OpenAiCompletions, new Uri("https://personal.example/v1"), "BearerToken", "protected");
+                ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:8787/v1"), "BearerToken", "protected");
             supplier.AddModel("model", "upstream", 1, 2, "CNY", 4096);
             var route = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employee.Id, "model",
                 Anex.Domain.RouteStrategy.Priority, supplier.Id, supplier.Models.Single().Id, null, null);

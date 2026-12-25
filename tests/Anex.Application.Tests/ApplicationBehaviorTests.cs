@@ -588,7 +588,7 @@ public sealed class ApplicationBehaviorTests
         fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Self,
             [Anex.Domain.Permissions.ModelRead], []);
         var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employeeId, "Personal",
-            Anex.Domain.ModelProtocol.OpenAiCompletions, new Uri("https://personal.example/v1"), "BearerToken", "protected");
+            Anex.Domain.ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:8787/v1"), "BearerToken", "protected");
         supplier.ConfirmPolicy(false, now);
         var modelA = supplier.AddModel("model-a", "model-a", 1m, 2m, "CNY", 4096);
         var modelB = supplier.AddModel("model-b", "model-b", 1m, 2m, "CNY", 4096);
@@ -600,7 +600,7 @@ public sealed class ApplicationBehaviorTests
         await fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(routeA);
         await fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(routeB);
         var catalog = fixture.GetService<CatalogService>(s => s.AddScoped<ICatalogService, CatalogService>());
-        var request = new UpdatePersonalSupplierRequest("Personal", "https://personal.example/v1",
+        var request = new UpdatePersonalSupplierRequest("Personal", "http://127.0.0.1:8787/v1",
             SupplierAuthenticationMethod.BearerToken, "personal", null,
             [new PersonalSupplierModel("model-a", "model-a",
                 new ModelPrice("price", "model-a", 3m, 4m, 1m, "USD", now))],
