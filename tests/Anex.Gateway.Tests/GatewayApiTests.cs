@@ -15,6 +15,7 @@
 // Modified to test transient supplier health recovery (2026-12-25).
 // Modified to cover configured personal-route cost selection and failover (2026-12-25).
 // Modified to cover streaming concurrency permit lifetime (2026-12-25).
+// Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -720,6 +721,14 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         var deviceTokens = await client.PostAsJsonAsync("/api/v1/auth/device/token", new Anex.Contracts.Auth.DeviceTokenRequest(
             deviceResponse.DeviceCode, "test-client"));
         deviceTokens.EnsureSuccessStatusCode();
+        var deviceToken = await deviceTokens.Content.ReadFromJsonAsync<TokenResponse>();
+        var jwtReader = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();
+        var originalClaims = jwtReader.ReadJwtToken(tokens.AccessToken).Claims;
+        var deviceClaims = jwtReader.ReadJwtToken(deviceToken!.AccessToken).Claims;
+        Assert.Equal(originalClaims.Single(claim => claim.Type == "auth_time").Value,
+            deviceClaims.Single(claim => claim.Type == "auth_time").Value);
+        Assert.Equal(originalClaims.Where(claim => claim.Type == "amr").Select(claim => claim.Value),
+            deviceClaims.Where(claim => claim.Type == "amr").Select(claim => claim.Value));
     }
 
     [Fact]

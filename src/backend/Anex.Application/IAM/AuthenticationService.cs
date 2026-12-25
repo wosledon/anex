@@ -14,6 +14,7 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to support multiple identity providers and optional local passwords (2026-12-24).
 // Modified to separate external identity scopes from Anex authorization scopes (2026-12-25).
+// Modified to preserve verified device approval authentication context (2026-12-25).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -358,7 +359,7 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
     private async Task<DeviceAuthorizationResponse> ApproveDeviceRequestAsync(AuthorizationRequestDomain pending)
     {
         var context = Permissions.Current;
-        if (context.SubjectId == Guid.Empty)
+        if (context.SubjectId == Guid.Empty || context.SessionId is null)
         {
             throw new UnauthorizedAccessException();
         }
@@ -366,7 +367,9 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
         var user = await UnitOfWork.Repository<User>().FindAsync(context.SubjectId) ?? throw new KeyNotFoundException();
         EnsureUserActive(user);
         var code = RandomToken();
-        pending.Approve(user.Id, Hash(code), pending.UserCodeHash, null, Hash(user.Subject), Clock.UtcNow);
+        pending.Approve(user.Id, Hash(code), pending.UserCodeHash, null, Hash(user.Subject), Clock.UtcNow,
+            context.AuthenticationMethods is { Count: > 0 } ? context.AuthenticationMethods : ["device_code"],
+            context.AuthenticationTime);
         await UnitOfWork.SaveChangesAsync();
         return new DeviceAuthorizationResponse(pending.UserCodeHash ?? string.Empty, string.Empty,
             $"{configuration.Issuer.TrimEnd('/')}/oauth/device", 900, null, 5);
@@ -389,7 +392,8 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
                 var user = await UnitOfWork.Repository<User>().FindAsync(pending.UserId.Value) ?? throw new KeyNotFoundException();
                 EnsureUserActive(user);
                 var response = await IssueEmployeeSessionAsync(user, pending.DeviceId ?? Guid.NewGuid().ToString("N"),
-                    request.ClientId, pending.Scopes, Clock.UtcNow, ["pwd", "mfa"]);
+                    request.ClientId, pending.Scopes, pending.AuthenticationTime ?? Clock.UtcNow,
+                    (pending.AuthenticationMethods ?? "device_code").Split(',', StringSplitOptions.RemoveEmptyEntries));
                 pending.Complete(Clock.UtcNow);
                 await UnitOfWork.SaveChangesAsync();
                 return Result.Success(response);

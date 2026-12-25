@@ -12,6 +12,7 @@ Gateway 已实现：
 - Web HttpOnly Refresh Cookie + 内存 Access Token、Development 登录、OIDC/PKCE、设备码、工作负载 Token。
 - 多身份源认证支持配置多个 OIDC、飞书、钉钉入口；保留旧版单个 `Auth:Authority` 兼容配置。外部身份必须由平台管理员通过 API 显式绑定，不会按邮箱自动合并。
 - 外部授权只使用身份源配置的 Scope；未配置时 OIDC 默认使用 `openid profile email`，飞书和钉钉使用各自适配器默认值。Anex 内部权限 Scope 不发送给外部身份源。空的默认身份源配置视为未设置，单身份源时自动选用该身份源。
+- 设备授权必须由已登录的员工会话确认；设备令牌继承该会话经验证的认证时间和方式，不凭空声明 MFA。
 - 可选本地用户名/密码登录默认关闭；启用后由管理员为既有用户设置密码，使用 PBKDF2-SHA256、独立随机盐、失败锁定、限速和审计。Web 登录页按配置展示外部身份源和密码表单。
 - 认证身份源目前通过部署配置管理，没有管理端身份源编辑/测试界面；本地密码尚无自助恢复渠道或本地 MFA。外部身份源已做适配，但真实租户/IdP 联调尚未验证。
 - `/health/live`、`/health/ready`、`/health`、OpenAPI、Swagger UI、Hangfire Dashboard。
