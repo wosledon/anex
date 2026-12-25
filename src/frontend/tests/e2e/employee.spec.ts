@@ -36,7 +36,7 @@ test('employee overview remains usable on a narrow screen', async ({ page }) => 
 
 test('employee model center filters authorized models without exposing upstream mappings', async ({ page }) => {
   await loginAs(page, 'employee')
-  await page.getByRole('link', { name: 'Model center' }).click()
+  await page.getByRole('link', { name: 'Model center', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Model center' })).toBeVisible()
   await page.getByLabel('Model, capability or use case').fill('code')
   await expect(page.getByRole('heading', { name: 'Atlas Code 70B' })).toBeVisible()
