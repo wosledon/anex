@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to start authorization through the Anex gateway (2026-12-25).
+// Modified to send the selected sign-in provider to gateway authorization (2026-12-25).
 
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -49,7 +50,8 @@ public sealed class AuthenticationService : IAuthenticationService
 
     public async Task<UserInfoResponse> LoginAuthorizationCodeAsync(
         bool openBrowser = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? providerId = null)
     {
         var discovery = await _discoveryClient.GetAsync(cancellationToken);
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
@@ -59,7 +61,8 @@ public sealed class AuthenticationService : IAuthenticationService
         using var listener = new LoopbackCallbackListener(new Uri(_options.RedirectUri));
         using var startResponse = await _httpClient.PostAsJsonAsync(new Uri(_options.GatewayBaseUri, "/api/v1/auth/authorize"),
             new AuthorizationRequest(_options.ClientId, listener.RedirectUri.AbsoluteUri, _options.Scope,
-                state, nonce, challenge, "S256", _options.DeviceId, _options.ClientType),
+                state, nonce, challenge, "S256", _options.DeviceId, _options.ClientType,
+                ProviderId: providerId ?? _options.ProviderId),
             ContractJson.DefaultOptions, cancellationToken);
         if (!startResponse.IsSuccessStatusCode)
         {

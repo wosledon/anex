@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to test the gateway authorization-start flow (2026-12-25).
+// Modified to verify the selected sign-in provider is sent to gateway authorization (2026-12-25).
 
 using System.Net;
 using System.Net.Http.Json;
@@ -69,6 +70,7 @@ public sealed class LoopbackCallbackTests
                     Assert.Equal(options.GatewayBaseUri.Host, request.RequestUri.Host);
                     var start = await request.Content!.ReadFromJsonAsync<AuthorizationRequest>(ContractJson.DefaultOptions, cancellationToken);
                     Assert.Equal(options.ClientId, start!.ClientId);
+                    Assert.Equal("feishu", start.ProviderId);
                     redirect = start.RedirectUri;
                     return TestUtilities.Json(HttpStatusCode.OK, new AuthorizationStartResponse(
                         "https://identity.example/authorize", "gateway-state", "gateway-verifier", DateTimeOffset.UtcNow.AddMinutes(5)));
@@ -87,7 +89,7 @@ public sealed class LoopbackCallbackTests
         var service = new AuthenticationService(http, options, new OidcDiscoveryClient(http, options),
             new FakeTokenService(), launcher);
 
-        var user = await service.LoginAuthorizationCodeAsync();
+        var user = await service.LoginAuthorizationCodeAsync(providerId: "feishu");
 
         Assert.Equal("employee-1", user.EmployeeId);
         Assert.Equal("https://identity.example/authorize", launcher.OpenedUri?.ToString());

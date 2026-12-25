@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to load an optional sign-in provider from client configuration (2026-12-25).
 
 using Anex.Contracts.Auth;
 using Microsoft.Extensions.Configuration;
@@ -33,6 +34,7 @@ public static class AnexClientConfigurationLoader
             GatewayBaseUri = GetUri(configuration, "GatewayBaseUri") ?? new Uri("https://anex.corp.example", UriKind.Absolute),
             Authority = GetUri(configuration, "Authority"),
             ClientId = configuration["ClientId"] ?? "anex-employee",
+            ProviderId = configuration["ProviderId"],
             Scope = configuration["Scope"] ?? string.Join(' ', AnexScopes.EmployeeDefaults),
             RedirectUri = configuration["RedirectUri"] ?? "http://127.0.0.1:8788/callback",
             DeviceId = configuration["DeviceId"] ?? Environment.MachineName,

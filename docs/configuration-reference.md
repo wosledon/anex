@@ -267,6 +267,7 @@ Compose 的 `stop_grace_period=45s` 应大于 Gateway 关闭超时。修改前�
   "GatewayBaseUri": "https://anex.corp.example",
   "Authority": "https://idp.corp.example",
   "ClientId": "anex-employee",
+  "ProviderId": "",
   "Scope": "model:invoke workspace:report telemetry:write tool:report mcp:report",
   "RedirectUri": "http://127.0.0.1:8788/callback",
   "ClientType": "AnexCli",
@@ -282,6 +283,7 @@ Compose 的 `stop_grace_period=45s` 应大于 Gateway 关闭超时。修改前�
 | `ANEX_GATEWAYBASEURI` | `https://anex.corp.example` | Gateway HTTPS 地址 |
 | `ANEX_AUTHORITY` | 空 | 企业 OIDC Authority |
 | `ANEX_CLIENTID` | `anex-employee` | 客户端 ID |
+| `ANEX_PROVIDERID` | 空 | CLI/Desktop 授权码登录指定的身份源 ID；为空时使用 Gateway 默认身份源 |
 | `ANEX_SCOPE` | 五类授权范围 | 以空格分隔 |
 | `ANEX_REDIRECTURI` | `http://127.0.0.1:8788/callback` | 必须是回环地址 |
 | `ANEX_CONNECTORPORT` | `8787` | 本地连接器端口 |
