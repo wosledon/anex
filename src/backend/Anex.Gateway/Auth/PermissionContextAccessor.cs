@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to preserve verified authentication context for device authorization (2026-12-25).
 
 // Modified to add scoped API key authentication (2026-12-23).
 
@@ -43,6 +44,10 @@ public sealed class PermissionContextAccessor(IHttpContextAccessor httpContext, 
             var scopes = (user.FindFirst("scope")?.Value ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToArray();
             var permissions = user.FindAll("permission").Select(c => c.Value).ToList();
             var roles = user.FindAll("role").Select(c => c.Value).ToArray();
+            var authTime = long.TryParse(user.FindFirst("auth_time")?.Value, out var seconds) &&
+                           seconds >= DateTimeOffset.MinValue.ToUnixTimeSeconds() && seconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+                ? DateTimeOffset.FromUnixTimeSeconds(seconds) : (DateTimeOffset?)null;
+            var authMethods = user.FindAll("amr").Select(claim => claim.Value).ToArray();
             if (apiKey is not null)
             {
                 var apiKeyPermissions = scopes.Concat(permissions).Distinct().ToArray();
@@ -76,7 +81,7 @@ public sealed class PermissionContextAccessor(IHttpContextAccessor httpContext, 
                     return new PermissionContext(subject, organization,
                         dataScopes.OrderBy(s => s.Kind).Select(s => s.Kind).First(), permissions.Distinct().ToArray(),
                         dataScopes.Where(s => s.OrganizationId is not null).Select(s => s.OrganizationId!.Value).ToArray(),
-                        null, session, device, roles);
+                        null, session, device, roles, AuthenticationTime: authTime, AuthenticationMethods: authMethods);
                 }
             }
 
@@ -89,7 +94,8 @@ public sealed class PermissionContextAccessor(IHttpContextAccessor httpContext, 
             var organizationScope = GetOrganizationScope(subject, organization, roles);
             return new PermissionContext(subject, organization,
                 workload is not null ? DataScopeKind.Workload : roles.Contains("Employee") ? DataScopeKind.Self : DataScopeKind.Organization,
-                permissions.Distinct().ToArray(), organizationScope, workload, session, device, roles);
+                permissions.Distinct().ToArray(), organizationScope, workload, session, device, roles,
+                AuthenticationTime: authTime, AuthenticationMethods: authMethods);
         }
     }
 

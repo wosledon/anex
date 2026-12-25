@@ -10,6 +10,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to increment reservation row versions on save (2026-12-25).
+// Modified to retry database conflicts and detach reservation aggregates (2026-12-25).
 
 using System.Linq.Expressions;
 using Anex.Application.Common;
@@ -48,13 +50,23 @@ public sealed class UnitOfWork(AnexDbContext context) : IUnitOfWork
 
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
+        foreach (var entry in context.ChangeTracker.Entries<QuotaUsage>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            entry.Property(usage => usage.RowVersion).CurrentValue++;
+        }
+
+        foreach (var entry in context.ChangeTracker.Entries<Budget>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            entry.Property(budget => budget.RowVersion).CurrentValue++;
+        }
+
+        foreach (var entry in context.ChangeTracker.Entries<UsageReservation>().Where(entry => entry.State is EntityState.Modified))
+        {
+            entry.Property(reservation => reservation.RowVersion).CurrentValue++;
+        }
+
         if (context.Database.IsSqlite())
         {
-            foreach (var entry in context.ChangeTracker.Entries<QuotaUsage>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
-            {
-                entry.Property(usage => usage.RowVersion).CurrentValue++;
-            }
-
             foreach (var entry in context.ChangeTracker.Entries<RefreshToken>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
             {
                 entry.Property(token => token.RowVersion).CurrentValue++;
@@ -95,6 +107,12 @@ public sealed class UnitOfWork(AnexDbContext context) : IUnitOfWork
             DetachConflictEntries();
             return Result.Failure(new ResultError(ResultErrorKind.Conflict, "concurrency", "The operation conflicted with a concurrent update."));
         }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            DetachConflictEntries();
+            return Result.Failure(new ResultError(ResultErrorKind.Conflict, "db-conflict", "The operation conflicted with a concurrent database write."));
+        }
     }
 
     public async Task<Result<T>> InTransactionAsync<T>(Func<Task<Result<T>>> operation, CancellationToken cancellationToken = default)
@@ -123,12 +141,18 @@ public sealed class UnitOfWork(AnexDbContext context) : IUnitOfWork
             DetachConflictEntries();
             return Result<T>.Failure(new ResultError(ResultErrorKind.Conflict, "concurrency", "The operation conflicted with a concurrent update."));
         }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            DetachConflictEntries();
+            return Result<T>.Failure(new ResultError(ResultErrorKind.Conflict, "db-conflict", "The operation conflicted with a concurrent database write."));
+        }
     }
 
     private void DetachConflictEntries()
     {
         foreach (var entry in context.ChangeTracker.Entries()
-                     .Where(entry => entry.Entity is RefreshToken or AuthorizationRequest &&
+                     .Where(entry => entry.Entity is RefreshToken or AuthorizationRequest or QuotaUsage or Budget or UsageReservation &&
                          entry.State is EntityState.Added or EntityState.Modified))
         {
             entry.State = EntityState.Detached;

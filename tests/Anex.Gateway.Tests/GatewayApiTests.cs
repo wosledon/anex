@@ -10,14 +10,25 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover identity provider scope and default selection (2026-12-25).
+// Modified to test rollback when telemetry outbox publication fails (2026-12-25).
+// Modified to test transient supplier health recovery (2026-12-25).
+// Modified to cover configured personal-route cost selection and failover (2026-12-25).
+// Modified to cover streaming concurrency permit lifetime (2026-12-25).
+// Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
+// Modified to cover organization sync conflicts and departed users (2026-12-25).
+// Modified to cover cached pricing, currency conversion, and calibrated supplier costs (2026-12-25).
+// Modified to verify streaming holds usage reservations until completion (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
 // Modified to cover multi-provider linking and local-password authentication (2026-12-24).
+// Modified to cover admin-managed identity provider configuration and discovery (2026-12-25).
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Anex.Application.Catalog;
 using Anex.Application.Common;
 using Anex.Application.Gateway;
 using Anex.Application.Iam;
@@ -25,7 +36,11 @@ using Anex.Contracts.Auth;
 using Anex.Contracts.Catalog;
 using Anex.Contracts.Common;
 using Anex.Contracts.Identity;
+using Anex.Contracts.Telemetry;
+using Anex.Core.Primitives;
 using Anex.Domain.Iam;
+using Anex.Domain.Telemetry;
+using Anex.Infrastructure.Jobs;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
@@ -53,6 +68,57 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.Equal(HttpStatusCode.OK, openApi.StatusCode);
         var document = await openApi.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(document.GetProperty("paths").EnumerateObject().Count() > 100);
+    }
+
+    [Fact]
+    public async Task AdminCanManageIdentityProvidersWithoutExposingSecrets()
+    {
+        using var factory = new GatewayFactory { ConfigureOidcProvider = true };
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
+
+        var initial = await client.GetFromJsonAsync<PagedResponse<IdentityProviderResponse>>(
+            "/api/v1/admin/identity-providers", ContractJson.DefaultOptions);
+        var seeded = Assert.Single(initial!.Items);
+        Assert.Equal("corp-sso", seeded.Id);
+        Assert.False(seeded.SecretConfigured);
+
+        using var createdResponse = await client.PostAsJsonAsync("/api/v1/admin/identity-providers",
+            new CreateIdentityProviderRequest("feishu", "Feishu", "Feishu", "app-id", "app-secret", null,
+                "auth:user.id:read user_profile", true, 1, "tenant-1", null, null, null));
+        Assert.Equal(HttpStatusCode.Created, createdResponse.StatusCode);
+        var createdBody = await createdResponse.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("app-secret", createdBody);
+        var created = JsonSerializer.Deserialize<IdentityProviderResponse>(createdBody, ContractJson.DefaultOptions)!;
+        Assert.Equal("feishu", created.Id);
+        Assert.True(created.SecretConfigured);
+        Assert.Equal("tenant-1", created.TenantRestriction);
+
+        using var testResponse = await client.PostAsync("/api/v1/admin/identity-providers/feishu/test", null);
+        Assert.Equal(HttpStatusCode.OK, testResponse.StatusCode);
+        var tested = await testResponse.Content.ReadFromJsonAsync<IdentityProviderTestResponse>(ContractJson.DefaultOptions);
+        Assert.True(tested!.Reachable);
+
+        using var updateResponse = await client.PutAsJsonAsync("/api/v1/admin/identity-providers/corp-sso",
+            new UpdateIdentityProviderRequest("Corporate SSO", "Oidc", "test-client", null, "https://identity.example",
+                "openid profile", false, 0, null, null, null, null));
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        var publicProviders = await client.GetFromJsonAsync<AuthProviderDiscoveryResponse>("/api/v1/auth/providers",
+            ContractJson.DefaultOptions);
+        Assert.Equal("feishu", Assert.Single(publicProviders!.Providers).Id);
+
+        using var reorderResponse = await client.PutAsJsonAsync("/api/v1/admin/identity-providers/order",
+            new ReorderIdentityProvidersRequest(["feishu", "corp-sso"]));
+        Assert.Equal(HttpStatusCode.OK, reorderResponse.StatusCode);
+        var reordered = await reorderResponse.Content.ReadFromJsonAsync<IdentityProviderResponse[]>(ContractJson.DefaultOptions);
+        Assert.Equal(["feishu", "corp-sso"], reordered!.Select(provider => provider.Id).ToArray());
+
+        using var employeeClient = factory.CreateClient();
+        var employee = await LoginAsync(employeeClient, "dev-employee");
+        employeeClient.DefaultRequestHeaders.Authorization = new("Bearer", employee.AccessToken);
+        using var forbidden = await employeeClient.GetAsync("/api/v1/admin/identity-providers");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
     }
 
     [Fact]
@@ -129,6 +195,433 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         using var response = await client.PostAsJsonAsync("/api/v1/auth/password",
             new PasswordLoginRequest("employee@anex.invalid", "a-secure-password"));
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ExternalAuthorizationUsesProviderScopesAndSelectsTheOnlyProviderWhenDefaultIsBlank()
+    {
+        using var factory = new GatewayFactory { ConfigureOidcProvider = true };
+        using var client = factory.CreateClient();
+        var request = new Anex.Contracts.Auth.AuthorizationRequest("test-client", "http://127.0.0.1:5173/auth/callback",
+            "openid profile model:invoke telemetry:write", "state", "nonce", "challenge", "S256", "device", ClientType.Web);
+
+        using var response = await client.PostAsJsonAsync("/api/v1/auth/authorize", request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var start = await response.Content.ReadFromJsonAsync<AuthorizationStartResponse>();
+        var query = QueryHelpers.ParseQuery(new Uri(start!.AuthorizationUrl).Query);
+        Assert.Equal("openid profile custom-idp-scope", query["scope"].ToString());
+    }
+
+    [Fact]
+    public async Task TelemetryBatchRollsBackWhenOutboxPublicationFails()
+    {
+        using var factory = new GatewayFactory { FailTelemetryOutbox = true };
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(login.AccessToken);
+        string Claim(string name) => token.Claims.Single(claim => claim.Type == name).Value;
+        var eventId = Guid.NewGuid().ToString();
+        using var payload = JsonDocument.Parse("""{"resource_id":"rollback-test","registered":true}""");
+        var envelope = new EventEnvelope(eventId, 1, EventTypes.PromptUsed, DateTimeOffset.UtcNow,
+            Claim("sub"), Claim("org_node_id"), Claim("session_id"), Claim("device_id"), null, null,
+            TraceId.New(), payload.RootElement.Clone());
+
+        using var response = await client.PostAsJsonAsync("/v1/events/batch", new EventBatchUploadRequest([envelope]),
+            ContractJson.DefaultOptions);
+        Assert.True(response.StatusCode == HttpStatusCode.InternalServerError, await response.Content.ReadAsStringAsync());
+
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.False(unitOfWork.Repository<UsageEvent>().Query().Any(item => item.EventId == eventId));
+        Assert.False(unitOfWork.Repository<Anex.Domain.Configuration.OutboxEvent>().Query()
+            .Any(item => item.EventType == "telemetry.batch-accepted"));
+    }
+
+    [Fact]
+    public async Task TransientSupplierHealthFailureDoesNotDisablePersonalRoute()
+    {
+        using var factory = new GatewayFactory { UseControllableSupplierProbe = true };
+        using var client = factory.CreateClient();
+        Guid supplierId;
+        Guid routeId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Personal",
+                ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:8787/v1"), "BearerToken", "protected");
+            supplier.AddModel("model", "upstream", 1, 2, "CNY", 4096);
+            var route = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employee.Id, "model",
+                Anex.Domain.RouteStrategy.Priority, supplier.Id, supplier.Models.Single().Id, null, null);
+            await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(supplier);
+            await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(route);
+            await unitOfWork.SaveChangesAsync();
+            supplierId = supplier.Id;
+            routeId = route.Id;
+        }
+
+        var probe = factory.Services.GetRequiredService<ControllableSupplierProbe>();
+        using var jobScope = factory.Services.CreateScope();
+        var job = jobScope.ServiceProvider.GetRequiredService<IHealthCheckJob>();
+        probe.Healthy = false;
+        await job.ExecuteAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.False((await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().FindAsync(supplierId))!.Healthy);
+            Assert.True((await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
+        }
+
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var testResponse = await client.PostAsync($"/api/v1/me/suppliers/{supplierId}/test", null))
+        {
+            Assert.True(testResponse.IsSuccessStatusCode, await testResponse.Content.ReadAsStringAsync());
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.False((await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().FindAsync(supplierId))!.Healthy);
+            Assert.True((await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
+        }
+
+        probe.Healthy = true;
+        await job.ExecuteAsync();
+        using var finalScope = factory.Services.CreateScope();
+        var finalUnitOfWork = finalScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.True((await finalUnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().FindAsync(supplierId))!.Healthy);
+        Assert.True((await finalUnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
+    }
+
+    [Fact]
+    public async Task PersonalRoutingUsesEstimatedCostAndOnlyConfiguredOffersForFailover()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var primary = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Primary",
+                ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:5022/v1"), "BearerToken", "protected");
+            primary.AddModel("company-default", "configured-primary", 10, 10, "CNY", 4096);
+            primary.AddModel("other", "unconfigured-primary", 0, 0, "CNY", 4096);
+            var backup = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Backup",
+                ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:5022/v1"), "BearerToken", "protected");
+            backup.AddModel("other", "unconfigured-backup", 0, 0, "CNY", 4096);
+            backup.AddModel("company-default", "configured-backup", 1, 1, "CNY", 4096);
+            var route = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employee.Id, "company-default",
+                Anex.Domain.RouteStrategy.LowestCost, primary.Id, primary.Models.First().Id,
+                backup.Id, backup.Models.Last().Id);
+            await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(primary);
+            await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(backup);
+            await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(route);
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        var transport = (FakeUpstreamTransport)factory.Services.GetRequiredService<IUpstreamTransport>();
+        transport.FailedUpstreamModel = "configured-backup";
+        using var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        });
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.Equal(new[] { "configured-backup", "configured-primary" }, transport.RequestedModels.ToArray());
+    }
+
+    [Fact]
+    public async Task StreamingInvocationHoldsSupplierPermitUntilCompletion()
+    {
+        using var factory = new GatewayFactory { UseRecordingConcurrencyLimiter = true };
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(login.AccessToken);
+        Guid budgetId;
+        decimal budgetBefore;
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var setupUnitOfWork = setupScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = setupUnitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var now = DateTimeOffset.UtcNow;
+            var budget = setupUnitOfWork.Repository<Anex.Domain.Cost.Budget>().Query()
+                .Single(item => item.OrganizationId == employee.OrganizationId && item.PeriodStart <= now && item.PeriodEnd > now);
+            budgetId = budget.Id;
+            budgetBefore = budget.UsedAmount;
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var accessor = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
+        accessor.HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(token.Claims, "test"))
+        };
+        var invocations = scope.ServiceProvider.GetRequiredService<IModelInvocationService>();
+        var limiter = factory.Services.GetRequiredService<RecordingConcurrencyLimiter>();
+        using var body = JsonDocument.Parse("""{"model":"company-default","stream":true,"max_tokens":20,"messages":[{"role":"user","content":"hello"}]}""");
+        var result = await invocations.InvokeAsync(new ModelInvocationRequest("/v1/chat/completions",
+            ModelProtocol.OpenAiCompletions, body.RootElement.Clone(), true, TraceId.New().ToString(), null,
+            new Dictionary<string, string>()));
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        var key = Assert.Single(limiter.Entered);
+        Assert.Empty(limiter.Exited);
+        using (var heldScope = factory.Services.CreateScope())
+        {
+            var heldBudget = heldScope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .Repository<Anex.Domain.Cost.Budget>().Query().Single(item => item.Id == budgetId);
+            Assert.True(heldBudget.ReservedAmount > 0);
+            Assert.Equal(budgetBefore, heldBudget.UsedAmount);
+        }
+
+        var completion = await invocations.CompleteStreamingAsync(result.Value, new StreamingUsage(12, 4), true, false);
+        Assert.True(completion.IsSuccess, completion.Error?.ToString());
+        Assert.Equal(key, Assert.Single(limiter.Exited));
+        using (var settledScope = factory.Services.CreateScope())
+        {
+            var settledUnitOfWork = settledScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var settledBudget = settledUnitOfWork.Repository<Anex.Domain.Cost.Budget>().Query().Single(item => item.Id == budgetId);
+            Assert.Equal(0m, settledBudget.ReservedAmount);
+            Assert.True(settledBudget.UsedAmount > budgetBefore);
+            var reservation = settledUnitOfWork.Repository<Anex.Domain.Cost.UsageReservation>().Query()
+                .Single(item => item.OrganizationId == settledBudget.OrganizationId);
+            Assert.Equal(Anex.Domain.Cost.UsageReservation.SettledStatus, reservation.Status);
+        }
+
+        accessor.HttpContext = null;
+    }
+
+    [Fact]
+    public async Task InvocationUsesCachedPriceLockedRateAndCalibratedSupplierCost()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        Guid organizationId;
+        decimal budgetBefore;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var clock = scope.ServiceProvider.GetRequiredService<IApplicationClock>();
+            var model = unitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().Query(m => m.Prices)
+                .Single(m => m.Code == "company-default");
+            await unitOfWork.Repository<Anex.Domain.Catalog.ModelPrice>().AddAsync(new Anex.Domain.Catalog.ModelPrice
+            {
+                Id = Guid.NewGuid(),
+                ModelId = model.Id,
+                InputPerMillion = 2m,
+                OutputPerMillion = 4m,
+                CachedInputPerMillion = 0.5m,
+                Currency = "USD",
+                EffectiveFrom = clock.UtcNow
+            });
+            var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            organizationId = employee.OrganizationId;
+            await unitOfWork.Repository<Anex.Domain.Cost.ExchangeRate>().AddAsync(new Anex.Domain.Cost.ExchangeRate
+            {
+                BaseCurrency = "USD",
+                QuoteCurrency = "CNY",
+                Rate = 7m,
+                EffectiveAt = clock.UtcNow.AddMinutes(-10)
+            });
+            await unitOfWork.Repository<Anex.Domain.Cost.ExchangeRate>().AddAsync(new Anex.Domain.Cost.ExchangeRate
+            {
+                BaseCurrency = "EUR",
+                QuoteCurrency = "CNY",
+                Rate = 8m,
+                EffectiveAt = clock.UtcNow.AddMinutes(-10)
+            });
+            await unitOfWork.SaveChangesAsync();
+            budgetBefore = unitOfWork.Repository<Anex.Domain.Cost.Budget>().Query()
+                .Single(b => b.OrganizationId == organizationId && b.PeriodStart <= clock.UtcNow && b.PeriodEnd > clock.UtcNow)
+                .UsedAmount;
+        }
+
+        var transport = (FakeUpstreamTransport)factory.Services.GetRequiredService<IUpstreamTransport>();
+        transport.CachedInputTokens = 8;
+        transport.SupplierReportedCost = 0.001m;
+        transport.SupplierReportedCurrency = "EUR";
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        }))
+        {
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var call = unitOfWork.Repository<CallRecord>().Query().Single(item => item.ModelCode == "company-default");
+            Assert.Equal("USD", call.Currency);
+            Assert.Equal("CNY", call.BaseCurrency);
+            Assert.Equal(7m, call.ExchangeRate);
+            Assert.Equal(0.000028m, call.EstimatedCost);
+            Assert.Equal(0.008m, Math.Round(call.NormalizedCost, 9));
+            Assert.Equal(0.000084m, Math.Round(call.NormalizedCachedSavings, 9));
+            Assert.Equal(Math.Round(0.001m * 8m / 7m, 12), Math.Round(call.SupplierReportedCost!.Value, 12));
+            var checkTime = DateTimeOffset.UtcNow;
+            var budget = unitOfWork.Repository<Anex.Domain.Cost.Budget>().Query()
+                .Single(b => b.OrganizationId == organizationId && b.PeriodStart <= checkTime && b.PeriodEnd > checkTime);
+            Assert.Equal(0.008m, Math.Round(budget.UsedAmount - budgetBefore, 9));
+        }
+
+        client.DefaultRequestHeaders.Authorization = null;
+        var admin = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
+        var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToString("O"));
+        using var summaryResponse = await client.GetAsync($"/api/v1/admin/costs/summary?from={from}&to={to}");
+        Assert.True(summaryResponse.IsSuccessStatusCode, await summaryResponse.Content.ReadAsStringAsync());
+        var summary = await summaryResponse.Content.ReadFromJsonAsync<Anex.Contracts.Cost.CostSummary>(ContractJson.DefaultOptions);
+        Assert.Equal("CNY", summary!.Currency);
+        Assert.Equal(0.008m, Math.Round(summary.EstimatedCost, 9));
+        Assert.Equal(0.000084m, Math.Round(summary.CachedTokenSavings.Amount, 9));
+    }
+
+    [Fact]
+    public async Task InvocationRejectsPricedModelWhenExchangeRateIsMissing()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var clock = scope.ServiceProvider.GetRequiredService<IApplicationClock>();
+            var model = unitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().Query(m => m.Prices)
+                .Single(m => m.Code == "company-default");
+            await unitOfWork.Repository<Anex.Domain.Catalog.ModelPrice>().AddAsync(new Anex.Domain.Catalog.ModelPrice
+            {
+                Id = Guid.NewGuid(),
+                ModelId = model.Id,
+                InputPerMillion = 2m,
+                OutputPerMillion = 4m,
+                CachedInputPerMillion = 0.5m,
+                Currency = "USD",
+                EffectiveFrom = clock.UtcNow
+            });
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        var transport = (FakeUpstreamTransport)factory.Services.GetRequiredService<IUpstreamTransport>();
+        using var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Empty(transport.RequestedModels);
+    }
+
+    [Fact]
+    public async Task OrganizationSyncPreservesConflictsUntilAnAuthorizedDecision()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        Guid organizationId;
+        Guid apiKeyId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var organization = new Organization(Guid.NewGuid(), "Local name", "SYNC-TEST", null, 0, "sync-test");
+            await unitOfWork.Repository<Organization>().AddAsync(organization);
+            var user = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var apiKey = new ApiKey(Guid.NewGuid(), "test", user.Id, null, user.OrganizationId,
+                "test-prefix", "test-hash", "model.invoke", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+            await unitOfWork.Repository<ApiKey>().AddAsync(apiKey);
+            await unitOfWork.SaveChangesAsync();
+            organizationId = organization.Id;
+            apiKeyId = apiKey.Id;
+        }
+
+        async Task SyncAsync(string sourceName)
+        {
+            using var scope = factory.Services.CreateScope();
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var run = new OrganizationSyncRun(Guid.NewGuid(), "HrApi", "Manual", DateTimeOffset.UtcNow);
+            await unitOfWork.Repository<OrganizationSyncRun>().AddAsync(run);
+            await unitOfWork.SaveChangesAsync();
+            var payload = JsonSerializer.Serialize(new
+            {
+                organizations = new[] { new { externalId = "sync-test", name = sourceName, code = "SYNC-TEST" } },
+                users = new[] { new { subject = "dev-employee", orgExternalId = "missing", status = "departed" } }
+            });
+            using var http = new HttpClient(new FixedResponseHandler(payload));
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["OrganizationSync:Endpoint"] = "https://hr.example/sync" }).Build();
+            var job = new Anex.Infrastructure.Jobs.OrganizationSyncJob(unitOfWork, new FixedHttpClientFactory(http), configuration,
+                scope.ServiceProvider.GetRequiredService<IApplicationClock>(), scope.ServiceProvider.GetRequiredService<IAuditWriter>());
+            await job.ExecuteAsync(run.Id);
+        }
+
+        await SyncAsync("Source name");
+        Guid conflictId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var organization = (await unitOfWork.Repository<Organization>().FindAsync(organizationId))!;
+            Assert.Equal("Local name", organization.Name);
+            Assert.True(organization.SyncConflictPending);
+            conflictId = unitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().Query()
+                .Single(item => item.EntityId == organizationId.ToString()).Id;
+            Assert.Equal(Anex.Domain.EntityStatus.Disabled,
+                unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee").Status);
+            Assert.Equal(Anex.Domain.EntityStatus.Disabled,
+                (await unitOfWork.Repository<ApiKey>().FindAsync(apiKeyId))!.Status);
+        }
+
+        await SyncAsync("Source name updated");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var conflict = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .Repository<Anex.Domain.Iam.OrganizationSyncConflict>().FindAsync(conflictId);
+            Assert.Equal("Source name updated", conflict!.SourceValue);
+        }
+        using (var response = await client.PostAsJsonAsync("/api/v1/admin/organizations/sync-conflicts/resolve",
+                   new ResolveOrganizationConflictRequest(conflictId.ToString(), OrganizationConflictResolution.ManualOverride)))
+        {
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        }
+        await SyncAsync("Source name updated");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var organization = (await unitOfWork.Repository<Organization>().FindAsync(organizationId))!;
+            Assert.Equal("Local name", organization.Name);
+            Assert.False(organization.SyncConflictPending);
+            Assert.Single(unitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().Query()
+                .Where(item => item.EntityId == organizationId.ToString()));
+        }
+
+        await SyncAsync("New source name");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            conflictId = unitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().Query()
+                .Single(item => item.EntityId == organizationId.ToString() && item.ResolvedAt == null).Id;
+        }
+        using (var response = await client.PostAsJsonAsync("/api/v1/admin/organizations/sync-conflicts/resolve",
+                   new ResolveOrganizationConflictRequest(conflictId.ToString(), OrganizationConflictResolution.AuthoritativeSourceWins)))
+        {
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        }
+        using var finalScope = factory.Services.CreateScope();
+        var finalOrganization = await finalScope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+            .Repository<Organization>().FindAsync(organizationId);
+        Assert.Equal("New source name", finalOrganization!.Name);
+        Assert.False(finalOrganization.SyncConflictPending);
     }
 
     [Fact]
@@ -557,6 +1050,14 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         var deviceTokens = await client.PostAsJsonAsync("/api/v1/auth/device/token", new Anex.Contracts.Auth.DeviceTokenRequest(
             deviceResponse.DeviceCode, "test-client"));
         deviceTokens.EnsureSuccessStatusCode();
+        var deviceToken = await deviceTokens.Content.ReadFromJsonAsync<TokenResponse>();
+        var jwtReader = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler();
+        var originalClaims = jwtReader.ReadJwtToken(tokens.AccessToken).Claims;
+        var deviceClaims = jwtReader.ReadJwtToken(deviceToken!.AccessToken).Claims;
+        Assert.Equal(originalClaims.Single(claim => claim.Type == "auth_time").Value,
+            deviceClaims.Single(claim => claim.Type == "auth_time").Value);
+        Assert.Equal(originalClaims.Where(claim => claim.Type == "amr").Select(claim => claim.Value),
+            deviceClaims.Where(claim => claim.Type == "amr").Select(claim => claim.Value));
     }
 
     [Fact]
@@ -587,6 +1088,9 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
 
     public bool LocalPasswordEnabled { get; init; }
     public bool ConfigureOidcProvider { get; init; }
+    public bool FailTelemetryOutbox { get; init; }
+    public bool UseControllableSupplierProbe { get; init; }
+    public bool UseRecordingConcurrencyLimiter { get; init; }
 
     public GatewayFactory()
     {
@@ -618,8 +1122,9 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
             .UseSetting("Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command", "Warning");
         if (ConfigureOidcProvider)
         {
+            builder.UseSetting("Auth:DefaultProviderId", string.Empty);
             builder.UseSetting("Auth:ProvidersJson",
-                """[{"id":"corp-sso","displayName":"Corporate SSO","kind":"Oidc","clientId":"test-client","clientSecret":"","authority":"https://identity.example"}]""");
+                """[{"id":"corp-sso","displayName":"Corporate SSO","kind":"Oidc","clientId":"test-client","clientSecret":"","authority":"https://identity.example","scopes":"openid profile custom-idp-scope"}]""");
         }
 
         builder.ConfigureServices(services =>
@@ -632,6 +1137,23 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
             {
                 services.RemoveAll<IExternalIdentityClient>();
                 services.AddSingleton<IExternalIdentityClient, FakeExternalIdentityClient>();
+            }
+            if (FailTelemetryOutbox)
+            {
+                services.RemoveAll<IOutboxWriter>();
+                services.AddScoped<IOutboxWriter, FailingTelemetryOutbox>();
+            }
+            if (UseControllableSupplierProbe)
+            {
+                services.RemoveAll<ISupplierProbe>();
+                services.AddSingleton<ControllableSupplierProbe>();
+                services.AddSingleton<ISupplierProbe>(provider => provider.GetRequiredService<ControllableSupplierProbe>());
+            }
+            if (UseRecordingConcurrencyLimiter)
+            {
+                services.RemoveAll<IConcurrencyLimiter>();
+                services.AddSingleton<RecordingConcurrencyLimiter>();
+                services.AddSingleton<IConcurrencyLimiter>(provider => provider.GetRequiredService<RecordingConcurrencyLimiter>());
             }
         });
     }
@@ -650,23 +1172,82 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
     }
 }
 
+internal sealed class FailingTelemetryOutbox : IOutboxWriter
+{
+    public Task PublishAsync(string eventType, object payload, CancellationToken cancellationToken = default) =>
+        throw new IOException("Simulated outbox failure");
+}
+
+internal sealed class FixedResponseHandler(string payload) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload, Encoding.UTF8, "application/json")
+        });
+}
+
+internal sealed class FixedHttpClientFactory(HttpClient client) : IHttpClientFactory
+{
+    public HttpClient CreateClient(string name) => client;
+}
+
+internal sealed class RecordingConcurrencyLimiter : IConcurrencyLimiter
+{
+    public List<string> Entered { get; } = [];
+    public List<string> Exited { get; } = [];
+    public bool TryEnter(string key, int limit) { Entered.Add(key); return true; }
+    public void Exit(string key) => Exited.Add(key);
+}
+
+internal sealed class ControllableSupplierProbe : ISupplierProbe
+{
+    public bool Healthy { get; set; }
+
+    public Task<SupplierHealthResponse> ProbeAsync(Anex.Domain.Catalog.Supplier supplier,
+        Anex.Domain.Catalog.SupplierCredential credential, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SupplierHealthResponse(supplier.Id.ToString(), Healthy, DateTimeOffset.UtcNow, 1, 0));
+
+    public Task<SupplierHealthResponse> ProbeAsync(Anex.Domain.Catalog.PersonalSupplier supplier,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SupplierHealthResponse(supplier.Id.ToString(), Healthy, DateTimeOffset.UtcNow, 1, 0));
+}
+
 internal sealed class FakeExternalIdentityClient : IExternalIdentityClient
 {
     public static DateTimeOffset AuthenticationTime { get; } = DateTimeOffset.FromUnixTimeSeconds(1_700_000_000);
 
     public string BuildAuthorizationUrl(ExternalIdentityProvider provider, Uri callbackUri, string codeChallenge,
-        string state, string nonce, string scopes, string? loginHint) => "https://identity.example/authorize";
+        string state, string nonce, string scopes, string? loginHint) =>
+        QueryHelpers.AddQueryString("https://identity.example/authorize", "scope", scopes);
 
     public Task<ExternalIdentityResult> ExchangeCodeAsync(ExternalIdentityProvider provider, string code,
         Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default) =>
         Task.FromResult(new ExternalIdentityResult("external-subject", "external-tenant", "Development Employee",
             "employee@anex.invalid", ["pwd", "mfa"], AuthenticationTime));
+
+    public Task<string> TestAsync(ExternalIdentityProvider provider, CancellationToken cancellationToken = default) =>
+        Task.FromResult("The identity provider configuration is reachable.");
 }
 
 internal sealed class FakeUpstreamTransport : IUpstreamTransport
 {
+    public string? FailedUpstreamModel { get; set; }
+    public int CachedInputTokens { get; set; }
+    public decimal? SupplierReportedCost { get; set; }
+    public string? SupplierReportedCurrency { get; set; }
+    public System.Collections.Concurrent.ConcurrentQueue<string> RequestedModels { get; } = new();
+
     public Task<HttpResponseMessage> SendAsync(UpstreamRequest request, CancellationToken cancellationToken = default)
     {
+        RequestedModels.Enqueue(request.UpstreamModelId);
+        if (request.UpstreamModelId == FailedUpstreamModel)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            {
+                Content = new StringContent("{\"error\":{\"message\":\"unavailable\"}}", Encoding.UTF8, "application/json")
+            });
+        }
         var stream = request.Body.TryGetProperty("stream", out var value) && value.ValueKind == JsonValueKind.True;
         var raw = request.Body.GetRawText();
         HttpContent content = raw.Contains("slow-stream", StringComparison.Ordinal)
@@ -679,7 +1260,7 @@ internal sealed class FakeUpstreamTransport : IUpstreamTransport
         return Task.FromResult(response);
     }
 
-    private static HttpContent JsonContent(ModelProtocol protocol)
+    private HttpContent JsonContent(ModelProtocol protocol)
     {
         var json = protocol switch
         {
@@ -689,6 +1270,18 @@ internal sealed class FakeUpstreamTransport : IUpstreamTransport
             ModelProtocol.Rerank => "{\"object\":\"list\",\"results\":[{\"index\":0,\"relevance_score\":0.9}],\"model\":\"mock-rerank\",\"usage\":{\"total_tokens\":12}}",
             _ => "{\"id\":\"chatcmpl_test\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"mock-chat\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"mock\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4,\"total_tokens\":16}}"
         };
+        if (CachedInputTokens > 0 && protocol == ModelProtocol.OpenAiCompletions)
+        {
+            json = json.Replace("\"usage\":{", $"\"usage\":{{\"prompt_tokens_details\":{{\"cached_tokens\":{CachedInputTokens}}},");
+        }
+
+        if (SupplierReportedCost is { } reported)
+        {
+            var currency = string.IsNullOrWhiteSpace(SupplierReportedCurrency) ? "USD" : SupplierReportedCurrency;
+            json = json[..^1] +
+                $",\"cost\":{reported.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"currency\":\"{currency}\"}}";
+        }
+
         return new StringContent(json, Encoding.UTF8, "application/json");
     }
 

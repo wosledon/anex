@@ -13,6 +13,7 @@
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to cover admin identity provider mock operations (2026-12-25).
 
 import { describe, expect, it } from 'vitest'
 import { getMockResponse } from './mock-data'
@@ -44,6 +45,7 @@ const paths = [
   '/api/v1/admin/organizations/sync-jobs',
   '/api/v1/admin/developer-portal',
   '/api/v1/admin/settings',
+  '/api/v1/admin/identity-providers',
   '/api/v1/admin/config-releases',
   '/api/v1/admin/config-releases/diagnostics',
   '/api/v1/me',
@@ -234,4 +236,127 @@ describe('mock API fixture coverage', () => {
       getMockResponse<{ deleted: boolean }>(`/api/v1/admin/organizations/${createdOrg.id}`, { method: 'DELETE' }).deleted,
     ).toBe(true)
   })
+  it('manages identity providers in mock mode with write-only secrets', () => {
+    const created = getMockResponse<{
+      id: string
+      secretConfigured: boolean
+      tenantRestriction: string | null
+      enabled: boolean
+    }>('/api/v1/admin/identity-providers', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'Feishu',
+        displayName: 'Feishu Login',
+        kind: 'Feishu',
+        clientId: 'feishu-app',
+        clientSecret: 'feishu-secret',
+        enabled: true,
+        sortOrder: 1,
+        tenantRestriction: 'tenant-1',
+      }),
+    })
+    expect(created).toMatchObject({
+      id: 'feishu',
+      secretConfigured: true,
+      tenantRestriction: 'tenant-1',
+      enabled: true,
+    })
+    expect(() =>
+      getMockResponse('/api/v1/admin/identity-providers', {
+        method: 'POST',
+        body: JSON.stringify({ id: 'feishu' }),
+      }),
+    ).toThrow(/already exists/)
+    expect(() =>
+      getMockResponse('/api/v1/admin/identity-providers', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    ).toThrow(/provider ID/)
+
+    const updated = getMockResponse<{
+      displayName: string
+      enabled: boolean
+      secretConfigured: boolean
+      authority: string | null
+      tenantRestriction: string | null
+    }>('/api/v1/admin/identity-providers/feishu', {
+      method: 'PUT',
+      body: JSON.stringify({
+        displayName: 'Feishu Updated',
+        kind: 'Oidc',
+        clientId: 'client-2',
+        authority: 'https://idp.example',
+        scopes: 'openid profile',
+        enabled: false,
+        tenantRestriction: null,
+      }),
+    })
+    expect(updated).toMatchObject({
+      displayName: 'Feishu Updated',
+      enabled: false,
+      secretConfigured: true,
+      authority: 'https://idp.example',
+      tenantRestriction: null,
+    })
+    expect(() =>
+      getMockResponse('/api/v1/admin/identity-providers/missing', {
+        method: 'PUT',
+        body: JSON.stringify({ displayName: 'Missing' }),
+      }),
+    ).toThrow(/not found/)
+
+    const claimsUpdated = getMockResponse<{
+      authority: string | null
+      scopes: string | null
+      subjectClaim: string | null
+      emailClaim: string | null
+      displayNameClaim: string | null
+      enabled: boolean
+    }>('/api/v1/admin/identity-providers/feishu', {
+      method: 'PUT',
+      body: JSON.stringify({
+        displayName: 'Feishu Claims',
+        kind: 'Feishu',
+        clientId: 'feishu-app',
+        authority: null,
+        scopes: null,
+        enabled: true,
+        tenantRestriction: 'tenant-2',
+        subjectClaim: 'open_id',
+        emailClaim: 'email',
+        displayNameClaim: 'name',
+      }),
+    })
+    expect(claimsUpdated).toMatchObject({
+      authority: null,
+      scopes: null,
+      enabled: true,
+      subjectClaim: 'open_id',
+      emailClaim: 'email',
+      displayNameClaim: 'name',
+    })
+    const minimal = getMockResponse<{ authority: string | null; enabled: boolean; sortOrder: number }>(
+      '/api/v1/admin/identity-providers',
+      {
+        method: 'POST',
+        body: JSON.stringify({ id: 'minimal', displayName: 'Minimal', kind: 'Oidc', clientId: 'client' }),
+      },
+    )
+    expect(minimal).toMatchObject({ authority: null, enabled: true, sortOrder: 2 })
+    const tested = getMockResponse<{ reachable: boolean }>('/api/v1/admin/identity-providers/feishu/test', {
+      method: 'POST',
+    })
+    expect(tested.reachable).toBe(true)
+    const reordered = getMockResponse<{ id: string; sortOrder: number }[]>(
+      '/api/v1/admin/identity-providers/order',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ providerIds: ['feishu', 'company-sso', 'minimal'] }),
+      },
+    )
+    expect(reordered.map((provider) => provider.id)).toEqual(['feishu', 'company-sso', 'minimal'])
+    expect(reordered.map((provider) => provider.sortOrder)).toEqual([0, 1, 2])
+  })
+
 })

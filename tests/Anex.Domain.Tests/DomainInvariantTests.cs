@@ -10,6 +10,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover converted route selection and locked call cost fields (2026-12-25).
+// Modified to cover cached personal prices and reservation state transitions (2026-12-25).
 
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -213,6 +215,108 @@ public sealed class DomainInvariantTests
         Assert.Contains(Permissions.NodeAdmin, permission => permission == Permissions.QuotaManage);
         Assert.DoesNotContain(Permissions.SecurityAuditor, permission => permission == Permissions.SecurityManage);
         Assert.Contains(Permissions.Finance, permission => permission == Permissions.CostRead);
+    }
+
+    [Fact]
+    public void LowestCostRouteComparesConvertedCurrenciesAndSkipsMissingRates()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var route = new RouteDefinition(Guid.NewGuid(), "route", 1, now);
+        var entry = route.AddNode(RouteNodeKind.ExposedModel, "model");
+        var strategy = route.AddNode(RouteNodeKind.Strategy, "strategy", "{\"strategy\":\"LowestCost\"}");
+        var usdNode = route.AddNode(RouteNodeKind.Supplier, "usd");
+        var cnyNode = route.AddNode(RouteNodeKind.Supplier, "cny");
+        route.AddEdge(entry.Id, strategy.Id);
+        route.AddEdge(strategy.Id, usdNode.Id);
+        route.AddEdge(strategy.Id, cnyNode.Id);
+        var candidates = new Dictionary<Guid, RouteCandidate>
+        {
+            [usdNode.Id] = new(usdNode.Id, Guid.NewGuid(), Guid.NewGuid(), "usd", "USD supplier",
+                ModelProtocol.OpenAiCompletions, 0, 1, 10, 1m, 1m, "USD", true, false, 0.5m),
+            [cnyNode.Id] = new(cnyNode.Id, Guid.NewGuid(), Guid.NewGuid(), "cny", "CNY supplier",
+                ModelProtocol.OpenAiCompletions, 0, 1, 10, 10m, 10m, "CNY", true, false)
+        };
+        var evaluator = new RouteEvaluator();
+
+        var converted = evaluator.Evaluate(route, new RouteEvaluationInput("model", Guid.NewGuid(), new HashSet<Guid>(),
+            new Dictionary<string, string>(), 1_000_000, 0, "trace", CostCurrency: "CNY",
+            ExchangeRate: (from, to) => from == "USD" && to == "CNY" ? 7m : null), candidates);
+        Assert.Equal(usdNode.Id, converted.Selected.UpstreamId);
+        Assert.Equal(7m, converted.EstimatedCost);
+
+        var missing = evaluator.Evaluate(route, new RouteEvaluationInput("model", Guid.NewGuid(), new HashSet<Guid>(),
+            new Dictionary<string, string>(), 1_000_000, 0, "trace", CostCurrency: "CNY"), candidates);
+        Assert.Equal(cnyNode.Id, missing.Selected.UpstreamId);
+
+        var cached = candidates[usdNode.Id].EstimatedCost(1_000_000, 0, "CNY",
+            (from, to) => from == "USD" && to == "CNY" ? 7m : null, cachedInputTokens: 1_000_000);
+        Assert.Equal(3.5m, cached);
+    }
+
+    [Fact]
+    public void PersonalRouteSelectsLowestConvertedOfferAndFallsBackWhenRateIsMissing()
+    {
+        var route = new PersonalRoute(Guid.NewGuid(), Guid.NewGuid(), "model", RouteStrategy.LowestCost,
+            Guid.NewGuid(), Guid.NewGuid(), null, null);
+        var primary = new PersonalModelOffer
+        {
+            Id = route.PrimaryModelOfferId,
+            SupplierId = route.PrimarySupplierId,
+            InputPricePerMillion = 10,
+            OutputPricePerMillion = 10,
+            Currency = "CNY"
+        };
+        var usd = new PersonalModelOffer
+        {
+            Id = Guid.NewGuid(),
+            SupplierId = route.PrimarySupplierId,
+            InputPricePerMillion = 1,
+            OutputPricePerMillion = 1,
+            Currency = "USD"
+        };
+
+        Assert.Same(usd, route.SelectOffer([primary, usd], 1_000_000, 0, "CNY",
+            (from, to) => from == "USD" && to == "CNY" ? 7m : null));
+        Assert.Same(primary, route.SelectOffer([primary, usd], 1_000_000, 0, "CNY"));
+    }
+
+    [Fact]
+    public void CallRecordLocksNormalizedCostAndCachedSavings()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var call = new CallRecord(Guid.NewGuid(), "trace", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+        call.RecordUsage(100, 50, 20, 0, 10m, "USD", 9m, 7m, "CNY", 2m);
+        Assert.Equal("USD", call.Currency);
+        Assert.Equal("CNY", call.BaseCurrency);
+        Assert.Equal(7m, call.ExchangeRate);
+        Assert.Equal(63m, call.NormalizedCost);
+        Assert.Equal(14m, call.NormalizedCachedSavings);
+    }
+
+    [Fact]
+    public void PersonalModelCachedPriceRequiresBasePrices()
+    {
+        var supplier = new PersonalSupplier(Guid.NewGuid(), Guid.NewGuid(), "Personal",
+            ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:8787/v1"), "BearerToken", "protected");
+        Assert.Throws<ArgumentException>(() => supplier.AddModel("cached-only", "cached-only", null, null, "CNY", 4096, 0.5m));
+        Assert.Throws<ArgumentException>(() => supplier.AddModel("missing-output", "missing-output", 1m, null, "CNY", 4096, 0.5m));
+        var offer = supplier.AddModel("valid", "valid", 1m, 2m, "CNY", 4096, 0.5m);
+        Assert.Equal(0.5m, offer.CachedInputPerMillion);
+    }
+
+    [Fact]
+    public void UsageReservationTransitionsAreOneWay()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var reservation = new UsageReservation(Guid.NewGuid(), Guid.NewGuid(), "trace", now, now.AddMinutes(5), now, "[]");
+        reservation.Release(now.AddSeconds(1));
+        reservation.Settle(now.AddSeconds(2));
+        Assert.Equal(UsageReservation.ReleasedStatus, reservation.Status);
+        Assert.True(reservation.IsReserved is false);
+        var settled = new UsageReservation(Guid.NewGuid(), Guid.NewGuid(), "trace-2", now, now.AddMinutes(5), now, "[]");
+        settled.Settle(now.AddSeconds(1));
+        settled.Release(now.AddSeconds(2));
+        Assert.Equal(UsageReservation.SettledStatus, settled.Status);
     }
 
     [Fact]

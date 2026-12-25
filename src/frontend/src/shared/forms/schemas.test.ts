@@ -70,7 +70,29 @@ describe('frontend form schemas', () => {
     const result = personalSupplierSchema.safeParse(supplier)
     expect(result.success).toBe(false)
     expect(
-      personalSupplierSchema.safeParse({ ...supplier, models: ['private-model'], dataPolicyAccepted: true }).success,
+      personalSupplierSchema.safeParse({
+        ...supplier,
+        models: [
+          { modelId: 'private-model', inputPrice: null, outputPrice: null, cachedInputPrice: null, currency: 'CNY' },
+        ],
+        dataPolicyAccepted: true,
+      }).success,
+    ).toBe(true)
+    expect(
+      personalSupplierSchema.safeParse({
+        ...supplier,
+        models: [{ modelId: 'private-model', inputPrice: 1, outputPrice: null, cachedInputPrice: null, currency: 'USD' }],
+        dataPolicyAccepted: true,
+      }).success,
+    ).toBe(false)
+    expect(
+      personalSupplierSchema.safeParse({
+        ...supplier,
+        models: [
+          { modelId: 'private-model', inputPrice: 1, outputPrice: 2, cachedInputPrice: 0.5, currency: 'USD' },
+        ],
+        dataPolicyAccepted: true,
+      }).success,
     ).toBe(true)
   })
 

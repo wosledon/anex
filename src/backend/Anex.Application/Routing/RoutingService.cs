@@ -11,8 +11,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified to compare route candidates in the configured base currency with locked rates (2026-12-25).
 
 using Anex.Application.Common;
+using Anex.Application.Cost;
 using Anex.Contracts.Common;
 using Anex.Contracts.Routing;
 using Anex.Core.Primitives;
@@ -36,7 +38,8 @@ using Supplier = Anex.Domain.Catalog.Supplier;
 namespace Anex.Application.Routing;
 
 public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
-    IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext)
+    IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
+    ICurrencyConverter converter)
     : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), IRoutingService
 {
     public Task<Result<PagedResponse<RouteDefinition>>> GetRoutesAsync(int page, int pageSize) =>
@@ -327,14 +330,16 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             candidates[node.Id] = new RouteCandidate(supplier.Id, supplier.Id, upstreamModel.Id, upstreamModel.UpstreamModelId,
                 supplier.Name, upstreamModel.Protocol, edge?.Priority ?? 0,
                 edge?.Weight ?? 1, supplier.AverageLatencyMs,
-                upstreamPrice?.InputPerMillion, upstreamPrice?.OutputPerMillion, upstreamPrice?.Currency ?? price?.Currency ?? "CNY",
+                upstreamPrice?.InputPerMillion, upstreamPrice?.OutputPerMillion,
+                upstreamPrice?.Currency ?? price?.Currency ?? converter.DefaultCurrency,
                 supplier.Status == EntityStatus.Enabled && supplier.Healthy,
-                supplier.ZeroDataRetention || upstreamModel.Supplier?.ZeroDataRetention == true);
+                supplier.ZeroDataRetention || upstreamModel.Supplier?.ZeroDataRetention == true,
+                upstreamPrice?.CachedInputPerMillion);
         }
 
         var evaluator = new RoutingDomain.RouteEvaluator();
         var input = new RouteEvaluationInput(model.Code, organizationId, ancestors, tags, inputTokens, outputTokens,
-            TraceContext.TraceId, sessionId);
+            TraceContext.TraceId, sessionId, converter.DefaultCurrency, (from, to) => converter.Rate(from, to, now));
         return evaluator.Evaluate(route, input, candidates);
     }
 

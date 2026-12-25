@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to compare personal offer costs using locked currency conversion (2026-12-25).
 
 using Anex.Domain.Catalog;
 using Anex.Domain.Iam;
@@ -98,19 +99,45 @@ public sealed class PersonalRoute : AggregateRoot
         Raise(new PersonalRouteStoppedEvent(Id, EmployeeId, reason, now));
     }
 
-    public PersonalModelOffer SelectOffer(IReadOnlyList<PersonalModelOffer> offers, long inputTokens, long outputTokens)
+    public PersonalModelOffer SelectOffer(IReadOnlyList<PersonalModelOffer> offers, long inputTokens, long outputTokens,
+        string targetCurrency = "CNY", Func<string, string, decimal?>? exchangeRate = null)
     {
-        var candidates = offers.Where(o => o.Status == EntityStatus.Enabled && HasPrice(o)).ToArray();
+        var candidates = offers
+            .Where(o => o.Status == EntityStatus.Enabled && HasPrice(o))
+            .Select(o => (Offer: o, Estimate: Estimate(o, inputTokens, outputTokens, targetCurrency, exchangeRate)))
+            .Where(candidate => candidate.Estimate is not null)
+            .ToArray();
         if (Strategy != RouteStrategy.LowestCost || candidates.Length == 0)
         {
             return offers.OrderBy(o => o.Id == PrimaryModelOfferId ? 0 : 1).First();
         }
 
-        return candidates.OrderBy(o => Estimate(o, inputTokens, outputTokens)).ThenBy(o => o.Id).First();
+        return candidates.OrderBy(candidate => candidate.Estimate).ThenBy(candidate => candidate.Offer.Id)
+            .First().Offer;
     }
 
-    public static decimal Estimate(PersonalModelOffer offer, long inputTokens, long outputTokens) =>
-        (inputTokens * offer.InputPricePerMillion + outputTokens * offer.OutputPricePerMillion) / 1_000_000m ?? 0;
+    public static decimal? Estimate(PersonalModelOffer offer, long inputTokens, long outputTokens,
+        string targetCurrency = "CNY", Func<string, string, decimal?>? exchangeRate = null)
+    {
+        if (offer.InputPricePerMillion is null || offer.OutputPricePerMillion is null)
+        {
+            return null;
+        }
+
+        var rate = CurrencyRate(offer.Currency, targetCurrency, exchangeRate);
+        return rate is null ? null :
+            (inputTokens * offer.InputPricePerMillion.Value + outputTokens * offer.OutputPricePerMillion.Value) / 1_000_000m * rate.Value;
+    }
+
+    private static decimal? CurrencyRate(string from, string to, Func<string, string, decimal?>? exchangeRate)
+    {
+        if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase))
+        {
+            return 1m;
+        }
+
+        return exchangeRate?.Invoke(from, to);
+    }
 
     private static bool HasPrice(PersonalModelOffer offer) =>
         offer.InputPricePerMillion is not null && offer.OutputPricePerMillion is not null;

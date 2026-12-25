@@ -10,6 +10,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to retain converted budget usage when the budget currency changes (2026-12-25).
+// Modified to carry an explicit currency for amount quotas (2026-12-25).
+// Modified to support atomic budget reservations with optimistic concurrency (2026-12-25).
 
 using Anex.Domain.Catalog;
 
@@ -24,7 +27,7 @@ public sealed class Budget : AggregateRoot
         OrganizationId = organizationId;
         ModelId = modelId;
         Amount = new Money(amount, currency).Validate().Amount;
-        Currency = currency;
+        Currency = currency.Trim().ToUpperInvariant();
         PeriodStart = periodStart;
         PeriodEnd = periodEnd;
         OverQuotaPolicy = OverQuotaPolicy.Reject;
@@ -39,7 +42,9 @@ public sealed class Budget : AggregateRoot
     public Guid? ModelId { get; private set; }
     public decimal Amount { get; private set; }
     public decimal UsedAmount { get; private set; }
+    public decimal ReservedAmount { get; private set; }
     public string Currency { get; private set; } = string.Empty;
+    public uint RowVersion { get; private set; }
     public DateTimeOffset PeriodStart { get; private set; }
     public DateTimeOffset PeriodEnd { get; private set; }
     public decimal WarningThreshold { get; private set; }
@@ -59,10 +64,21 @@ public sealed class Budget : AggregateRoot
         WarningThreshold = Math.Clamp(warningThreshold, 0, 1);
     }
 
-    public void UpdateLimit(decimal amount, string currency, DateTimeOffset now)
+    public void UpdateLimit(decimal amount, string currency, DateTimeOffset now, decimal? usedAmount = null,
+        decimal? reservedAmount = null)
     {
         Amount = new Money(amount, currency).Validate().Amount;
-        Currency = currency;
+        Currency = currency.Trim().ToUpperInvariant();
+        if (usedAmount is { } used)
+        {
+            UsedAmount = new Money(used, Currency).Validate().Amount;
+        }
+
+        if (reservedAmount is { } reserved)
+        {
+            ReservedAmount = new Money(reserved, Currency).Validate().Amount;
+        }
+
         CreatedAt = now;
     }
 
@@ -77,14 +93,30 @@ public sealed class Budget : AggregateRoot
     }
 
     public bool Allows(decimal additionalAmount) =>
-        UsedAmount + additionalAmount <= Amount ||
+        UsedAmount + ReservedAmount + additionalAmount <= Amount ||
         (OverQuotaPolicy == OverQuotaPolicy.NotifyAndAllow && NotifyAndAllowExplicitlyConfigured);
+
+    public void Reserve(decimal amount)
+    {
+        ReservedAmount += new Money(amount, Currency).Validate().Amount;
+    }
+
+    public void Settle(decimal reservedAmount, decimal actualAmount)
+    {
+        ReservedAmount = Math.Max(0, ReservedAmount - reservedAmount);
+        UsedAmount += new Money(actualAmount, Currency).Validate().Amount;
+    }
+
+    public void Release(decimal reservedAmount)
+    {
+        ReservedAmount = Math.Max(0, ReservedAmount - Math.Max(0, reservedAmount));
+    }
 }
 
 public sealed class Quota : AggregateRoot
 {
     public Quota(Guid id, string name, QuotaDimension dimension, QuotaPeriod period, long limit,
-        Guid? organizationId, Guid? employeeId, Guid? workloadIdentityId, Guid? modelId) : base(id)
+        Guid? organizationId, Guid? employeeId, Guid? workloadIdentityId, Guid? modelId, string? currency = null) : base(id)
     {
         Name = name;
         Dimension = dimension;
@@ -94,6 +126,12 @@ public sealed class Quota : AggregateRoot
         EmployeeId = employeeId;
         WorkloadIdentityId = workloadIdentityId;
         ModelId = modelId;
+        if (dimension == QuotaDimension.Amount)
+        {
+            var normalized = string.IsNullOrWhiteSpace(currency) ? "CNY" : currency.Trim().ToUpperInvariant();
+            new Money(0, normalized).Validate();
+            Currency = normalized;
+        }
         OverQuotaPolicy = OverQuotaPolicy.Reject;
         CreatedAt = DateTimeOffset.UtcNow;
     }
@@ -108,6 +146,7 @@ public sealed class Quota : AggregateRoot
     public Guid? EmployeeId { get; private set; }
     public Guid? WorkloadIdentityId { get; private set; }
     public Guid? ModelId { get; private set; }
+    public string? Currency { get; private set; }
     public int RequestRatePerMinute { get; private set; }
     public int TokenRatePerMinute { get; private set; }
     public int ConcurrencyLimit { get; private set; }
@@ -170,8 +209,24 @@ public sealed class QuotaUsage
     public DateTimeOffset PeriodStart { get; set; }
     public DateTimeOffset PeriodEnd { get; set; }
     public long Used { get; set; }
+    public decimal Reserved { get; set; }
     public uint RowVersion { get; set; }
     public Quota? Quota { get; set; }
+
+    public void Reserve(decimal amount)
+    {
+        if (amount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(amount), "Reserved quota usage cannot be negative.");
+        }
+
+        Reserved += amount;
+    }
+
+    public void Release(decimal amount)
+    {
+        Reserved = Math.Max(0, Reserved - Math.Max(0, amount));
+    }
 }
 
 public sealed record QuotaDecision(bool Allowed, string Reason, long Used, long Limit, OverQuotaPolicy Policy)

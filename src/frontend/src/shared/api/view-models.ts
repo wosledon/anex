@@ -13,6 +13,7 @@
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to include personal supplier model pricing in views (2026-12-25).
 
 export type Protocol = 'openai' | 'openai-responses' | 'anthropic'
 export type Health = 'healthy' | 'degraded' | 'unhealthy'
@@ -159,6 +160,14 @@ export type PersonalRouteView = {
   reason?: string
 }
 
+export type PersonalSupplierModelPricing = {
+  modelId: string
+  inputPrice: number
+  outputPrice: number
+  cachedInputPrice: number | null
+  currency: string
+}
+
 export type PersonalSupplierView = {
   id: string
   name: string
@@ -168,6 +177,7 @@ export type PersonalSupplierView = {
   credentialStatus: 'configured' | 'not-configured'
   health: Health
   models: string[]
+  modelPricing?: PersonalSupplierModelPricing[]
   status: 'active' | 'stopped'
   dataPolicyAccepted: boolean
 }
@@ -408,6 +418,24 @@ export type EmployeeOverviewView = {
   metrics: { tokensToday: number; costToday: number; budgetRemaining: number; availableModels: number }
   recent: { resource: string; type: string; occurredAt: string; traceId: string }[]
   favoriteModels: { code: string; name: string }[]
+}
+
+export type IdentityProviderView = {
+  id: string
+  displayName: string
+  kind: string
+  clientId: string
+  secretConfigured: boolean
+  authority: string | null
+  scopes: string | null
+  enabled: boolean
+  sortOrder: number
+  tenantRestriction: string | null
+  subjectClaim: string | null
+  emailClaim: string | null
+  displayNameClaim: string | null
+  createdAt: string
+  updatedAt: string
 }
 
 export type SettingsView = {

@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to exchange OIDC, Feishu, and DingTalk authorization codes (2026-12-24).
+// Modified to enforce tenant restrictions, claim mapping, and provider connectivity tests (2026-12-25).
 
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -84,6 +85,35 @@ public sealed class OidcClient(IHttpClientFactory clients, IMemoryCache cache,
             _ => ExchangeOidcCodeAsync(provider, code, callbackUri, codeVerifier, nonce, cancellationToken)
         };
 
+    public async Task<string> TestAsync(ExternalIdentityProvider provider, CancellationToken cancellationToken = default)
+    {
+        if (provider.Kind.Equals("Feishu", StringComparison.OrdinalIgnoreCase))
+        {
+            await ProbeEndpointAsync("https://accounts.feishu.cn/open-apis/authen/v1/authorize", cancellationToken);
+            return "The Feishu authorization endpoint is reachable.";
+        }
+
+        if (provider.Kind.Equals("DingTalk", StringComparison.OrdinalIgnoreCase))
+        {
+            await ProbeEndpointAsync("https://login.dingtalk.com/oauth2/auth", cancellationToken);
+            return "The DingTalk authorization endpoint is reachable.";
+        }
+
+        var discovery = await FetchDiscoveryAsync(provider, cancellationToken);
+        return $"OIDC discovery is valid for issuer '{discovery.Issuer}'.";
+    }
+
+    private async Task ProbeEndpointAsync(string endpoint, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+        using var response = await clients.CreateClient("oidc").SendAsync(request,
+            HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if ((int)response.StatusCode >= 500)
+        {
+            throw new ApplicationException(503, "provider-unavailable", "The identity provider endpoint is unavailable.");
+        }
+    }
+
     private async Task<ExternalIdentityResult> ExchangeOidcCodeAsync(ExternalIdentityProvider provider, string code,
         Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken)
     {
@@ -148,13 +178,25 @@ public sealed class OidcClient(IHttpClientFactory clients, IMemoryCache cache,
             throw new ApplicationException(401, "invalid-nonce", "The identity provider ID token nonce is invalid.");
         }
 
+        var subjectClaim = string.IsNullOrWhiteSpace(provider.SubjectClaim) ? "sub" : provider.SubjectClaim;
+        if (!token.TryGetClaim(subjectClaim, out var subjectClaimValue) || string.IsNullOrWhiteSpace(subjectClaimValue.Value))
+        {
+            throw new ApplicationException(401, "invalid-subject-claim", "The identity provider did not return the configured subject claim.");
+        }
+
+        var tenant = token.TryGetClaim("tid", out var tidClaim) ? tidClaim.Value
+            : token.TryGetClaim("tenant", out var tenantClaim) ? tenantClaim.Value
+            : null;
+        tenant = ValidateTenant(provider, tenant);
+        var emailClaim = string.IsNullOrWhiteSpace(provider.EmailClaim) ? "email" : provider.EmailClaim;
+        var displayNameClaim = string.IsNullOrWhiteSpace(provider.DisplayNameClaim) ? "name" : provider.DisplayNameClaim;
         var methods = token.TryGetClaim("amr", out var amr)
             ? amr.Value.Trim('[', '"').Split(",", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToArray()
             : ["oidc"];
         long.TryParse(token.TryGetClaim("auth_time", out var authTime) ? authTime.Value : null, out var authenticationTime);
-        return new ExternalIdentityResult(token.Subject, null,
-            token.TryGetClaim("name", out var name) ? name.Value : null,
-            token.TryGetClaim("email", out var email) ? email.Value : null, methods,
+        return new ExternalIdentityResult(subjectClaimValue.Value, tenant,
+            token.TryGetClaim(displayNameClaim, out var name) ? name.Value : null,
+            token.TryGetClaim(emailClaim, out var email) ? email.Value : null, methods,
             authenticationTime > 0 ? DateTimeOffset.FromUnixTimeSeconds(authenticationTime) : DateTimeOffset.UtcNow);
     }
 
@@ -205,7 +247,8 @@ public sealed class OidcClient(IHttpClientFactory clients, IMemoryCache cache,
             throw new ApplicationException(401, "feishu-user-invalid", "Feishu did not return a stable user identifier.");
         }
 
-        return new ExternalIdentityResult(subject, ReadString(userData, "tenant_key"),
+        var tenant = ValidateTenant(provider, ReadString(userData, "tenant_key"));
+        return new ExternalIdentityResult(subject, tenant,
             ReadString(userData, "name") ?? ReadString(userData, "en_name"),
             ReadString(userData, "email"), ["oauth"], DateTimeOffset.UtcNow);
     }
@@ -248,7 +291,8 @@ public sealed class OidcClient(IHttpClientFactory clients, IMemoryCache cache,
             throw new ApplicationException(401, "dingtalk-user-invalid", "DingTalk did not return a stable user identifier.");
         }
 
-        return new ExternalIdentityResult(subject, ReadString(tokenRoot, "corpId"),
+        var tenant = ValidateTenant(provider, ReadString(tokenRoot, "corpId"));
+        return new ExternalIdentityResult(subject, tenant,
             ReadString(userData, "name"), ReadString(userData, "email"), ["oauth"], DateTimeOffset.UtcNow);
     }
 
@@ -256,18 +300,39 @@ public sealed class OidcClient(IHttpClientFactory clients, IMemoryCache cache,
         await cache.GetOrCreateAsync($"oidc-discovery:{provider.Id}:{provider.Authority}", async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(1);
-            var authority = provider.Authority ?? throw new ApplicationException(503, "oidc-not-configured", "The OIDC provider Authority is not configured.");
-            var discovery = await clients.CreateClient("oidc").GetFromJsonAsync<OidcDiscovery>(
-                authority.TrimEnd('/') + "/.well-known/openid-configuration", cancellationToken)
-                ?? throw new ApplicationException(503, "oidc-unavailable", "The OIDC discovery document is unavailable.");
-            if (string.IsNullOrWhiteSpace(discovery.Issuer) || string.IsNullOrWhiteSpace(discovery.AuthorizationEndpoint) ||
-                string.IsNullOrWhiteSpace(discovery.TokenEndpoint) || string.IsNullOrWhiteSpace(discovery.JwksUri))
-            {
-                throw new ApplicationException(503, "oidc-invalid-discovery", "The OIDC discovery document is incomplete.");
-            }
-
-            return discovery;
+            return await FetchDiscoveryAsync(provider, cancellationToken);
         }) ?? throw new ApplicationException(503, "oidc-unavailable", "The OIDC discovery document is unavailable.");
+
+    private async Task<OidcDiscovery> FetchDiscoveryAsync(ExternalIdentityProvider provider, CancellationToken cancellationToken)
+    {
+        var authority = provider.Authority ?? throw new ApplicationException(503, "oidc-not-configured", "The OIDC provider Authority is not configured.");
+        var discovery = await clients.CreateClient("oidc").GetFromJsonAsync<OidcDiscovery>(
+            authority.TrimEnd('/') + "/.well-known/openid-configuration", cancellationToken)
+            ?? throw new ApplicationException(503, "oidc-unavailable", "The OIDC discovery document is unavailable.");
+        if (string.IsNullOrWhiteSpace(discovery.Issuer) || string.IsNullOrWhiteSpace(discovery.AuthorizationEndpoint) ||
+            string.IsNullOrWhiteSpace(discovery.TokenEndpoint) || string.IsNullOrWhiteSpace(discovery.JwksUri))
+        {
+            throw new ApplicationException(503, "oidc-invalid-discovery", "The OIDC discovery document is incomplete.");
+        }
+
+        return discovery;
+    }
+
+    private static string? ValidateTenant(ExternalIdentityProvider provider, string? tenant)
+    {
+        if (string.IsNullOrWhiteSpace(provider.TenantRestriction))
+        {
+            return tenant;
+        }
+
+        if (string.IsNullOrWhiteSpace(tenant) ||
+            !tenant.Equals(provider.TenantRestriction.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ApplicationException(403, "tenant-not-allowed", "The external identity tenant is not allowed.");
+        }
+
+        return tenant;
+    }
 
     private static string? ReadString(JsonElement value, string property) =>
         value.TryGetProperty(property, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() : null;

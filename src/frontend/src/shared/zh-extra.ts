@@ -16,6 +16,7 @@
 
 // Modified for organization and user CRUD and the responsive dialog system (2026-12-23).
 // Modified for built-in role localization (2026-12-23).
+// Modified to translate personal supplier model pricing fields (2026-12-25).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -569,6 +570,11 @@ export const zhExtra: Record<string, string> = {
   Protocol: '协议',
   'Protocol: native company interface · response is not persisted.': '协议：原生公司接口 · 响应不持久化。',
   'Provided models': '提供的模型',
+  'Model ID': '模型 ID',
+  'Cached input price / 1M': '缓存输入价格 / 百万 Token',
+  'Remove model': '移除模型',
+  'Optionally set input, output, and cached input prices per 1M tokens. Enter both input and output prices to enable lowest-cost personal routing for a model.':
+    '可选配置每百万 Token 的输入、输出和缓存输入价格。同时填写输入和输出价格后，该模型才能参与个人路由的最低成本选型。',
   'Public model': '公开模型',
   Publication: '发布',
   'Publication state': '发布状态',

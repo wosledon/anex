@@ -11,9 +11,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to load multi-provider and local-password authentication configuration (2026-12-24).
+// Modified to treat a blank default provider as unset (2026-12-25).
+// Modified to expose the validated default cost currency (2026-12-25).
+// Modified to load identity provider tenant restrictions and claim mappings (2026-12-25).
 
 using System.Text.Json;
 using Anex.Application.Common;
+using Anex.Application.Cost;
 using Anex.Application.Gateway;
 using Anex.Application.Iam;
 using Microsoft.EntityFrameworkCore;
@@ -35,8 +39,9 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
     public bool DevelopmentIdentitiesEnabled => configuration.GetValue("Auth:DevelopmentIdentitiesEnabled", false);
     public string DevelopmentSubject => configuration["Auth:DevelopmentSubject"] ?? "dev-platform-admin";
     public string Issuer => configuration["Auth:Issuer"] ?? "http://127.0.0.1:5080";
-    public string? DefaultProviderId => configuration["Auth:DefaultProviderId"] ??
-        (_providers.Count == 1 ? _providers.Single().Id : null);
+    public string? DefaultProviderId => !string.IsNullOrWhiteSpace(configuration["Auth:DefaultProviderId"])
+        ? configuration["Auth:DefaultProviderId"]
+        : _providers.Count == 1 ? _providers.Single().Id : null;
     public bool LegacyOidcCompatibilityEnabled =>
         configuration.GetSection("Auth:Providers").GetChildren().Any() == false &&
         string.IsNullOrWhiteSpace(configuration["Auth:ProvidersJson"]) &&
@@ -64,7 +69,8 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
                 new ExternalIdentityProvider(provider!.Id ?? string.Empty,
                     provider.DisplayName ?? provider.Id ?? string.Empty, provider.Kind ?? string.Empty,
                     provider.ClientId ?? string.Empty, provider.ClientSecret ?? string.Empty,
-                    provider.Authority, provider.Scopes)));
+                    provider.Authority, provider.Scopes, provider.TenantRestriction, provider.SubjectClaim,
+                    provider.EmailClaim, provider.DisplayNameClaim)));
         }
         else
         {
@@ -80,7 +86,8 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
 
                 providers.Add(new ExternalIdentityProvider(id, section["DisplayName"] ?? id, kind,
                     section["ClientId"] ?? string.Empty, section["ClientSecret"] ?? string.Empty,
-                    section["Authority"], section["Scopes"]));
+                    section["Authority"], section["Scopes"], section["TenantRestriction"], section["SubjectClaim"],
+                    section["EmailClaim"], section["DisplayNameClaim"]));
             }
         }
 
@@ -143,6 +150,10 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
         string? ClientSecret,
         string? Authority,
         string? Scopes,
+        string? TenantRestriction = null,
+        string? SubjectClaim = null,
+        string? EmailClaim = null,
+        string? DisplayNameClaim = null,
         bool Enabled = true);
 }
 
@@ -165,6 +176,22 @@ public sealed class DatabaseHealthCheck(AnexDbContext context) : IHealthCheck
         {
             return HealthCheckResult.Unhealthy("Database health check failed.", exception);
         }
+    }
+}
+
+public sealed class CostPolicyOptions(IConfiguration configuration) : ICostPolicy
+{
+    public string DefaultCurrency { get; } = Normalize(configuration["Cost:DefaultCurrency"] ?? "CNY");
+
+    private static string Normalize(string currency)
+    {
+        var value = currency.Trim().ToUpperInvariant();
+        if (value.Length != 3 || !value.All(char.IsLetter))
+        {
+            throw new InvalidOperationException("Cost:DefaultCurrency must be a three-letter ISO currency code.");
+        }
+
+        return value;
     }
 }
 

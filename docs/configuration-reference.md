@@ -130,6 +130,10 @@ Host=db;Port=5432;Database=anex;Username=anex;Password=<deployment-secret>
 | `Auth:Providers:{id}:ClientSecret` | OIDC 可空 | 飞书/钉钉必填；部署秘密，不能放入前端 |
 | `Auth:Providers:{id}:Authority` | OIDC 必填 | OIDC Discovery Authority；必须 HTTPS，开发回环地址可用 HTTP |
 | `Auth:Providers:{id}:Scopes` | 默认 scope | 以空格分隔的身份源授权范围 |
+| `Auth:Providers:{id}:TenantRestriction` | 空 | 可选；飞书租户/钉钉企业或 OIDC `tid`/`tenant` 限制 |
+| `Auth:Providers:{id}:SubjectClaim` | `sub` | OIDC 用户唯一标识声明；飞书/钉钉使用官方稳定标识 |
+| `Auth:Providers:{id}:EmailClaim` | `email` | OIDC 邮箱声明 |
+| `Auth:Providers:{id}:DisplayNameClaim` | `name` | OIDC 展示名称声明 |
 | `Auth:ProvidersJson` | 空 | Compose 使用的身份源 JSON 数组；与 `Auth:Providers` 不可同时配置 |
 | `Auth:DefaultProviderId` | 空 | 多身份源下 CLI/Desktop 的默认项；必须匹配已启用 ID |
 | `Auth:LocalPasswordEnabled` | `false` | 显式启用后才允许管理员为既有用户设置本地密码 |
@@ -174,6 +178,8 @@ Host=db;Port=5432;Database=anex;Username=anex;Password=<deployment-secret>
 
 OIDC Client Secret 可空（例如受 PKCE 保护的公开客户端）；飞书和钉钉 Client Secret 必填。本地密码登录默认关闭，管理员只能为已有用户设置密码；密码使用 PBKDF2-SHA256 和独立随机盐保存，至少 12 个字符，连续失败会临时锁定。当前尚无自助密码恢复或本地 MFA；不要在没有组织级密码恢复策略时启用本地密码。
 
+数据库中的身份源表为空时，Gateway 首次启动会把上述部署配置导入并加密保存 Client Secret；之后由平台管理员在管理端“系统设置 → 身份认证源”中新增、编辑、测试、启停和排序。已导入后修改部署配置不会覆盖管理端数据；如需重新导入，应先备份并清空身份源表。
+
 Web 客户端 ID 为 `anex-web` 时，Refresh Token 通过 `anex_refresh` HttpOnly Cookie 返回，JSON 中不回显 Refresh Token。Cookie 为 `SameSite=Strict`、`Path=/`，HTTPS 请求时标记 `Secure`。
 
 员工 Token 至少绑定 `sub`、`org_node_id`、`session_id`、`device_id`、`client_id`、`scope`、`aud`、`exp`、`iat`、`jti`；员工 Token 还包含 `auth_time`、`amr`。Refresh Token 只保存哈希或不可逆标识。
@@ -209,7 +215,7 @@ Web 客户端 ID 为 `anex-web` 时，Refresh Token 通过 `anex_refresh` HttpOn
 | `Models:MaxConcurrentRequests` | `10` | 进程内模型并发限制 |
 | `Models:CircuitBreakerErrorRate` | `0.5` | 当前代码默认熔断错误率 |
 | `Models:CircuitBreakerMinimumSamples` | `10` | 熔断最小样本数 |
-| `Cost:DefaultCurrency` | `CNY` | 默认币种；金额必须配对币种 |
+| `Cost:DefaultCurrency` | `CNY` | 记账本位币；金额必须配对币种，非本位币价格按生效历史汇率折算 |
 | `Cost:RealtimeCalibration` | `true` | 实时计费校准 |
 | `Realtime:EnableSignalR` | `true` | 设计配置；当前 Hub 映射和前端连接以代码为准 |
 | `Realtime:MetricPushIntervalSeconds` | `5` | 设计配置；当前代码未直接读取 |
@@ -267,6 +273,7 @@ Compose 的 `stop_grace_period=45s` 应大于 Gateway 关闭超时。修改前�
   "GatewayBaseUri": "https://anex.corp.example",
   "Authority": "https://idp.corp.example",
   "ClientId": "anex-employee",
+  "ProviderId": "",
   "Scope": "model:invoke workspace:report telemetry:write tool:report mcp:report",
   "RedirectUri": "http://127.0.0.1:8788/callback",
   "ClientType": "AnexCli",
@@ -282,6 +289,7 @@ Compose 的 `stop_grace_period=45s` 应大于 Gateway 关闭超时。修改前�
 | `ANEX_GATEWAYBASEURI` | `https://anex.corp.example` | Gateway HTTPS 地址 |
 | `ANEX_AUTHORITY` | 空 | 企业 OIDC Authority |
 | `ANEX_CLIENTID` | `anex-employee` | 客户端 ID |
+| `ANEX_PROVIDERID` | 空 | CLI/Desktop 授权码登录指定的身份源 ID；为空时使用 Gateway 默认身份源 |
 | `ANEX_SCOPE` | 五类授权范围 | 以空格分隔 |
 | `ANEX_REDIRECTURI` | `http://127.0.0.1:8788/callback` | 必须是回环地址 |
 | `ANEX_CONNECTORPORT` | `8787` | 本地连接器端口 |

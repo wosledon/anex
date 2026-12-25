@@ -75,4 +75,7 @@ public sealed record CallRecordInput(
     string? AgentId,
     string? ResourceId,
     string? ResourceVersion,
-    string? IdempotencyKeyHash);
+    string? IdempotencyKeyHash,
+    decimal ExchangeRate = 1m,
+    string? BaseCurrency = null,
+    decimal CachedSavings = 0);

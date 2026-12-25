@@ -10,10 +10,11 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to configure personal supplier model prices and cached input prices (2026-12-25).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
-import { useForm, Controller } from 'react-hook-form'
+import { useFieldArray, useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
@@ -37,15 +38,39 @@ import { personalSupplierRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type { PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
 
+type SupplierModelFormRow = PersonalSupplierFormValues['models'][number]
+
+const emptyModel: SupplierModelFormRow = {
+  modelId: '',
+  inputPrice: null,
+  outputPrice: null,
+  cachedInputPrice: null,
+  currency: 'CNY',
+}
+
 const emptySupplier: PersonalSupplierFormValues = {
   name: '',
   protocol: 'openai',
   endpoint: '',
   region: 'personal',
   credential: '',
-  models: [],
+  models: [emptyModel],
   dataPolicyAccepted: false,
   enabled: true,
+}
+
+const modelRows = (supplier: PersonalSupplierView): SupplierModelFormRow[] => {
+  const pricing = supplier.modelPricing ?? []
+  return supplier.models.map((modelId) => {
+    const price = pricing.find((item) => item.modelId === modelId)
+    return {
+      modelId,
+      inputPrice: price?.inputPrice ?? null,
+      outputPrice: price?.outputPrice ?? null,
+      cachedInputPrice: price?.cachedInputPrice ?? null,
+      currency: price?.currency === 'USD' || price?.currency === 'EUR' ? price.currency : 'CNY',
+    }
+  })
 }
 
 export function SuppliersPage() {
@@ -85,6 +110,7 @@ export function SuppliersPage() {
     resolver: zodResolver(personalSupplierSchema),
     defaultValues: emptySupplier,
   })
+  const modelFields = useFieldArray({ control: form.control, name: 'models' })
   const enterprise = data?.items.find((supplier) => supplier.kind === 'enterprise-default')
   const personal = data?.items.filter((supplier) => supplier.kind === 'personal') ?? []
 
@@ -100,7 +126,7 @@ export function SuppliersPage() {
             endpoint: supplier.endpoint ?? '',
             region: 'personal',
             credential: '',
-            models: supplier.models,
+            models: modelRows(supplier),
             dataPolicyAccepted: supplier.dataPolicyAccepted,
             enabled: !stopping,
           },
@@ -116,7 +142,7 @@ export function SuppliersPage() {
 
   const openCreate = () => {
     setEditing(null)
-    form.reset(emptySupplier)
+    form.reset({ ...emptySupplier, models: [{ ...emptyModel }] })
     setOpen(true)
   }
   const openEdit = (supplier: PersonalSupplierView) => {
@@ -127,7 +153,7 @@ export function SuppliersPage() {
       endpoint: supplier.endpoint ?? '',
       region: 'personal',
       credential: '',
-      models: supplier.models,
+      models: modelRows(supplier),
       dataPolicyAccepted: supplier.dataPolicyAccepted,
       enabled: supplier.status === 'active',
     })
@@ -349,27 +375,118 @@ export function SuppliersPage() {
               />
             )}
           />
-          <Controller
-            name="models"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <AppTextField
-                label={t('Provided models')}
-                value={field.value.join(', ')}
-                onChange={(event) =>
-                  field.onChange(
-                    event.target.value
-                      .split(',')
-                      .map((item) => item.trim())
-                      .filter(Boolean),
-                  )
-                }
-                onBlur={field.onBlur}
-                error={fieldState.invalid}
-                helperText={fieldState.error?.message ?? 'Comma-separated upstream model IDs.'}
-              />
-            )}
-          />
+          <Stack spacing={1.5}>
+            <Typography variant="subtitle2">{t('Provided models')}</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {t(
+                'Optionally set input, output, and cached input prices per 1M tokens. Enter both input and output prices to enable lowest-cost personal routing for a model.',
+              )}
+            </Typography>
+            {modelFields.fields.map((item, index) => (
+              <Stack
+                key={item.id}
+                spacing={1.5}
+                sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 2 }}
+              >
+                <Controller
+                  name={`models.${index}.modelId`}
+                  control={form.control}
+                  render={({ field, fieldState }) => (
+                    <AppTextField
+                      {...field}
+                      label={t('Model ID')}
+                      error={fieldState.invalid}
+                      helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                    />
+                  )}
+                />
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+                  <Controller
+                    name={`models.${index}.inputPrice`}
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <AppTextField
+                        {...field}
+                        value={field.value ?? ''}
+                        onChange={(event) =>
+                          field.onChange(event.target.value === '' ? null : Number(event.target.value))
+                        }
+                        label={t('Input price / 1M')}
+                        type="number"
+                        error={fieldState.invalid}
+                        helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name={`models.${index}.outputPrice`}
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <AppTextField
+                        {...field}
+                        value={field.value ?? ''}
+                        onChange={(event) =>
+                          field.onChange(event.target.value === '' ? null : Number(event.target.value))
+                        }
+                        label={t('Output price / 1M')}
+                        type="number"
+                        error={fieldState.invalid}
+                        helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name={`models.${index}.cachedInputPrice`}
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <AppTextField
+                        {...field}
+                        value={field.value ?? ''}
+                        onChange={(event) =>
+                          field.onChange(event.target.value === '' ? null : Number(event.target.value))
+                        }
+                        label={t('Cached input price / 1M')}
+                        type="number"
+                        error={fieldState.invalid}
+                        helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name={`models.${index}.currency`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <AppSelect
+                        {...field}
+                        label={t('Currency')}
+                        options={['CNY', 'USD', 'EUR'].map((value) => ({ value, label: value }))}
+                      />
+                    )}
+                  />
+                </Stack>
+                <Stack direction="row" justifyContent="flex-end">
+                  <AppButton
+                    type="button"
+                    size="small"
+                    color="inherit"
+                    disabled={modelFields.fields.length <= 1}
+                    onClick={() => modelFields.remove(index)}
+                  >
+                    {t('Remove model')}
+                  </AppButton>
+                </Stack>
+              </Stack>
+            ))}
+            <Box>
+              <AppButton
+                type="button"
+                variant="outlined"
+                onClick={() => modelFields.append({ ...emptyModel })}
+              >
+                {t('Add model')}
+              </AppButton>
+            </Box>
+          </Stack>
           <Controller
             name="dataPolicyAccepted"
             control={form.control}

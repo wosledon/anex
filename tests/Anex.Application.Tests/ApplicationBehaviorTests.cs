@@ -13,6 +13,10 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
+// Modified to register currency conversion for cost tests (2026-12-25).
+// Modified to cover usage reservation settlement, release, and expiry recovery (2026-12-25).
+// Modified to cover personal supplier updates preserving offer identity and stopping routes (2026-12-25).
+// Modified to cover admin identity provider management (2026-12-25).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -366,6 +370,254 @@ public sealed class ApplicationBehaviorTests
     }
 
     [Fact]
+    public async Task CostReportsUseLockedHistoricalRatesAndAmountQuotasUseTheirCurrency()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.PlatformAdmin, Anex.Domain.Permissions.CostRead,
+                Anex.Domain.Permissions.CostManage, Anex.Domain.Permissions.QuotaRead], []);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        await fixture.UnitOfWork.Repository<ExchangeRate>().AddAsync(new ExchangeRate
+        {
+            BaseCurrency = "USD",
+            QuoteCurrency = "CNY",
+            Rate = 7m,
+            EffectiveAt = now.AddDays(-3)
+        });
+        await fixture.UnitOfWork.Repository<ExchangeRate>().AddAsync(new ExchangeRate
+        {
+            BaseCurrency = "USD",
+            QuoteCurrency = "CNY",
+            Rate = 8m,
+            EffectiveAt = now.AddDays(-1)
+        });
+        var earlier = new CallRecord(Guid.NewGuid(), "usd-call", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "model", 200, now.AddDays(-2), now.AddDays(-2));
+        earlier.SetIdentity(employeeId, null, null, organizationId);
+        earlier.RecordUsage(1000, 500, 200, 0, 10m, "USD", null, 1m, "USD", 2m);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(earlier);
+        var current = new CallRecord(Guid.NewGuid(), "cny-call", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "model", 200, now, now);
+        current.SetIdentity(employeeId, null, null, organizationId);
+        current.RecordUsage(1000, 500, 200, 0, 100m, "CNY", null, 1m, "CNY", 5m);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(current);
+        var quota = new Quota(Guid.NewGuid(), "amount quota", QuotaDimension.Amount, QuotaPeriod.Day, 80,
+            organizationId, employeeId, null, null, "USD");
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(quota);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+
+        var summary = await service.GetCostSummaryAsync(now.AddDays(-3), now.AddHours(1), organizationId.ToString());
+        Assert.True(summary.IsSuccess, summary.Error?.ToString());
+        Assert.Equal("CNY", summary.Value.Currency);
+        Assert.Equal(170m, summary.Value.EstimatedCost);
+        Assert.Equal(19m, summary.Value.CachedTokenSavings.Amount);
+        var trend = await service.GetCostTrendAsync(now.AddDays(-3), now.AddHours(1), "day", 1, 10);
+        Assert.Equal(170m, trend.Value.Items.Sum(item => item.Amount));
+        var allocations = await service.GetAllocationsAsync(now.AddDays(-3), now.AddHours(1), 1, 10);
+        Assert.Equal(170m, Assert.Single(allocations.Value.Items).AllocatedAmount);
+
+        var budget = await service.CreateBudgetAsync(new Anex.Contracts.Cost.CreateBudgetRequest(organizationId.ToString(),
+            Anex.Contracts.Cost.QuotaPeriod.Monthly, new Anex.Contracts.Common.Money(1000m, "USD"), 80, 100,
+            Anex.Contracts.Cost.OverQuotaPolicy.Deny));
+        Assert.True(budget.IsSuccess, budget.Error?.ToString());
+        Assert.Equal("USD", budget.Value.TotalBudget.Currency);
+        Assert.Equal(12.5m, budget.Value.UsedAmount.Amount);
+        var usage = await service.CheckUsageAsync("model", 1, 1, 650m, "CNY");
+        Assert.True(usage.IsSuccess, usage.Error?.ToString());
+        Assert.False(usage.Value.Allowed);
+        Assert.Equal("quota-exceeded", usage.Value.Reason);
+
+        var missing = await service.CheckUsageAsync("model", 1, 1, 10m, "EUR");
+        Assert.False(missing.IsSuccess);
+        Assert.Equal("exchange-rate-missing", missing.Error!.Code);
+    }
+
+    [Fact]
+    public async Task UsageReservationsHoldLimitsUntilSettledReleasedOrExpired()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.PlatformAdmin, Anex.Domain.Permissions.CostRead,
+                Anex.Domain.Permissions.CostManage, Anex.Domain.Permissions.QuotaRead], []);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var quota = new Quota(Guid.NewGuid(), "amount quota", QuotaDimension.Amount, QuotaPeriod.Day, 10,
+            organizationId, employeeId, null, null, "CNY");
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(quota);
+        var budget = new Budget(Guid.NewGuid(), organizationId, null, "Budget", 100m, "CNY", now.AddDays(-1), now.AddDays(1));
+        await fixture.UnitOfWork.Repository<Budget>().AddAsync(budget);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+
+        var first = await service.ReserveUsageAsync("model", 100, 50, 6m, "CNY", now.AddMinutes(5));
+        Assert.True(first.IsSuccess, first.Error?.ToString());
+        Assert.True(first.Value.Reserved);
+        Assert.Equal(6m, budget.ReservedAmount);
+        var blocked = await service.CheckUsageAsync("model", 100, 50, 5m, "CNY");
+        Assert.False(blocked.Value.Allowed);
+        Assert.Equal("quota-exceeded", blocked.Value.Reason);
+        var second = await service.ReserveUsageAsync("model", 100, 50, 5m, "CNY", now.AddMinutes(5));
+        Assert.False(second.IsSuccess);
+        Assert.Equal("quota-exceeded", second.Error!.Code);
+
+        var settled = await service.SettleUsageAsync(first.Value.Id, new UsageSettlement(1, 100, 50, 3m, "CNY"));
+        Assert.True(settled.IsSuccess, settled.Error?.ToString());
+        Assert.Equal(0m, budget.ReservedAmount);
+        Assert.Equal(3m, budget.UsedAmount);
+        var settledReservation = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(first.Value.Id);
+        Assert.Equal(UsageReservation.SettledStatus, settledReservation!.Status);
+
+        var third = await service.ReserveUsageAsync("model", 100, 50, 6m, "CNY", now.AddMinutes(5));
+        Assert.True(third.IsSuccess, third.Error?.ToString());
+        Assert.Equal(6m, budget.ReservedAmount);
+        var released = await service.ReleaseUsageAsync(third.Value.Id);
+        Assert.True(released.IsSuccess, released.Error?.ToString());
+        Assert.Equal(0m, budget.ReservedAmount);
+        Assert.Equal(3m, budget.UsedAmount);
+
+        var expiring = await service.ReserveUsageAsync("model", 100, 50, 6m, "CNY", now.AddMinutes(1));
+        Assert.True(expiring.IsSuccess, expiring.Error?.ToString());
+        var call = new CallRecord(Guid.NewGuid(), "test-trace", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "model", 200, now, now);
+        call.SetIdentity(employeeId, null, null, organizationId);
+        call.RecordUsage(100, 50, 0, 0, 2m, "CNY");
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(call);
+        var later = new DateTimeOffset(2026, 1, 1, 0, 2, 0, TimeSpan.Zero);
+        var laterService = fixture.GetService<CostService>(s =>
+        {
+            s.AddScoped<ICostService, CostService>();
+            s.AddSingleton<IApplicationClock>(new SystemApplicationClock(new TestClock(later)));
+        });
+        var expired = await laterService.ReleaseExpiredReservationsAsync();
+        Assert.True(expired.IsSuccess, expired.Error?.ToString());
+        Assert.Equal(1, expired.Value);
+        Assert.Equal(0m, budget.ReservedAmount);
+        Assert.Equal(5m, budget.UsedAmount);
+        var expiredReservation = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(expiring.Value.Id);
+        Assert.Equal(UsageReservation.SettledStatus, expiredReservation!.Status);
+    }
+
+    [Fact]
+    public async Task CheckUsageClearsExpiredReservationsBeforeEvaluatingLimits()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.PlatformAdmin, Anex.Domain.Permissions.CostRead,
+                Anex.Domain.Permissions.CostManage, Anex.Domain.Permissions.QuotaRead], []);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var budget = new Budget(Guid.NewGuid(), organizationId, null, "Budget", 10m, "CNY", now.AddDays(-1), now.AddDays(1));
+        await fixture.UnitOfWork.Repository<Budget>().AddAsync(budget);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+        var reservation = await service.ReserveUsageAsync("model", 1, 1, 8m, "CNY", now.AddMinutes(1));
+        Assert.True(reservation.IsSuccess, reservation.Error?.ToString());
+        Assert.Equal(8m, budget.ReservedAmount);
+
+        var laterService = fixture.GetService<CostService>(s =>
+        {
+            s.AddScoped<ICostService, CostService>();
+            s.AddSingleton<IApplicationClock>(new SystemApplicationClock(new TestClock(now.AddMinutes(2))));
+        });
+        var check = await laterService.CheckUsageAsync("model", 1, 1, 5m, "CNY");
+        Assert.True(check.IsSuccess, check.Error?.ToString());
+        Assert.True(check.Value.Allowed);
+        Assert.Equal(0m, budget.ReservedAmount);
+        var released = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(reservation.Value.Id);
+        Assert.Equal(UsageReservation.ReleasedStatus, released!.Status);
+    }
+
+    [Fact]
+    public async Task AdminManagedIdentityProvidersKeepSecretsWriteOnly()
+    {
+        var fixture = new Fixture();
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), Guid.NewGuid(), DataScopeKind.Organization,
+            [Permissions.PlatformAdmin], []);
+        var service = fixture.GetService<IdentityProviderService>(s => s.AddScoped<IIdentityProviderService, IdentityProviderService>());
+        var created = await service.CreateIdentityProviderAsync(new CreateIdentityProviderRequest("Corp-SSO", "Corporate SSO",
+            "Oidc", "client-id", "client-secret", "https://idp.example", "openid profile email", true, 0,
+            "tenant-1", "sub", "email", "name"));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        Assert.Equal("corp-sso", created.Value.Id);
+        Assert.True(created.Value.SecretConfigured);
+        var stored = fixture.UnitOfWork.Repository<IdentityProvider>().Query().Single();
+        Assert.NotEqual("client-secret", stored.ProtectedClientSecret);
+        Assert.Contains("client-secret", stored.ProtectedClientSecret);
+
+        var listed = await service.GetIdentityProvidersAsync(1, 50);
+        Assert.True(listed.IsSuccess, listed.Error?.ToString());
+        var summary = Assert.Single(listed.Value.Items);
+        Assert.Equal("tenant-1", summary.TenantRestriction);
+        Assert.DoesNotContain("client-secret", System.Text.Json.JsonSerializer.Serialize(summary));
+
+        var updated = await service.UpdateIdentityProviderAsync("corp-sso", new UpdateIdentityProviderRequest("Corporate SSO 2",
+            "Oidc", "client-id", null, "https://idp.example", "openid", false, 0, null, null, null, null));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        Assert.False(updated.Value.Enabled);
+        Assert.True(updated.Value.SecretConfigured);
+        Assert.Equal(stored.ProtectedClientSecret, fixture.UnitOfWork.Repository<IdentityProvider>().Query().Single().ProtectedClientSecret);
+
+        var tested = await service.TestIdentityProviderAsync("corp-sso");
+        Assert.True(tested.IsSuccess, tested.Error?.ToString());
+        Assert.True(tested.Value.Reachable);
+
+        fixture.Permissions.Current = fixture.EmployeeContext();
+        var forbidden = await service.GetIdentityProvidersAsync(1, 50);
+        Assert.True(forbidden.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, forbidden.Error!.Kind);
+    }
+
+    [Fact]
+    public async Task PersonalSupplierUpdatePreservesOfferIdentityAndStopsAffectedRoutes()
+    {
+        var fixture = new Fixture();
+        var employeeId = Guid.NewGuid();
+        var organizationId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Self,
+            [Anex.Domain.Permissions.ModelRead], []);
+        var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employeeId, "Personal",
+            Anex.Domain.ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:8787/v1"), "BearerToken", "protected");
+        supplier.ConfirmPolicy(false, now);
+        var modelA = supplier.AddModel("model-a", "model-a", 1m, 2m, "CNY", 4096);
+        var modelB = supplier.AddModel("model-b", "model-b", 1m, 2m, "CNY", 4096);
+        var routeA = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employeeId, "model-a",
+            Anex.Domain.RouteStrategy.Priority, supplier.Id, modelA.Id, null, null);
+        var routeB = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employeeId, "model-b",
+            Anex.Domain.RouteStrategy.Priority, supplier.Id, modelB.Id, null, null);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(supplier);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(routeA);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(routeB);
+        var catalog = fixture.GetService<CatalogService>(s => s.AddScoped<ICatalogService, CatalogService>());
+        var request = new UpdatePersonalSupplierRequest("Personal", "http://127.0.0.1:8787/v1",
+            SupplierAuthenticationMethod.BearerToken, "personal", null,
+            [new PersonalSupplierModel("model-a", "model-a",
+                new ModelPrice("price", "model-a", 3m, 4m, 1m, "USD", now))],
+            Anex.Contracts.Common.EntityStatus.Disabled, true);
+
+        var updated = await catalog.UpdatePersonalSupplierAsync(supplier.Id.ToString(), request);
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        Assert.Equal([modelA.Id], supplier.Models.Where(model => model.Status == Anex.Domain.EntityStatus.Enabled).Select(model => model.Id));
+        Assert.Equal(modelA.Id, supplier.Models.Single(model => model.ModelName == "model-a").Id);
+        Assert.Equal(3m, supplier.Models.Single(model => model.ModelName == "model-a").InputPricePerMillion);
+        Assert.Equal("USD", supplier.Models.Single(model => model.ModelName == "model-a").Currency);
+        Assert.Equal(Anex.Domain.EntityStatus.Disabled, supplier.Models.Single(model => model.ModelName == "model-b").Status);
+        Assert.False(routeA.IsUsable);
+        Assert.False(routeB.IsUsable);
+    }
+
+    [Fact]
     public async Task EmployeeModelListingUsesRoleAndAncestorGrantPolicy()
     {
         var fixture = new Fixture();
@@ -468,6 +720,8 @@ public sealed class ApplicationBehaviorTests
             var services = new ServiceCollection();
             services.AddSingleton<IUnitOfWork>(UnitOfWork);
             services.AddSingleton<IPermissionContextAccessor>(Permissions);
+            services.AddSingleton<ICostPolicy>(new FixedCostPolicy());
+            services.AddScoped<ICurrencyConverter, CurrencyConverter>();
             services.AddSingleton<IAuditWriter, FakeAuditWriter>();
             services.AddSingleton<IApplicationClock>(new SystemApplicationClock(Clock));
             services.AddSingleton<ITraceContextAccessor, FixedTraceContext>();
@@ -479,6 +733,7 @@ public sealed class ApplicationBehaviorTests
             services.AddSingleton<IModelsDevCatalog, FakeModelsDev>();
             services.AddSingleton<IOutboxWriter, FakeOutbox>();
             services.AddSingleton<IResourceUsageCollector, FakeResourceUsageCollector>();
+            services.AddSingleton<IExternalIdentityClient, FakeExternalIdentityClient>();
             register(services);
             services.AddScoped(typeof(T));
             return services.BuildServiceProvider().GetRequiredService<T>()!;
@@ -571,8 +826,26 @@ public sealed class ApplicationBehaviorTests
         public bool AllowLoopback => true;
     }
 
+    private sealed class FixedCostPolicy : ICostPolicy
+    {
+        public string DefaultCurrency => "CNY";
+    }
+
     private sealed class FixedTraceContext : ITraceContextAccessor
     {
         public string TraceId => "test-trace";
+    }
+
+    private sealed class FakeExternalIdentityClient : IExternalIdentityClient
+    {
+        public string BuildAuthorizationUrl(ExternalIdentityProvider provider, Uri callbackUri, string codeChallenge,
+            string state, string nonce, string scopes, string? loginHint) => "https://idp.example/authorize";
+
+        public Task<ExternalIdentityResult> ExchangeCodeAsync(ExternalIdentityProvider provider, string code,
+            Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<string> TestAsync(ExternalIdentityProvider provider, CancellationToken cancellationToken = default) =>
+            Task.FromResult("Provider configuration is reachable.");
     }
 }

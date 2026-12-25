@@ -214,7 +214,8 @@ public sealed class ShellViewModelTests
 
         public FakeAuthenticationService(FakeTokenService tokens) => _tokens = tokens;
 
-        public Task<UserInfoResponse> LoginAuthorizationCodeAsync(bool openBrowser = true, CancellationToken cancellationToken = default)
+        public Task<UserInfoResponse> LoginAuthorizationCodeAsync(bool openBrowser = true, CancellationToken cancellationToken = default,
+            string? providerId = null)
         {
             _tokens.SetAuthenticated();
             return Task.FromResult(CreateUser());
