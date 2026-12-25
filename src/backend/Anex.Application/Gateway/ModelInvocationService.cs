@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to route using request estimates and configured personal offers (2026-12-25).
+// Modified to hold the actual supplier's concurrency permit for the stream lifetime (2026-12-25).
 
 using System.Diagnostics;
 using System.Net;
@@ -162,27 +163,39 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                     "The request exceeds the configured quota or budget."));
             }
 
-            var concurrencyKey = selected.SupplierId.ToString();
             var concurrencyLimit = unitOfWork.Repository<Quota>().Query().Where(q => q.ConcurrencyLimit > 0 &&
                 (q.OrganizationId == organizationId || q.ModelId == model.Id)).Select(q => q.ConcurrencyLimit).FirstOrDefault();
-            if (!concurrency.TryEnter(concurrencyKey, concurrencyLimit > 0 ? concurrencyLimit : reliability.MaxConcurrentRequests))
+            var safeToRetry = request.IdempotencyKey is not null || request.Protocol is CatalogProtocol.Embeddings or CatalogProtocol.Rerank;
+            var maxAttempts = safeToRetry ? Math.Clamp(reliability.MaxRetries, 0, 5) : 0;
+            Exception? lastException = null;
+            var overloaded = false;
+            for (var targetIndex = 0; targetIndex < targets.Count; targetIndex++)
             {
-                return Result<ModelInvocationOutcome>.Failure(new ResultError(ResultErrorKind.Unavailable, "overloaded", "The upstream concurrency limit has been reached."));
-            }
-
-            try
-            {
-                var safeToRetry = request.IdempotencyKey is not null || request.Protocol is CatalogProtocol.Embeddings or CatalogProtocol.Rerank;
-                var maxAttempts = safeToRetry ? Math.Clamp(reliability.MaxRetries, 0, 5) : 0;
-                Exception? lastException = null;
-                for (var targetIndex = 0; targetIndex < targets.Count; targetIndex++)
+                var target = targets[targetIndex];
+                if (!circuits.Allow(target.SupplierId.ToString()))
                 {
-                    var target = targets[targetIndex];
-                    if (!circuits.Allow(target.SupplierId.ToString()))
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
+                var concurrencyKey = target.SupplierId.ToString();
+                if (!concurrency.TryEnter(concurrencyKey, concurrencyLimit > 0 ? concurrencyLimit : reliability.MaxConcurrentRequests))
+                {
+                    overloaded = true;
+                    continue;
+                }
+
+                var streamOwnsPermit = false;
+                var permitReleased = 0;
+                void ReleasePermit()
+                {
+                    if (Interlocked.Exchange(ref permitReleased, 1) == 0)
+                    {
+                        concurrency.Exit(concurrencyKey);
+                    }
+                }
+
+                try
+                {
                     for (var attempt = 0; attempt <= maxAttempts; attempt++)
                     {
                         HttpResponseMessage? response = null;
@@ -227,17 +240,25 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                                     null, null, null, request.Protocol, model.Code,
                                     async (usage, completed, cancelled, timedOut, ct) =>
                                     {
-                                        var status = cancelled ? 499 : timedOut ? 504 : completed ? 200 : 502;
-                                        var cost = CalculateCost(target, usage.InputTokens, usage.OutputTokens, usage.CachedInputTokens);
-                                        var record = await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId,
-                                            started, timer.ElapsedMilliseconds, status, !cancelled && !timedOut && completed, usage, cost,
-                                            cancelled ? "request_cancelled" : timedOut ? "request_timeout" : completed ? null : "stream_interrupted",
-                                            cancelled ? "cancelled" : timedOut ? "timeout" : completed ? null : "stream", targetIndex, attempt,
-                                            cancelled: cancelled, timedOut: timedOut, cancellationToken: ct));
-                                        if (completed) await costs.RecordUsageAsync(organizationId, cost, "CNY", ct);
-                                        response.Dispose();
-                                        return record.Map(_ => usage);
+                                        try
+                                        {
+                                            var status = cancelled ? 499 : timedOut ? 504 : completed ? 200 : 502;
+                                            var cost = CalculateCost(target, usage.InputTokens, usage.OutputTokens, usage.CachedInputTokens);
+                                            var record = await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId,
+                                                started, timer.ElapsedMilliseconds, status, !cancelled && !timedOut && completed, usage, cost,
+                                                cancelled ? "request_cancelled" : timedOut ? "request_timeout" : completed ? null : "stream_interrupted",
+                                                cancelled ? "cancelled" : timedOut ? "timeout" : completed ? null : "stream", targetIndex, attempt,
+                                                cancelled: cancelled, timedOut: timedOut, cancellationToken: ct));
+                                            if (completed) await costs.RecordUsageAsync(organizationId, cost, "CNY", ct);
+                                            return record.Map(_ => usage);
+                                        }
+                                        finally
+                                        {
+                                            response.Dispose();
+                                            ReleasePermit();
+                                        }
                                     });
+                                streamOwnsPermit = true;
                                 return Result.Success(streamingOutcome);
                             }
 
@@ -291,19 +312,22 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                         }
                     }
                 }
+                finally
+                {
+                    if (!streamOwnsPermit)
+                    {
+                        ReleasePermit();
+                    }
+                }
+            }
 
-                var timedOut = lastException is OperationCanceledException;
-                await RecordFailureAsync(request, model, selected, organizationId, started, timer.ElapsedMilliseconds,
-                    timedOut ? 504 : 503, timedOut ? "request_timeout" : "upstream_unavailable", timedOut ? "timeout" : "upstream",
-                    timedOut, cancellationToken.IsCancellationRequested, targets.Count - 1, maxAttempts, CancellationToken.None);
-                return Result<ModelInvocationOutcome>.Failure(new ResultError(ResultErrorKind.Unavailable,
-                    timedOut ? "request_timeout" : "upstream_unavailable",
-                    timedOut ? "The model request timed out." : "No healthy upstream completed the request."));
-            }
-            finally
-            {
-                concurrency.Exit(concurrencyKey);
-            }
+            var timedOut = lastException is OperationCanceledException;
+            await RecordFailureAsync(request, model, selected, organizationId, started, timer.ElapsedMilliseconds,
+                timedOut ? 504 : 503, timedOut ? "request_timeout" : "upstream_unavailable", timedOut ? "timeout" : "upstream",
+                timedOut, cancellationToken.IsCancellationRequested, targets.Count - 1, maxAttempts, CancellationToken.None);
+            return Result<ModelInvocationOutcome>.Failure(new ResultError(ResultErrorKind.Unavailable,
+                timedOut ? "request_timeout" : overloaded ? "overloaded" : "upstream_unavailable",
+                timedOut ? "The model request timed out." : overloaded ? "The upstream concurrency limit has been reached." : "No healthy upstream completed the request."));
         }
         catch (ApplicationException exception)
         {

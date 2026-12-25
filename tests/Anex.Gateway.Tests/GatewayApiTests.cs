@@ -14,6 +14,7 @@
 // Modified to test rollback when telemetry outbox publication fails (2026-12-25).
 // Modified to test transient supplier health recovery (2026-12-25).
 // Modified to cover configured personal-route cost selection and failover (2026-12-25).
+// Modified to cover streaming concurrency permit lifetime (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -262,6 +263,35 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         });
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         Assert.Equal(new[] { "configured-backup", "configured-primary" }, transport.RequestedModels.ToArray());
+    }
+
+    [Fact]
+    public async Task StreamingInvocationHoldsSupplierPermitUntilCompletion()
+    {
+        using var factory = new GatewayFactory { UseRecordingConcurrencyLimiter = true };
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(login.AccessToken);
+        using var scope = factory.Services.CreateScope();
+        var accessor = scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.Http.IHttpContextAccessor>();
+        accessor.HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(token.Claims, "test"))
+        };
+        var invocations = scope.ServiceProvider.GetRequiredService<IModelInvocationService>();
+        var limiter = factory.Services.GetRequiredService<RecordingConcurrencyLimiter>();
+        using var body = JsonDocument.Parse("""{"model":"company-default","stream":true,"max_tokens":20,"messages":[{"role":"user","content":"hello"}]}""");
+        var result = await invocations.InvokeAsync(new ModelInvocationRequest("/v1/chat/completions",
+            ModelProtocol.OpenAiCompletions, body.RootElement.Clone(), true, TraceId.New().ToString(), null,
+            new Dictionary<string, string>()));
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        var key = Assert.Single(limiter.Entered);
+        Assert.Empty(limiter.Exited);
+
+        var completion = await invocations.CompleteStreamingAsync(result.Value, new StreamingUsage(12, 4), true, false);
+        Assert.True(completion.IsSuccess, completion.Error?.ToString());
+        Assert.Equal(key, Assert.Single(limiter.Exited));
+        accessor.HttpContext = null;
     }
 
     [Fact]
@@ -722,6 +752,7 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
     public bool ConfigureOidcProvider { get; init; }
     public bool FailTelemetryOutbox { get; init; }
     public bool UseControllableSupplierProbe { get; init; }
+    public bool UseRecordingConcurrencyLimiter { get; init; }
 
     public GatewayFactory()
     {
@@ -780,6 +811,12 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
                 services.AddSingleton<ControllableSupplierProbe>();
                 services.AddSingleton<ISupplierProbe>(provider => provider.GetRequiredService<ControllableSupplierProbe>());
             }
+            if (UseRecordingConcurrencyLimiter)
+            {
+                services.RemoveAll<IConcurrencyLimiter>();
+                services.AddSingleton<RecordingConcurrencyLimiter>();
+                services.AddSingleton<IConcurrencyLimiter>(provider => provider.GetRequiredService<RecordingConcurrencyLimiter>());
+            }
         });
     }
 
@@ -801,6 +838,14 @@ internal sealed class FailingTelemetryOutbox : IOutboxWriter
 {
     public Task PublishAsync(string eventType, object payload, CancellationToken cancellationToken = default) =>
         throw new IOException("Simulated outbox failure");
+}
+
+internal sealed class RecordingConcurrencyLimiter : IConcurrencyLimiter
+{
+    public List<string> Entered { get; } = [];
+    public List<string> Exited { get; } = [];
+    public bool TryEnter(string key, int limit) { Entered.Add(key); return true; }
+    public void Exit(string key) => Exited.Add(key);
 }
 
 internal sealed class ControllableSupplierProbe : ISupplierProbe
