@@ -18,7 +18,7 @@ Gateway 已实现：
 - 静态文件、SPA fallback、启动迁移、Serilog、可选 OTLP、SignalR 和 Hangfire 后台任务。
 - SQLite/PostgreSQL 迁移；PostgreSQL JSONB、全文索引和月度分区初始化。
 
-前端已实现管理端/员工端页面、live/mock API 模式、`en`/`zh-CN` 语言切换、SignalR 查询失效和 Development 登录入口。登录页支持多身份源选择及可配置的本地账号密码表单；Demo 按钮仅在 mock 模式展示。CLI/Desktop 可使用单个已配置身份源，或配置 `Auth:DefaultProviderId` 选择默认身份源；CLI/Desktop 尚无交互式身份源选择界面。
+前端已实现管理端/员工端页面、live/mock API 模式、`en`/`zh-CN` 语言切换、SignalR 查询失效和 Development 登录入口。登录页支持多身份源选择及可配置的本地账号密码表单；Demo 按钮仅在 mock 模式展示。CLI/Desktop 授权码登录通过 Gateway 启动授权，可使用单个已配置身份源，或配置 `Auth:DefaultProviderId` 选择默认身份源；CLI/Desktop 尚无交互式身份源选择界面。
 
 这些能力表示代码和部分本地运行检查已经存在，不代表真实 IdP、上游、macOS 或生产高可用已验证。
 

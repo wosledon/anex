@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to start authorization through the Anex gateway (2026-12-25).
 
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -16,7 +17,6 @@ using System.Text.Json;
 using Anex.Client.Core.Configuration;
 using Anex.Contracts.Auth;
 using Anex.Contracts.Common;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -57,21 +57,19 @@ public sealed class AuthenticationService : IAuthenticationService
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         var nonce = Base64Url(RandomNumberGenerator.GetBytes(32));
         using var listener = new LoopbackCallbackListener(new Uri(_options.RedirectUri));
-        var query = new Dictionary<string, string?>
+        using var startResponse = await _httpClient.PostAsJsonAsync(new Uri(_options.GatewayBaseUri, "/api/v1/auth/authorize"),
+            new AuthorizationRequest(_options.ClientId, listener.RedirectUri.AbsoluteUri, _options.Scope,
+                state, nonce, challenge, "S256", _options.DeviceId, _options.ClientType),
+            ContractJson.DefaultOptions, cancellationToken);
+        if (!startResponse.IsSuccessStatusCode)
         {
-            ["client_id"] = _options.ClientId,
-            ["redirect_uri"] = listener.RedirectUri.AbsoluteUri,
-            ["response_type"] = "code",
-            ["scope"] = _options.Scope,
-            ["state"] = state,
-            ["nonce"] = nonce,
-            ["code_challenge"] = challenge,
-            ["code_challenge_method"] = "S256",
-            ["device_id"] = _options.DeviceId,
-            ["client_type"] = _options.ClientType.ToString()
-        };
-        var authorizationUri = QueryHelpers.AddQueryString(discovery.AuthorizationEndpoint, query);
-        var callbackTask = listener.WaitAsync(state, TimeSpan.FromMinutes(5), cancellationToken);
+            throw new AuthenticationRequiredException($"Authorization could not start (status {(int)startResponse.StatusCode}).");
+        }
+
+        var start = await startResponse.Content.ReadFromJsonAsync<AuthorizationStartResponse>(ContractJson.DefaultOptions, cancellationToken)
+            ?? throw new AuthenticationRequiredException("Authorization returned an invalid response.");
+        var authorizationUri = start.AuthorizationUrl;
+        var callbackTask = listener.WaitAsync(start.State, TimeSpan.FromMinutes(5), cancellationToken);
 
         _logger.LogInformation("Company sign-in URL: {AuthorizationUrl}", authorizationUri);
         if (openBrowser)
@@ -89,7 +87,7 @@ public sealed class AuthenticationService : IAuthenticationService
                 ["code"] = callback.Code,
                 ["redirect_uri"] = listener.RedirectUri.AbsoluteUri,
                 ["client_id"] = _options.ClientId,
-                ["code_verifier"] = verifier
+                ["code_verifier"] = start.CodeVerifier
             })
         };
         var tokenResponse = await SendTokenRequestAsync(tokenRequest, cancellationToken);
