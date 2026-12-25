@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to commit telemetry batches and outbox events atomically (2026-12-25).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -52,50 +53,60 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
                 throw new ApplicationException(400, "batch-too-large", "A maximum of 50 events may be uploaded per batch.");
             }
 
-            var results = new List<EventUploadItemResult>();
-            foreach (var envelope in request.Events)
+            var transaction = await UnitOfWork.InTransactionAsync(async () =>
             {
-                try
+                var results = new List<EventUploadItemResult>();
+                foreach (var envelope in request.Events)
                 {
-                    ValidateEnvelope(envelope, context);
-                    var existing = UnitOfWork.Repository<UsageEvent>().Query().FirstOrDefault(e => e.EventId == envelope.EventId && e.EmployeeId == context.SubjectId);
-                    if (existing is not null)
+                    try
                     {
-                        results.Add(new EventUploadItemResult(envelope.EventId, true, true));
-                        continue;
-                    }
+                        ValidateEnvelope(envelope, context);
+                        var existing = UnitOfWork.Repository<UsageEvent>().Query().FirstOrDefault(e => e.EventId == envelope.EventId && e.EmployeeId == context.SubjectId);
+                        if (existing is not null)
+                        {
+                            results.Add(new EventUploadItemResult(envelope.EventId, true, true));
+                            continue;
+                        }
 
-                    var payloadJson = envelope.Payload.GetRawText();
-                    if (Encoding.UTF8.GetByteCount(payloadJson) > 65536)
+                        var payloadJson = envelope.Payload.GetRawText();
+                        if (Encoding.UTF8.GetByteCount(payloadJson) > 65536)
+                        {
+                            throw new ApplicationException(400, "event-too-large", "Event payload exceeds 64 KiB.");
+                        }
+
+                        var usageEvent = new UsageEvent(Guid.NewGuid(), envelope.EventId, envelope.SchemaVersion, envelope.EventType,
+                            envelope.OccurredAt, context.SubjectId, context.OrganizationId ?? Guid.Empty,
+                            context.SessionId!.Value, envelope.DeviceId, envelope.TraceId.ToString(), payloadJson, Hash(payloadJson));
+                        usageEvent.SetWorkspace(envelope.WorkspaceId, envelope.AgentId);
+                        await UnitOfWork.Repository<UsageEvent>().AddAsync(usageEvent);
+                        await resourceUsage.CollectAsync(usageEvent, CancellationToken.None);
+                        await CaptureApprovalAsync(envelope, context);
+                        results.Add(new EventUploadItemResult(envelope.EventId, true, false));
+                    }
+                    catch (Exception exception) when (exception is ApplicationException or ArgumentException)
                     {
-                        throw new ApplicationException(400, "event-too-large", "Event payload exceeds 64 KiB.");
+                        results.Add(new EventUploadItemResult(envelope.EventId, false, false,
+                            exception is ApplicationException application ? application.Code : "validation-error", exception.Message));
                     }
-
-                    var usageEvent = new UsageEvent(Guid.NewGuid(), envelope.EventId, envelope.SchemaVersion, envelope.EventType,
-                        envelope.OccurredAt, context.SubjectId, context.OrganizationId ?? Guid.Empty,
-                        context.SessionId!.Value, envelope.DeviceId, envelope.TraceId.ToString(), payloadJson, Hash(payloadJson));
-                    usageEvent.SetWorkspace(envelope.WorkspaceId, envelope.AgentId);
-                    await UnitOfWork.Repository<UsageEvent>().AddAsync(usageEvent);
-                    await resourceUsage.CollectAsync(usageEvent, CancellationToken.None);
-                    await CaptureApprovalAsync(envelope, context);
-                    results.Add(new EventUploadItemResult(envelope.EventId, true, false));
                 }
-                catch (Exception exception) when (exception is ApplicationException or ArgumentException)
+
+                await UnitOfWork.SaveChangesAsync();
+                await outbox.PublishAsync("telemetry.batch-accepted", new
                 {
-                    results.Add(new EventUploadItemResult(envelope.EventId, false, false,
-                        exception is ApplicationException application ? application.Code : "validation-error", exception.Message));
-                }
+                    received = results.Count,
+                    orgNodeId = context.OrganizationId,
+                    employeeId = context.SubjectId
+                }, default);
+                return Result.Success(new EventBatchUploadResponse(request.Events.Count, results.Count(r => r.Accepted && !r.Duplicate),
+                    results.Count(r => r.Duplicate), results.Count(r => !r.Accepted), results, Clock.UtcNow));
+            });
+            if (transaction.IsFailure)
+            {
+                throw new ApplicationException(transaction.Error!.Kind == ResultErrorKind.Conflict ? 409 : 500,
+                    transaction.Error.Code, transaction.Error.Message);
             }
 
-            await UnitOfWork.SaveChangesAsync();
-            await outbox.PublishAsync("telemetry.batch-accepted", new
-            {
-                received = results.Count,
-                orgNodeId = context.OrganizationId,
-                employeeId = context.SubjectId
-            }, default);
-            return new EventBatchUploadResponse(request.Events.Count, results.Count(r => r.Accepted && !r.Duplicate),
-                results.Count(r => r.Duplicate), results.Count(r => !r.Accepted), results, Clock.UtcNow);
+            return transaction.Value;
         }, Anex.Domain.Permissions.TelemetryWrite);
 
     public Task<Result<OperationResponse>> HeartbeatAsync(ContextHeartbeatPayload payload) =>

@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
+// Modified to keep personal routes enabled during transient supplier health failures (2026-12-25).
 
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -233,16 +234,6 @@ public sealed class HealthCheckJob(IServiceScopeFactory scopes, ILogger logger) 
         {
             var result = await probe.ProbeAsync(supplier, cancellationToken);
             supplier.SetHealth(result.Healthy, result.LatencyMilliseconds ?? 0, DateTimeOffset.UtcNow);
-            if (!result.Healthy)
-            {
-                foreach (var route in await unitOfWork.Repository<PersonalRoute>().Query()
-                             .Where(r => r.EmployeeId == supplier.EmployeeId &&
-                                 r.Status == EntityStatus.Enabled && r.StopReason == null &&
-                                 (r.PrimarySupplierId == supplier.Id || r.FallbackSupplierId == supplier.Id)).ToListAsync(cancellationToken))
-                {
-                    route.Stop("supplier-unhealthy", DateTimeOffset.UtcNow);
-                }
-            }
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);

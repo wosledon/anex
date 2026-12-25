@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to cover identity provider scope and default selection (2026-12-25).
+// Modified to test rollback when telemetry outbox publication fails (2026-12-25).
+// Modified to test transient supplier health recovery (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -20,13 +22,18 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Anex.Application.Common;
+using Anex.Application.Catalog;
 using Anex.Application.Gateway;
 using Anex.Application.Iam;
 using Anex.Contracts.Auth;
 using Anex.Contracts.Catalog;
 using Anex.Contracts.Common;
 using Anex.Contracts.Identity;
+using Anex.Contracts.Telemetry;
+using Anex.Core.Primitives;
 using Anex.Domain.Iam;
+using Anex.Domain.Telemetry;
+using Anex.Infrastructure.Jobs;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
@@ -145,6 +152,75 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         var start = await response.Content.ReadFromJsonAsync<AuthorizationStartResponse>();
         var query = QueryHelpers.ParseQuery(new Uri(start!.AuthorizationUrl).Query);
         Assert.Equal("openid profile custom-idp-scope", query["scope"].ToString());
+    }
+
+    [Fact]
+    public async Task TelemetryBatchRollsBackWhenOutboxPublicationFails()
+    {
+        using var factory = new GatewayFactory { FailTelemetryOutbox = true };
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(login.AccessToken);
+        string Claim(string name) => token.Claims.Single(claim => claim.Type == name).Value;
+        var eventId = Guid.NewGuid().ToString();
+        using var payload = JsonDocument.Parse("""{"resource_id":"rollback-test","registered":true}""");
+        var envelope = new EventEnvelope(eventId, 1, EventTypes.PromptUsed, DateTimeOffset.UtcNow,
+            Claim("sub"), Claim("org_node_id"), Claim("session_id"), Claim("device_id"), null, null,
+            TraceId.New(), payload.RootElement.Clone());
+
+        using var response = await client.PostAsJsonAsync("/v1/events/batch", new EventBatchUploadRequest([envelope]),
+            ContractJson.DefaultOptions);
+        Assert.True(response.StatusCode == HttpStatusCode.InternalServerError, await response.Content.ReadAsStringAsync());
+
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.False(unitOfWork.Repository<UsageEvent>().Query().Any(item => item.EventId == eventId));
+        Assert.False(unitOfWork.Repository<Anex.Domain.Configuration.OutboxEvent>().Query()
+            .Any(item => item.EventType == "telemetry.batch-accepted"));
+    }
+
+    [Fact]
+    public async Task TransientSupplierHealthFailureDoesNotDisablePersonalRoute()
+    {
+        using var factory = new GatewayFactory { UseControllableSupplierProbe = true };
+        using var client = factory.CreateClient();
+        Guid supplierId;
+        Guid routeId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Personal",
+                ModelProtocol.OpenAiCompletions, new Uri("https://personal.example/v1"), "BearerToken", "protected");
+            supplier.AddModel("model", "upstream", 1, 2, "CNY", 4096);
+            var route = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employee.Id, "model",
+                Anex.Domain.RouteStrategy.Priority, supplier.Id, supplier.Models.Single().Id, null, null);
+            await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(supplier);
+            await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(route);
+            await unitOfWork.SaveChangesAsync();
+            supplierId = supplier.Id;
+            routeId = route.Id;
+        }
+
+        var probe = factory.Services.GetRequiredService<ControllableSupplierProbe>();
+        using var jobScope = factory.Services.CreateScope();
+        var job = jobScope.ServiceProvider.GetRequiredService<IHealthCheckJob>();
+        probe.Healthy = false;
+        await job.ExecuteAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            Assert.False((await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().FindAsync(supplierId))!.Healthy);
+            Assert.True((await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
+        }
+
+        probe.Healthy = true;
+        await job.ExecuteAsync();
+        using var finalScope = factory.Services.CreateScope();
+        var finalUnitOfWork = finalScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.True((await finalUnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().FindAsync(supplierId))!.Healthy);
+        Assert.True((await finalUnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
     }
 
     [Fact]
@@ -603,6 +679,8 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
 
     public bool LocalPasswordEnabled { get; init; }
     public bool ConfigureOidcProvider { get; init; }
+    public bool FailTelemetryOutbox { get; init; }
+    public bool UseControllableSupplierProbe { get; init; }
 
     public GatewayFactory()
     {
@@ -650,6 +728,17 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
                 services.RemoveAll<IExternalIdentityClient>();
                 services.AddSingleton<IExternalIdentityClient, FakeExternalIdentityClient>();
             }
+            if (FailTelemetryOutbox)
+            {
+                services.RemoveAll<IOutboxWriter>();
+                services.AddScoped<IOutboxWriter, FailingTelemetryOutbox>();
+            }
+            if (UseControllableSupplierProbe)
+            {
+                services.RemoveAll<ISupplierProbe>();
+                services.AddSingleton<ControllableSupplierProbe>();
+                services.AddSingleton<ISupplierProbe>(provider => provider.GetRequiredService<ControllableSupplierProbe>());
+            }
         });
     }
 
@@ -665,6 +754,25 @@ public sealed class GatewayFactory : WebApplicationFactory<Program>
             if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
         }
     }
+}
+
+internal sealed class FailingTelemetryOutbox : IOutboxWriter
+{
+    public Task PublishAsync(string eventType, object payload, CancellationToken cancellationToken = default) =>
+        throw new IOException("Simulated outbox failure");
+}
+
+internal sealed class ControllableSupplierProbe : ISupplierProbe
+{
+    public bool Healthy { get; set; }
+
+    public Task<SupplierHealthResponse> ProbeAsync(Anex.Domain.Catalog.Supplier supplier,
+        Anex.Domain.Catalog.SupplierCredential credential, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SupplierHealthResponse(supplier.Id.ToString(), Healthy, DateTimeOffset.UtcNow, 1, 0));
+
+    public Task<SupplierHealthResponse> ProbeAsync(Anex.Domain.Catalog.PersonalSupplier supplier,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SupplierHealthResponse(supplier.Id.ToString(), Healthy, DateTimeOffset.UtcNow, 1, 0));
 }
 
 internal sealed class FakeExternalIdentityClient : IExternalIdentityClient
