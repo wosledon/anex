@@ -16,6 +16,7 @@
 // Modified to cover configured personal-route cost selection and failover (2026-12-25).
 // Modified to cover streaming concurrency permit lifetime (2026-12-25).
 // Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
+// Modified to cover organization sync conflicts and departed users (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -293,6 +294,107 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.True(completion.IsSuccess, completion.Error?.ToString());
         Assert.Equal(key, Assert.Single(limiter.Exited));
         accessor.HttpContext = null;
+    }
+
+    [Fact]
+    public async Task OrganizationSyncPreservesConflictsUntilAnAuthorizedDecision()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        Guid organizationId;
+        Guid apiKeyId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var organization = new Organization(Guid.NewGuid(), "Local name", "SYNC-TEST", null, 0, "sync-test");
+            await unitOfWork.Repository<Organization>().AddAsync(organization);
+            var user = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var apiKey = new ApiKey(Guid.NewGuid(), "test", user.Id, null, user.OrganizationId,
+                "test-prefix", "test-hash", "model.invoke", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
+            await unitOfWork.Repository<ApiKey>().AddAsync(apiKey);
+            await unitOfWork.SaveChangesAsync();
+            organizationId = organization.Id;
+            apiKeyId = apiKey.Id;
+        }
+
+        async Task SyncAsync(string sourceName)
+        {
+            using var scope = factory.Services.CreateScope();
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var run = new OrganizationSyncRun(Guid.NewGuid(), "HrApi", "Manual", DateTimeOffset.UtcNow);
+            await unitOfWork.Repository<OrganizationSyncRun>().AddAsync(run);
+            await unitOfWork.SaveChangesAsync();
+            var payload = JsonSerializer.Serialize(new
+            {
+                organizations = new[] { new { externalId = "sync-test", name = sourceName, code = "SYNC-TEST" } },
+                users = new[] { new { subject = "dev-employee", orgExternalId = "missing", status = "departed" } }
+            });
+            using var http = new HttpClient(new FixedResponseHandler(payload));
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["OrganizationSync:Endpoint"] = "https://hr.example/sync" }).Build();
+            var job = new Anex.Infrastructure.Jobs.OrganizationSyncJob(unitOfWork, new FixedHttpClientFactory(http), configuration,
+                scope.ServiceProvider.GetRequiredService<IApplicationClock>(), scope.ServiceProvider.GetRequiredService<IAuditWriter>());
+            await job.ExecuteAsync(run.Id);
+        }
+
+        await SyncAsync("Source name");
+        Guid conflictId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var organization = (await unitOfWork.Repository<Organization>().FindAsync(organizationId))!;
+            Assert.Equal("Local name", organization.Name);
+            Assert.True(organization.SyncConflictPending);
+            conflictId = unitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().Query()
+                .Single(item => item.EntityId == organizationId.ToString()).Id;
+            Assert.Equal(Anex.Domain.EntityStatus.Disabled,
+                unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee").Status);
+            Assert.Equal(Anex.Domain.EntityStatus.Disabled,
+                (await unitOfWork.Repository<ApiKey>().FindAsync(apiKeyId))!.Status);
+        }
+
+        await SyncAsync("Source name updated");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var conflict = await scope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+                .Repository<Anex.Domain.Iam.OrganizationSyncConflict>().FindAsync(conflictId);
+            Assert.Equal("Source name updated", conflict!.SourceValue);
+        }
+        using (var response = await client.PostAsJsonAsync("/api/v1/admin/organizations/sync-conflicts/resolve",
+                   new ResolveOrganizationConflictRequest(conflictId.ToString(), OrganizationConflictResolution.ManualOverride)))
+        {
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        }
+        await SyncAsync("Source name updated");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var organization = (await unitOfWork.Repository<Organization>().FindAsync(organizationId))!;
+            Assert.Equal("Local name", organization.Name);
+            Assert.False(organization.SyncConflictPending);
+            Assert.Single(unitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().Query()
+                .Where(item => item.EntityId == organizationId.ToString()));
+        }
+
+        await SyncAsync("New source name");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            conflictId = unitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().Query()
+                .Single(item => item.EntityId == organizationId.ToString() && item.ResolvedAt == null).Id;
+        }
+        using (var response = await client.PostAsJsonAsync("/api/v1/admin/organizations/sync-conflicts/resolve",
+                   new ResolveOrganizationConflictRequest(conflictId.ToString(), OrganizationConflictResolution.AuthoritativeSourceWins)))
+        {
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        }
+        using var finalScope = factory.Services.CreateScope();
+        var finalOrganization = await finalScope.ServiceProvider.GetRequiredService<IUnitOfWork>()
+            .Repository<Organization>().FindAsync(organizationId);
+        Assert.Equal("New source name", finalOrganization!.Name);
+        Assert.False(finalOrganization.SyncConflictPending);
     }
 
     [Fact]
@@ -847,6 +949,20 @@ internal sealed class FailingTelemetryOutbox : IOutboxWriter
 {
     public Task PublishAsync(string eventType, object payload, CancellationToken cancellationToken = default) =>
         throw new IOException("Simulated outbox failure");
+}
+
+internal sealed class FixedResponseHandler(string payload) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(payload, Encoding.UTF8, "application/json")
+        });
+}
+
+internal sealed class FixedHttpClientFactory(HttpClient client) : IHttpClientFactory
+{
+    public HttpClient CreateClient(string name) => client;
 }
 
 internal sealed class RecordingConcurrencyLimiter : IConcurrencyLimiter

@@ -13,6 +13,7 @@
 // Modified to revoke API keys when accounts or workloads are disabled (2026-12-23).
 
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to apply and scope organization sync conflict decisions (2026-12-25).
 using System.Text;
 using Anex.Application.Common;
 using Anex.Contracts.Common;
@@ -324,7 +325,35 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
         {
             var conflict = await UnitOfWork.Repository<SyncConflictEntity>().FindAsync(ParseId(request.ConflictId))
                           ?? throw new KeyNotFoundException();
-            conflict.Resolve(request.Resolution.ToString(), Clock.UtcNow);
+            if (conflict.EntityType != "Organization")
+            {
+                throw new ApplicationException(400, "unsupported-conflict", "This conflict type cannot be resolved.");
+            }
+
+            var organization = await UnitOfWork.Repository<Organization>().FindAsync(ParseId(conflict.EntityId))
+                               ?? throw new KeyNotFoundException();
+            Permissions.Current.RequireOrganization(organization.Id);
+            if (conflict.ResolvedAt is not null || organization.Name != conflict.LocalValue)
+            {
+                throw new ApplicationException(409, "stale-conflict", "The conflict has already been resolved or the organization has changed.");
+            }
+
+            if (!Enum.IsDefined(request.Resolution))
+            {
+                throw new ApplicationException(400, "invalid-resolution", "The conflict resolution is invalid.");
+            }
+            if (request.Resolution == OrganizationConflictResolution.AuthoritativeSourceWins)
+            {
+                organization.SetName(conflict.SourceValue ?? throw new ApplicationException(400, "invalid-conflict", "The source value is unavailable."));
+            }
+            if (request.Resolution != OrganizationConflictResolution.MarkForConfirmation)
+            {
+                conflict.Resolve(request.Resolution.ToString(), Clock.UtcNow);
+                var otherPending = UnitOfWork.Repository<SyncConflictEntity>().Query().Any(item =>
+                    item.Id != conflict.Id && item.EntityType == "Organization" &&
+                    item.EntityId == conflict.EntityId && item.ResolvedAt == null);
+                organization.MarkSyncConflict(otherPending);
+            }
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("organization.conflict.resolve", "OrganizationSyncConflict", request.ConflictId,
                 Serialize(new { request.Resolution }), organizationId: ParseNullableId(conflict.EntityId));

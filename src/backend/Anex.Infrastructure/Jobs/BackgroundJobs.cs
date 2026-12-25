@@ -13,6 +13,7 @@
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
 // Modified to keep personal routes enabled during transient supplier health failures (2026-12-25).
+// Modified to preserve unresolved organization sync conflicts (2026-12-25).
 
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -91,12 +92,50 @@ public sealed class OrganizationSyncJob(IUnitOfWork unitOfWork, IHttpClientFacto
                     }
                     else
                     {
-                        if (existing.Name != Read(item, "name"))
+                        var sourceName = Read(item, "name");
+                        var pending = unitOfWork.Repository<OrganizationSyncConflict>().Query()
+                            .Where(conflict => conflict.EntityType == "Organization" &&
+                                conflict.EntityId == existing.Id.ToString() && conflict.ResolvedAt == null)
+                            .ToArray();
+                        if (existing.Name == sourceName)
                         {
-                            conflicts.Add(new { entityType = "Organization", entityId = existing.Id, sourceValue = Read(item, "name"), localValue = existing.Name });
+                            foreach (var conflict in pending)
+                            {
+                                conflict.Resolve("AuthoritativeSourceWins", clock.UtcNow);
+                            }
+                            existing.MarkSyncConflict(false);
                         }
-
-                        existing.SetName(Read(item, "name"));
+                        else
+                        {
+                            var manualDecision = unitOfWork.Repository<OrganizationSyncConflict>().Query()
+                                .Any(conflict => conflict.EntityType == "Organization" &&
+                                    conflict.EntityId == existing.Id.ToString() &&
+                                    conflict.SourceValue == sourceName && conflict.LocalValue == existing.Name &&
+                                    conflict.ResolvedAt != null && conflict.Resolution == "ManualOverride");
+                            if (manualDecision)
+                            {
+                                foreach (var conflict in pending)
+                                {
+                                    conflict.Resolve("ManualOverride", clock.UtcNow);
+                                }
+                                existing.MarkSyncConflict(false);
+                            }
+                            else
+                            {
+                                existing.MarkSyncConflict();
+                                if (pending.Length == 0)
+                                {
+                                    conflicts.Add(new { entityType = "Organization", entityId = existing.Id, sourceValue = sourceName, localValue = existing.Name });
+                                }
+                                else
+                                {
+                                    foreach (var conflict in pending)
+                                    {
+                                        conflict.Refresh(sourceName, existing.Name);
+                                    }
+                                }
+                            }
+                        }
                         updated++;
                     }
 
@@ -120,13 +159,20 @@ public sealed class OrganizationSyncJob(IUnitOfWork unitOfWork, IHttpClientFacto
                 {
                     var subject = Read(item, "subject", "employeeNumber", "email");
                     var externalOrg = Read(item, "orgExternalId", "orgNodeId");
+                    var user = unitOfWork.Repository<User>().Query(u => u.Sessions, u => u.PersonalRoutes, u => u.PersonalSuppliers)
+                        .FirstOrDefault(u => u.Subject == subject);
+                    var disabledBySource = Read(item, "status").Equals("departed", StringComparison.OrdinalIgnoreCase) ||
+                                           Read(item, "status").Equals("disabled", StringComparison.OrdinalIgnoreCase);
                     if (!mapping.TryGetValue(externalOrg, out var organizationId))
                     {
+                        if (disabledBySource && user is not null)
+                        {
+                            DisableUser(user);
+                            disabled++;
+                        }
                         continue;
                     }
 
-                    var user = unitOfWork.Repository<User>().Query(u => u.Sessions, u => u.PersonalRoutes, u => u.PersonalSuppliers)
-                        .FirstOrDefault(u => u.Subject == subject);
                     if (user is null)
                     {
                         user = new User(Guid.NewGuid(), subject, Read(item, "displayName", "name"), Read(item, "email"), organizationId);
@@ -139,10 +185,9 @@ public sealed class OrganizationSyncJob(IUnitOfWork unitOfWork, IHttpClientFacto
                         updated++;
                     }
 
-                    if (Read(item, "status").Equals("departed", StringComparison.OrdinalIgnoreCase) ||
-                        Read(item, "status").Equals("disabled", StringComparison.OrdinalIgnoreCase))
+                    if (disabledBySource)
                     {
-                        user.Disable(clock.UtcNow);
+                        DisableUser(user);
                         disabled++;
                     }
                 }
@@ -167,6 +212,16 @@ public sealed class OrganizationSyncJob(IUnitOfWork unitOfWork, IHttpClientFacto
             run.Fail(clock.UtcNow, "sync-failed", "The organization synchronization failed.");
             await unitOfWork.SaveChangesAsync(CancellationToken.None);
             throw;
+        }
+    }
+
+    private void DisableUser(User user)
+    {
+        user.Disable(clock.UtcNow);
+        foreach (var apiKey in unitOfWork.Repository<ApiKey>().Query()
+                     .Where(key => key.OwnerUserId == user.Id && key.Status == EntityStatus.Enabled).ToArray())
+        {
+            apiKey.Revoke(clock.UtcNow, "owner-disabled");
         }
     }
 
