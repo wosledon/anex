@@ -12,6 +12,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to show configured identity providers and optional password sign-in (2026-12-24).
+// Modified to preserve device authorization across sign-in (2026-12-25).
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
@@ -217,7 +218,7 @@ export function LoginPage() {
   const signIn = async (providerId: string) => {
     setLoading(true)
     try {
-      await beginAuthorization(providerId)
+      await beginAuthorization(providerId, from)
     } catch (error) {
       setLoading(false)
       showSnackbar(error instanceof Error ? error.message : t('Sign-in could not start.'), 'error')
@@ -512,7 +513,7 @@ export function LoginPage() {
                   setDevelopmentLoading('admin')
                   try {
                     await loginDevelopment('dev-platform-admin')
-                    navigate('/admin', { replace: true })
+                    navigate(from ?? '/admin', { replace: true })
                   } catch (error) {
                     showSnackbar(error instanceof Error ? error.message : t('Development sign-in failed.'), 'error')
                   } finally {
@@ -531,7 +532,7 @@ export function LoginPage() {
                   setDevelopmentLoading('employee')
                   try {
                     await loginDevelopment('dev-employee')
-                    navigate('/employee', { replace: true })
+                    navigate(from ?? '/employee', { replace: true })
                   } catch (error) {
                     showSnackbar(error instanceof Error ? error.message : t('Development sign-in failed.'), 'error')
                   } finally {

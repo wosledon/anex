@@ -10,6 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to support provider selection and local-password sign-in (2026-12-24).
+// Modified to preserve a pending device authorization across sign-in (2026-12-25).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getLocale, translate } from './i18n'
@@ -111,7 +112,7 @@ function persistSession(user: SessionUser) {
   localStorage.setItem(SESSION_KEY, JSON.stringify(user))
 }
 
-export async function beginAuthorization(providerId?: string) {
+export async function beginAuthorization(providerId?: string, returnTo?: string) {
   const verifier = base64UrlEncode(crypto.getRandomValues(new Uint8Array(48)))
   const state = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)))
   const nonce = base64UrlEncode(crypto.getRandomValues(new Uint8Array(24)))
@@ -138,6 +139,11 @@ export async function beginAuthorization(providerId?: string) {
   sessionStorage.setItem('anex.pkce_verifier', start.codeVerifier)
   sessionStorage.setItem('anex.oauth_state', start.state)
   sessionStorage.setItem('anex.redirect_uri', redirectUri)
+  if (returnTo === '/auth/device' || returnTo?.startsWith('/auth/device?')) {
+    sessionStorage.setItem('anex.auth_return_to', returnTo)
+  } else {
+    sessionStorage.removeItem('anex.auth_return_to')
+  }
   window.location.assign(start.authorizationUrl)
 }
 
