@@ -16,6 +16,7 @@
 // Modified to register currency conversion for cost tests (2026-12-25).
 // Modified to cover usage reservation settlement, release, and expiry recovery (2026-12-25).
 // Modified to cover personal supplier updates preserving offer identity and stopping routes (2026-12-25).
+// Modified to cover admin identity provider management (2026-12-25).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -538,6 +539,46 @@ public sealed class ApplicationBehaviorTests
     }
 
     [Fact]
+    public async Task AdminManagedIdentityProvidersKeepSecretsWriteOnly()
+    {
+        var fixture = new Fixture();
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), Guid.NewGuid(), DataScopeKind.Organization,
+            [Permissions.PlatformAdmin], []);
+        var service = fixture.GetService<IdentityProviderService>(s => s.AddScoped<IIdentityProviderService, IdentityProviderService>());
+        var created = await service.CreateIdentityProviderAsync(new CreateIdentityProviderRequest("Corp-SSO", "Corporate SSO",
+            "Oidc", "client-id", "client-secret", "https://idp.example", "openid profile email", true, 0,
+            "tenant-1", "sub", "email", "name"));
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        Assert.Equal("corp-sso", created.Value.Id);
+        Assert.True(created.Value.SecretConfigured);
+        var stored = fixture.UnitOfWork.Repository<IdentityProvider>().Query().Single();
+        Assert.NotEqual("client-secret", stored.ProtectedClientSecret);
+        Assert.Contains("client-secret", stored.ProtectedClientSecret);
+
+        var listed = await service.GetIdentityProvidersAsync(1, 50);
+        Assert.True(listed.IsSuccess, listed.Error?.ToString());
+        var summary = Assert.Single(listed.Value.Items);
+        Assert.Equal("tenant-1", summary.TenantRestriction);
+        Assert.DoesNotContain("client-secret", System.Text.Json.JsonSerializer.Serialize(summary));
+
+        var updated = await service.UpdateIdentityProviderAsync("corp-sso", new UpdateIdentityProviderRequest("Corporate SSO 2",
+            "Oidc", "client-id", null, "https://idp.example", "openid", false, 0, null, null, null, null));
+        Assert.True(updated.IsSuccess, updated.Error?.ToString());
+        Assert.False(updated.Value.Enabled);
+        Assert.True(updated.Value.SecretConfigured);
+        Assert.Equal(stored.ProtectedClientSecret, fixture.UnitOfWork.Repository<IdentityProvider>().Query().Single().ProtectedClientSecret);
+
+        var tested = await service.TestIdentityProviderAsync("corp-sso");
+        Assert.True(tested.IsSuccess, tested.Error?.ToString());
+        Assert.True(tested.Value.Reachable);
+
+        fixture.Permissions.Current = fixture.EmployeeContext();
+        var forbidden = await service.GetIdentityProvidersAsync(1, 50);
+        Assert.True(forbidden.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, forbidden.Error!.Kind);
+    }
+
+    [Fact]
     public async Task PersonalSupplierUpdatePreservesOfferIdentityAndStopsAffectedRoutes()
     {
         var fixture = new Fixture();
@@ -692,6 +733,7 @@ public sealed class ApplicationBehaviorTests
             services.AddSingleton<IModelsDevCatalog, FakeModelsDev>();
             services.AddSingleton<IOutboxWriter, FakeOutbox>();
             services.AddSingleton<IResourceUsageCollector, FakeResourceUsageCollector>();
+            services.AddSingleton<IExternalIdentityClient, FakeExternalIdentityClient>();
             register(services);
             services.AddScoped(typeof(T));
             return services.BuildServiceProvider().GetRequiredService<T>()!;
@@ -792,5 +834,18 @@ public sealed class ApplicationBehaviorTests
     private sealed class FixedTraceContext : ITraceContextAccessor
     {
         public string TraceId => "test-trace";
+    }
+
+    private sealed class FakeExternalIdentityClient : IExternalIdentityClient
+    {
+        public string BuildAuthorizationUrl(ExternalIdentityProvider provider, Uri callbackUri, string codeChallenge,
+            string state, string nonce, string scopes, string? loginHint) => "https://idp.example/authorize";
+
+        public Task<ExternalIdentityResult> ExchangeCodeAsync(ExternalIdentityProvider provider, string code,
+            Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<string> TestAsync(ExternalIdentityProvider provider, CancellationToken cancellationToken = default) =>
+            Task.FromResult("Provider configuration is reachable.");
     }
 }

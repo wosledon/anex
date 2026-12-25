@@ -420,6 +420,24 @@ export type EmployeeOverviewView = {
   favoriteModels: { code: string; name: string }[]
 }
 
+export type IdentityProviderView = {
+  id: string
+  displayName: string
+  kind: string
+  clientId: string
+  secretConfigured: boolean
+  authority: string | null
+  scopes: string | null
+  enabled: boolean
+  sortOrder: number
+  tenantRestriction: string | null
+  subjectClaim: string | null
+  emailClaim: string | null
+  displayNameClaim: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export type SettingsView = {
   environment: string
   operatingMode: string

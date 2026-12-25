@@ -13,6 +13,7 @@
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to map personal supplier model pricing and cached input prices (2026-12-25).
+// Modified to map admin-managed identity providers (2026-12-25).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -29,6 +30,7 @@ import type {
   DiagnosticView,
   EmployeeModelView,
   EmployeeOverviewView,
+  IdentityProviderView,
   ModelView,
   OrganizationDetailView,
   OrganizationView,
@@ -1837,6 +1839,30 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
     }
     case '/api/v1/admin/settings':
       adapted = mapSettings(payload)
+      break
+    case '/api/v1/admin/identity-providers':
+      adapted = {
+        items: items<Record<string, unknown>>(payload).map(
+          (provider): IdentityProviderView => ({
+            id: text(provider.id),
+            displayName: text(provider.displayName),
+            kind: text(provider.kind),
+            clientId: text(provider.clientId),
+            secretConfigured: boolean(provider.secretConfigured),
+            authority: text(provider.authority) || null,
+            scopes: text(provider.scopes) || null,
+            enabled: boolean(provider.enabled),
+            sortOrder: numeric(provider.sortOrder),
+            tenantRestriction: text(provider.tenantRestriction) || null,
+            subjectClaim: text(provider.subjectClaim) || null,
+            emailClaim: text(provider.emailClaim) || null,
+            displayNameClaim: text(provider.displayNameClaim) || null,
+            createdAt: text(provider.createdAt),
+            updatedAt: text(provider.updatedAt),
+          }),
+        ),
+        total: numeric(record(payload).totalCount),
+      }
       break
     case '/api/v1/admin/config-releases':
       adapted = mapReleases(payload)

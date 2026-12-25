@@ -15,7 +15,9 @@ Gateway 已实现：
 - 设备授权必须由已登录的员工会话确认；设备令牌继承该会话经验证的认证时间和方式，不凭空声明 MFA。
 - 浏览器提供设备代码确认页；未登录时先完成登录，用户须核对代码并主动确认，不能仅凭链接自动授权。
 - 可选本地用户名/密码登录默认关闭；启用后由管理员为既有用户设置密码，使用 PBKDF2-SHA256、独立随机盐、失败锁定、限速和审计。Web 登录页按配置展示外部身份源和密码表单。
-- 认证身份源目前通过部署配置管理，没有管理端身份源编辑/测试界面；本地密码尚无自助恢复渠道或本地 MFA。外部身份源已做适配，但真实租户/IdP 联调尚未验证。- `/health/live`、`/health/ready`、`/health`、OpenAPI、Swagger UI、Hangfire Dashboard。
+- 平台管理员可在管理端设置页新增、编辑、测试、启停和排序 OIDC、飞书、钉钉身份源；客户端秘密使用 Data Protection 加密且只写不可读。部署配置中的身份源在首次启动时导入数据库，之后以管理端配置为准；外部身份源支持租户/企业限制和 OIDC 声明映射。
+- 本地密码尚无自助恢复渠道或本地 MFA。外部身份源已做适配，但真实租户/IdP 联调尚未验证。
+- `/health/live`、`/health/ready`、`/health`、OpenAPI、Swagger UI、Hangfire Dashboard。
 - 静态文件、SPA fallback、启动迁移、Serilog、可选 OTLP、SignalR 和 Hangfire 后台任务。
 - SQLite/PostgreSQL 迁移；PostgreSQL JSONB、全文索引和月度分区初始化。
 

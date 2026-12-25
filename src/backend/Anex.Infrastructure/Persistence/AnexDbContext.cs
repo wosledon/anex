@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to persist admin-managed identity providers (2026-12-25).
 // Modified to map reservation optimistic concurrency (2026-12-25).
 // Modified to scope model codes to their supplier (2026-12-22).
 // Modified to add scoped API key authentication (2026-12-23).
@@ -38,6 +39,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
     public DbSet<OrganizationSyncConflict> OrganizationSyncConflicts => Set<OrganizationSyncConflict>();
     public DbSet<User> Users => Set<User>();
     public DbSet<ExternalIdentity> ExternalIdentities => Set<ExternalIdentity>();
+    public DbSet<IdentityProvider> IdentityProviders => Set<IdentityProvider>();
     public DbSet<LocalPasswordCredential> LocalPasswordCredentials => Set<LocalPasswordCredential>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
@@ -144,6 +146,12 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
             entity.ToTable("ExternalIdentities");
             entity.HasIndex(identity => new { identity.ProviderId, identity.TenantId, identity.Subject }).IsUnique();
             entity.HasIndex(identity => identity.UserId);
+        });
+        modelBuilder.Entity<IdentityProvider>(entity =>
+        {
+            entity.ToTable("IdentityProviders");
+            entity.HasIndex(provider => provider.ProviderId).IsUnique();
+            entity.HasIndex(provider => new { provider.Enabled, provider.SortOrder });
         });
         modelBuilder.Entity<LocalPasswordCredential>(entity =>
         {

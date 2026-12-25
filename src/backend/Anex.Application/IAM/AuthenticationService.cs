@@ -15,6 +15,7 @@
 // Modified to support multiple identity providers and optional local passwords (2026-12-24).
 // Modified to separate external identity scopes from Anex authorization scopes (2026-12-25).
 // Modified to preserve verified device approval authentication context (2026-12-25).
+// Modified to resolve admin-managed identity providers from persistence (2026-12-25).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -50,11 +51,14 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
         DummyPasswordSalt, PasswordIterations, HashAlgorithmName.SHA256, PasswordHashLength);
 
     public Task<Result<AuthProviderDiscoveryResponse>> GetAuthProvidersAsync() =>
-        ExecuteAsync(() => Task.FromResult(new AuthProviderDiscoveryResponse(
-            configuration.ExternalIdentityProviders
-                .Select(provider => new AuthProviderSummary(provider.Id, provider.DisplayName, provider.Kind))
-                .ToArray(),
-            configuration.LocalPasswordEnabled)));
+        ExecuteAsync(async () =>
+        {
+            var providers = await GetEffectiveProvidersAsync();
+            return new AuthProviderDiscoveryResponse(
+                providers.Select(provider => new AuthProviderSummary(provider.Id, provider.DisplayName, provider.Kind))
+                    .ToArray(),
+                configuration.LocalPasswordEnabled);
+        });
 
     public Task<Result<TokenResponse>> LoginWithPasswordAsync(PasswordLoginRequest request) =>
         ExecuteAsync(async () =>
@@ -172,7 +176,7 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
         {
             RequirePlatformAdmin();
             var user = await UnitOfWork.Repository<User>().FindAsync(ParseId(userId)) ?? throw new KeyNotFoundException();
-            var provider = FindExternalProvider(request.ProviderId);
+            var provider = await FindExternalProviderAsync(request.ProviderId);
             if (string.IsNullOrWhiteSpace(request.Subject) || request.Subject.Length > 512 ||
                 request.TenantId?.Length > 256)
             {
@@ -217,14 +221,29 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             var challenge = PkceChallenge(verifier);
             var state = RandomToken();
             var nonce = RandomToken();
-            var provider = string.IsNullOrWhiteSpace(request.ProviderId) &&
-                           configuration.DevelopmentIdentitiesEnabled &&
-                           configuration.ExternalIdentityProviders.Count == 0
-                ? new ExternalIdentityProvider("development", "Development", "Development", string.Empty,
-                    string.Empty, null, null)
-                : FindExternalProvider(string.IsNullOrWhiteSpace(request.ProviderId)
-                    ? configuration.DefaultProviderId ?? "company"
-                    : request.ProviderId);
+            var providers = await GetEffectiveProvidersAsync();
+            ExternalIdentityProvider provider;
+            if (string.IsNullOrWhiteSpace(request.ProviderId) &&
+                configuration.DevelopmentIdentitiesEnabled && providers.Count == 0)
+            {
+                provider = new ExternalIdentityProvider("development", "Development", "Development", string.Empty,
+                    string.Empty, null, null);
+            }
+            else
+            {
+                var requestedProviderId = string.IsNullOrWhiteSpace(request.ProviderId)
+                    ? ResolveDefaultProviderId(providers)
+                    : request.ProviderId;
+                if (string.IsNullOrWhiteSpace(requestedProviderId))
+                {
+                    throw providers.Count == 0
+                        ? new ApplicationException(404, "auth-provider-not-found", "No authentication provider is configured.")
+                        : new ApplicationException(400, "auth-provider-required", "Select an authentication provider.");
+                }
+
+                provider = FindExternalProvider(providers, requestedProviderId);
+            }
+
             var providerId = provider.Id;
             var callbackUri = new Uri(configuration.Issuer.TrimEnd('/') + "/oauth/authorize/callback");
             var pending = new AuthorizationRequestDomain(Guid.NewGuid(), request.ClientId, request.DeviceId,
@@ -248,7 +267,7 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
         {
             var pending = UnitOfWork.Repository<AuthorizationRequestDomain>().Query()
                 .SingleOrDefault(r => r.StateHash == Hash(state)) ?? throw new ApplicationException(400, "invalid-state", "The authorization state is invalid.");
-            var provider = FindExternalProvider(pending.ProviderId);
+            var provider = await FindExternalProviderAsync(pending.ProviderId);
             var identity = await externalIdentityClient.ExchangeCodeAsync(provider, code, new Uri(callbackUri),
                 await secrets.UnprotectAsync(pending.ProtectedCodeVerifier), pending.Nonce);
             var linkedIdentity = UnitOfWork.Repository<ExternalIdentity>().Query()
@@ -929,8 +948,49 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             workload.OrganizationId.ToString(), [WorkloadAuthenticationMethod.MutualTls, WorkloadAuthenticationMethod.SignedRequest],
             [workload.CertificateThumbprint], DtoMapping.ToContract(workload.Status), workload.CreatedAt, workload.LastUsedAt);
 
-    private ExternalIdentityProvider FindExternalProvider(string providerId) =>
-        configuration.ExternalIdentityProviders.SingleOrDefault(provider =>
+    private async Task<IReadOnlyList<ExternalIdentityProvider>> GetEffectiveProvidersAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var stored = UnitOfWork.Repository<IdentityProvider>().Query()
+            .OrderBy(provider => provider.SortOrder).ThenBy(provider => provider.ProviderId).ToArray();
+        if (stored.Length == 0)
+        {
+            return configuration.ExternalIdentityProviders.ToArray();
+        }
+
+        var providers = new List<ExternalIdentityProvider>();
+        foreach (var provider in stored.Where(provider => provider.Enabled))
+        {
+            var clientSecret = string.IsNullOrWhiteSpace(provider.ProtectedClientSecret)
+                ? string.Empty
+                : await secrets.UnprotectAsync(provider.ProtectedClientSecret, cancellationToken);
+            providers.Add(new ExternalIdentityProvider(provider.ProviderId, provider.DisplayName, provider.Kind,
+                provider.ClientId, clientSecret, provider.Authority, provider.Scopes, provider.TenantRestriction,
+                provider.SubjectClaim, provider.EmailClaim, provider.DisplayNameClaim));
+        }
+
+        return providers;
+    }
+
+    private async Task<ExternalIdentityProvider> FindExternalProviderAsync(string providerId,
+        CancellationToken cancellationToken = default) =>
+        FindExternalProvider(await GetEffectiveProvidersAsync(cancellationToken), providerId);
+
+    private string? ResolveDefaultProviderId(IReadOnlyList<ExternalIdentityProvider> providers)
+    {
+        var configured = configuration.DefaultProviderId;
+        if (!string.IsNullOrWhiteSpace(configured) &&
+            providers.Any(provider => provider.Id.Equals(configured, StringComparison.OrdinalIgnoreCase)))
+        {
+            return configured;
+        }
+
+        return providers.Count == 1 ? providers[0].Id : null;
+    }
+
+    private static ExternalIdentityProvider FindExternalProvider(IReadOnlyList<ExternalIdentityProvider> providers,
+        string providerId) =>
+        providers.SingleOrDefault(provider =>
             provider.Id.Equals(providerId, StringComparison.OrdinalIgnoreCase))
         ?? throw new ApplicationException(404, "auth-provider-not-found", "The requested authentication provider is not configured.");
 

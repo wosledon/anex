@@ -9,7 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to test the gateway authorization-start flow (2026-12-25).
-// Modified to verify the selected sign-in provider is sent to gateway authorization (2026-12-25).
+// Modified to test the selected sign-in provider is sent to gateway authorization (2026-12-25).
 
 using System.Net;
 using System.Net.Http.Json;

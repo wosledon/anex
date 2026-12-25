@@ -16,7 +16,7 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225072327_AddUsageReservationConcurrencyPostgres";
+    public override string LastMigrationId => "20261225072710_AddIdentityProviderManagementPostgres";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1282,6 +1282,71 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("ExternalIdentities");
+            });
+
+        modelBuilder.Entity("Anex.Domain.Iam.IdentityProvider", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Authority")
+                    .HasColumnType("text");
+
+                b.Property<string>("ClientId")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("DisplayName")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("DisplayNameClaim")
+                    .HasColumnType("text");
+
+                b.Property<string>("EmailClaim")
+                    .HasColumnType("text");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("ProtectedClientSecret")
+                    .HasColumnType("text");
+
+                b.Property<string>("ProviderId")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("Scopes")
+                    .HasColumnType("text");
+
+                b.Property<int>("SortOrder")
+                    .HasColumnType("integer");
+
+                b.Property<string>("SubjectClaim")
+                    .HasColumnType("text");
+
+                b.Property<string>("TenantRestriction")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ProviderId")
+                    .IsUnique();
+
+                b.HasIndex("Enabled", "SortOrder");
+
+                b.ToTable("IdentityProviders");
             });
 
         modelBuilder.Entity("Anex.Domain.Iam.LocalPasswordCredential", b =>

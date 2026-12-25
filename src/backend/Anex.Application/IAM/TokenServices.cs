@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to add configurable external identity provider contracts (2026-12-24).
+// Modified to carry tenant restrictions and claim mappings and support connectivity tests (2026-12-25).
 
 using Anex.Contracts.Auth;
 using Anex.Domain.Iam;
@@ -46,7 +47,11 @@ public sealed record ExternalIdentityProvider(
     string ClientId,
     string ClientSecret,
     string? Authority,
-    string? Scopes);
+    string? Scopes,
+    string? TenantRestriction = null,
+    string? SubjectClaim = null,
+    string? EmailClaim = null,
+    string? DisplayNameClaim = null);
 
 public interface IExternalIdentityClient
 {
@@ -55,6 +60,8 @@ public interface IExternalIdentityClient
 
     Task<ExternalIdentityResult> ExchangeCodeAsync(ExternalIdentityProvider provider, string code,
         Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default);
+
+    Task<string> TestAsync(ExternalIdentityProvider provider, CancellationToken cancellationToken = default);
 }
 
 public sealed record ExternalIdentityResult(string Subject, string? TenantId, string? DisplayName, string? Email,

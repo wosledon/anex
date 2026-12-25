@@ -51,6 +51,7 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
     [InlineData("/api/v1/admin/alerts")]
     [InlineData("/api/v1/admin/config-releases")]
     [InlineData("/api/v1/admin/settings")]
+    [InlineData("/api/v1/admin/identity-providers")]
     [InlineData("/api/v1/admin/developer-portal")]
     public async Task EmployeeIsDeniedAcrossAdministrativeControllerGroups(string path)
     {

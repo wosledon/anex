@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to expose admin-managed authentication providers (2026-12-25).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -25,6 +26,7 @@ import { AppCheckboxGroup } from '../../components/ui/AppCheckboxGroup'
 import { AppButton } from '../../components/ui/AppButton'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
+import { IdentityProvidersPanel } from '../components/IdentityProvidersPanel'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { settingsSchema, type SettingsFormValues } from '../../shared/forms/schemas'
@@ -119,26 +121,28 @@ export function SettingsPage() {
           'Platform administrators configure runtime, directory synchronization, retention, secret providers and notification defaults. Every change is audited.',
         )}
         actions={
-          <AppButton
-            variant="contained"
-            loading={save.isPending}
-            onClick={form.handleSubmit(async (values) => {
-              const extraValues = extras.getValues()
-              await save.mutateAsync(
-                settingsRequest(values, {
-                  internalBaseUrl: extraValues.internalBaseUrl,
-                  debugMode: extraValues.debugMode,
-                  notificationChannels: extraValues.notificationChannels,
-                  defaultRecipientEmployeeIds: extraValues.recipients.split(',').map((value) => value.trim()).filter(Boolean),
-                  vaultEnabled: extraValues.vaultEnabled,
-                  credentialReference: extraValues.credentialReferencePrefix,
-                }),
-              )
-              showSnackbar(t('System settings saved.'))
-            })}
-          >
-            {t('Save changes')}
-          </AppButton>
+          tab === 'auth' ? undefined : (
+            <AppButton
+              variant="contained"
+              loading={save.isPending}
+              onClick={form.handleSubmit(async (values) => {
+                const extraValues = extras.getValues()
+                await save.mutateAsync(
+                  settingsRequest(values, {
+                    internalBaseUrl: extraValues.internalBaseUrl,
+                    debugMode: extraValues.debugMode,
+                    notificationChannels: extraValues.notificationChannels,
+                    defaultRecipientEmployeeIds: extraValues.recipients.split(',').map((value) => value.trim()).filter(Boolean),
+                    vaultEnabled: extraValues.vaultEnabled,
+                    credentialReference: extraValues.credentialReferencePrefix,
+                  }),
+                )
+                showSnackbar(t('System settings saved.'))
+              })}
+            >
+              {t('Save changes')}
+            </AppButton>
+          )
         }
       />
       <Tabs
@@ -152,7 +156,9 @@ export function SettingsPage() {
         <Tab label={t('Security & retention')} value="security" />
         <Tab label={t('Notifications')} value="notifications" />
         <Tab label={t('Secret management')} value="secrets" />
+        <Tab label={t('Authentication providers')} value="auth" />
       </Tabs>
+      {tab === 'auth' ? <IdentityProvidersPanel /> : null}
       {tab === 'general' ? (
         <Panel title={t('Runtime environment')} bodySx={{ p: 2.5 }}>
           <Stack spacing={2.5} sx={{ maxWidth: 720 }}>

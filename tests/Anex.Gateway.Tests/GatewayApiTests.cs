@@ -23,6 +23,7 @@
 
 // Modified for organization and user CRUD tests (2026-12-23).
 // Modified to cover multi-provider linking and local-password authentication (2026-12-24).
+// Modified to cover admin-managed identity provider configuration and discovery (2026-12-25).
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -67,6 +68,57 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.Equal(HttpStatusCode.OK, openApi.StatusCode);
         var document = await openApi.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(document.GetProperty("paths").EnumerateObject().Count() > 100);
+    }
+
+    [Fact]
+    public async Task AdminCanManageIdentityProvidersWithoutExposingSecrets()
+    {
+        using var factory = new GatewayFactory { ConfigureOidcProvider = true };
+        using var client = factory.CreateClient();
+        var admin = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
+
+        var initial = await client.GetFromJsonAsync<PagedResponse<IdentityProviderResponse>>(
+            "/api/v1/admin/identity-providers", ContractJson.DefaultOptions);
+        var seeded = Assert.Single(initial!.Items);
+        Assert.Equal("corp-sso", seeded.Id);
+        Assert.False(seeded.SecretConfigured);
+
+        using var createdResponse = await client.PostAsJsonAsync("/api/v1/admin/identity-providers",
+            new CreateIdentityProviderRequest("feishu", "Feishu", "Feishu", "app-id", "app-secret", null,
+                "auth:user.id:read user_profile", true, 1, "tenant-1", null, null, null));
+        Assert.Equal(HttpStatusCode.Created, createdResponse.StatusCode);
+        var createdBody = await createdResponse.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("app-secret", createdBody);
+        var created = JsonSerializer.Deserialize<IdentityProviderResponse>(createdBody, ContractJson.DefaultOptions)!;
+        Assert.Equal("feishu", created.Id);
+        Assert.True(created.SecretConfigured);
+        Assert.Equal("tenant-1", created.TenantRestriction);
+
+        using var testResponse = await client.PostAsync("/api/v1/admin/identity-providers/feishu/test", null);
+        Assert.Equal(HttpStatusCode.OK, testResponse.StatusCode);
+        var tested = await testResponse.Content.ReadFromJsonAsync<IdentityProviderTestResponse>(ContractJson.DefaultOptions);
+        Assert.True(tested!.Reachable);
+
+        using var updateResponse = await client.PutAsJsonAsync("/api/v1/admin/identity-providers/corp-sso",
+            new UpdateIdentityProviderRequest("Corporate SSO", "Oidc", "test-client", null, "https://identity.example",
+                "openid profile", false, 0, null, null, null, null));
+        Assert.Equal(HttpStatusCode.OK, updateResponse.StatusCode);
+        var publicProviders = await client.GetFromJsonAsync<AuthProviderDiscoveryResponse>("/api/v1/auth/providers",
+            ContractJson.DefaultOptions);
+        Assert.Equal("feishu", Assert.Single(publicProviders!.Providers).Id);
+
+        using var reorderResponse = await client.PutAsJsonAsync("/api/v1/admin/identity-providers/order",
+            new ReorderIdentityProvidersRequest(["feishu", "corp-sso"]));
+        Assert.Equal(HttpStatusCode.OK, reorderResponse.StatusCode);
+        var reordered = await reorderResponse.Content.ReadFromJsonAsync<IdentityProviderResponse[]>(ContractJson.DefaultOptions);
+        Assert.Equal(["feishu", "corp-sso"], reordered!.Select(provider => provider.Id).ToArray());
+
+        using var employeeClient = factory.CreateClient();
+        var employee = await LoginAsync(employeeClient, "dev-employee");
+        employeeClient.DefaultRequestHeaders.Authorization = new("Bearer", employee.AccessToken);
+        using var forbidden = await employeeClient.GetAsync("/api/v1/admin/identity-providers");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
     }
 
     [Fact]
@@ -1173,6 +1225,9 @@ internal sealed class FakeExternalIdentityClient : IExternalIdentityClient
         Uri callbackUri, string codeVerifier, string nonce, CancellationToken cancellationToken = default) =>
         Task.FromResult(new ExternalIdentityResult("external-subject", "external-tenant", "Development Employee",
             "employee@anex.invalid", ["pwd", "mfa"], AuthenticationTime));
+
+    public Task<string> TestAsync(ExternalIdentityProvider provider, CancellationToken cancellationToken = default) =>
+        Task.FromResult("The identity provider configuration is reachable.");
 }
 
 internal sealed class FakeUpstreamTransport : IUpstreamTransport

@@ -13,6 +13,7 @@
 // Modified to load multi-provider and local-password authentication configuration (2026-12-24).
 // Modified to treat a blank default provider as unset (2026-12-25).
 // Modified to expose the validated default cost currency (2026-12-25).
+// Modified to load identity provider tenant restrictions and claim mappings (2026-12-25).
 
 using System.Text.Json;
 using Anex.Application.Common;
@@ -68,7 +69,8 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
                 new ExternalIdentityProvider(provider!.Id ?? string.Empty,
                     provider.DisplayName ?? provider.Id ?? string.Empty, provider.Kind ?? string.Empty,
                     provider.ClientId ?? string.Empty, provider.ClientSecret ?? string.Empty,
-                    provider.Authority, provider.Scopes)));
+                    provider.Authority, provider.Scopes, provider.TenantRestriction, provider.SubjectClaim,
+                    provider.EmailClaim, provider.DisplayNameClaim)));
         }
         else
         {
@@ -84,7 +86,8 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
 
                 providers.Add(new ExternalIdentityProvider(id, section["DisplayName"] ?? id, kind,
                     section["ClientId"] ?? string.Empty, section["ClientSecret"] ?? string.Empty,
-                    section["Authority"], section["Scopes"]));
+                    section["Authority"], section["Scopes"], section["TenantRestriction"], section["SubjectClaim"],
+                    section["EmailClaim"], section["DisplayNameClaim"]));
             }
         }
 
@@ -147,6 +150,10 @@ public sealed class AuthConfiguration(IConfiguration configuration) : IAuthConfi
         string? ClientSecret,
         string? Authority,
         string? Scopes,
+        string? TenantRestriction = null,
+        string? SubjectClaim = null,
+        string? EmailClaim = null,
+        string? DisplayNameClaim = null,
         bool Enabled = true);
 }
 

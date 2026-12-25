@@ -130,6 +130,10 @@ Host=db;Port=5432;Database=anex;Username=anex;Password=<deployment-secret>
 | `Auth:Providers:{id}:ClientSecret` | OIDC 可空 | 飞书/钉钉必填；部署秘密，不能放入前端 |
 | `Auth:Providers:{id}:Authority` | OIDC 必填 | OIDC Discovery Authority；必须 HTTPS，开发回环地址可用 HTTP |
 | `Auth:Providers:{id}:Scopes` | 默认 scope | 以空格分隔的身份源授权范围 |
+| `Auth:Providers:{id}:TenantRestriction` | 空 | 可选；飞书租户/钉钉企业或 OIDC `tid`/`tenant` 限制 |
+| `Auth:Providers:{id}:SubjectClaim` | `sub` | OIDC 用户唯一标识声明；飞书/钉钉使用官方稳定标识 |
+| `Auth:Providers:{id}:EmailClaim` | `email` | OIDC 邮箱声明 |
+| `Auth:Providers:{id}:DisplayNameClaim` | `name` | OIDC 展示名称声明 |
 | `Auth:ProvidersJson` | 空 | Compose 使用的身份源 JSON 数组；与 `Auth:Providers` 不可同时配置 |
 | `Auth:DefaultProviderId` | 空 | 多身份源下 CLI/Desktop 的默认项；必须匹配已启用 ID |
 | `Auth:LocalPasswordEnabled` | `false` | 显式启用后才允许管理员为既有用户设置本地密码 |
@@ -173,6 +177,8 @@ Host=db;Port=5432;Database=anex;Username=anex;Password=<deployment-secret>
 ```
 
 OIDC Client Secret 可空（例如受 PKCE 保护的公开客户端）；飞书和钉钉 Client Secret 必填。本地密码登录默认关闭，管理员只能为已有用户设置密码；密码使用 PBKDF2-SHA256 和独立随机盐保存，至少 12 个字符，连续失败会临时锁定。当前尚无自助密码恢复或本地 MFA；不要在没有组织级密码恢复策略时启用本地密码。
+
+数据库中的身份源表为空时，Gateway 首次启动会把上述部署配置导入并加密保存 Client Secret；之后由平台管理员在管理端“系统设置 → 身份认证源”中新增、编辑、测试、启停和排序。已导入后修改部署配置不会覆盖管理端数据；如需重新导入，应先备份并清空身份源表。
 
 Web 客户端 ID 为 `anex-web` 时，Refresh Token 通过 `anex_refresh` HttpOnly Cookie 返回，JSON 中不回显 Refresh Token。Cookie 为 `SameSite=Strict`、`Path=/`，HTTPS 请求时标记 `Secure`。
 
