@@ -12,9 +12,11 @@
 // limitations under the License.
 // Modified to load multi-provider and local-password authentication configuration (2026-12-24).
 // Modified to treat a blank default provider as unset (2026-12-25).
+// Modified to expose the validated default cost currency (2026-12-25).
 
 using System.Text.Json;
 using Anex.Application.Common;
+using Anex.Application.Cost;
 using Anex.Application.Gateway;
 using Anex.Application.Iam;
 using Microsoft.EntityFrameworkCore;
@@ -167,6 +169,22 @@ public sealed class DatabaseHealthCheck(AnexDbContext context) : IHealthCheck
         {
             return HealthCheckResult.Unhealthy("Database health check failed.", exception);
         }
+    }
+}
+
+public sealed class CostPolicyOptions(IConfiguration configuration) : ICostPolicy
+{
+    public string DefaultCurrency { get; } = Normalize(configuration["Cost:DefaultCurrency"] ?? "CNY");
+
+    private static string Normalize(string currency)
+    {
+        var value = currency.Trim().ToUpperInvariant();
+        if (value.Length != 3 || !value.All(char.IsLetter))
+        {
+            throw new InvalidOperationException("Cost:DefaultCurrency must be a three-letter ISO currency code.");
+        }
+
+        return value;
     }
 }
 

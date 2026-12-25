@@ -10,6 +10,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to retain converted budget usage when the budget currency changes (2026-12-25).
+// Modified to carry an explicit currency for amount quotas (2026-12-25).
 
 using Anex.Domain.Catalog;
 
@@ -24,7 +26,7 @@ public sealed class Budget : AggregateRoot
         OrganizationId = organizationId;
         ModelId = modelId;
         Amount = new Money(amount, currency).Validate().Amount;
-        Currency = currency;
+        Currency = currency.Trim().ToUpperInvariant();
         PeriodStart = periodStart;
         PeriodEnd = periodEnd;
         OverQuotaPolicy = OverQuotaPolicy.Reject;
@@ -59,10 +61,15 @@ public sealed class Budget : AggregateRoot
         WarningThreshold = Math.Clamp(warningThreshold, 0, 1);
     }
 
-    public void UpdateLimit(decimal amount, string currency, DateTimeOffset now)
+    public void UpdateLimit(decimal amount, string currency, DateTimeOffset now, decimal? usedAmount = null)
     {
         Amount = new Money(amount, currency).Validate().Amount;
-        Currency = currency;
+        Currency = currency.Trim().ToUpperInvariant();
+        if (usedAmount is { } used)
+        {
+            UsedAmount = new Money(used, Currency).Validate().Amount;
+        }
+
         CreatedAt = now;
     }
 
@@ -84,7 +91,7 @@ public sealed class Budget : AggregateRoot
 public sealed class Quota : AggregateRoot
 {
     public Quota(Guid id, string name, QuotaDimension dimension, QuotaPeriod period, long limit,
-        Guid? organizationId, Guid? employeeId, Guid? workloadIdentityId, Guid? modelId) : base(id)
+        Guid? organizationId, Guid? employeeId, Guid? workloadIdentityId, Guid? modelId, string? currency = null) : base(id)
     {
         Name = name;
         Dimension = dimension;
@@ -94,6 +101,12 @@ public sealed class Quota : AggregateRoot
         EmployeeId = employeeId;
         WorkloadIdentityId = workloadIdentityId;
         ModelId = modelId;
+        if (dimension == QuotaDimension.Amount)
+        {
+            var normalized = string.IsNullOrWhiteSpace(currency) ? "CNY" : currency.Trim().ToUpperInvariant();
+            new Money(0, normalized).Validate();
+            Currency = normalized;
+        }
         OverQuotaPolicy = OverQuotaPolicy.Reject;
         CreatedAt = DateTimeOffset.UtcNow;
     }
@@ -108,6 +121,7 @@ public sealed class Quota : AggregateRoot
     public Guid? EmployeeId { get; private set; }
     public Guid? WorkloadIdentityId { get; private set; }
     public Guid? ModelId { get; private set; }
+    public string? Currency { get; private set; }
     public int RequestRatePerMinute { get; private set; }
     public int TokenRatePerMinute { get; private set; }
     public int ConcurrencyLimit { get; private set; }

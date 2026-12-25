@@ -13,6 +13,7 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to show configured identity providers and optional password sign-in (2026-12-24).
 // Modified to preserve device authorization across sign-in (2026-12-25).
+// Modified to keep single-argument provider authorization calls when no return path exists (2026-12-25).
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
@@ -218,7 +219,11 @@ export function LoginPage() {
   const signIn = async (providerId: string) => {
     setLoading(true)
     try {
-      await beginAuthorization(providerId, from)
+      if (from) {
+        await beginAuthorization(providerId, from)
+      } else {
+        await beginAuthorization(providerId)
+      }
     } catch (error) {
       setLoading(false)
       showSnackbar(error instanceof Error ? error.message : t('Sign-in could not start.'), 'error')

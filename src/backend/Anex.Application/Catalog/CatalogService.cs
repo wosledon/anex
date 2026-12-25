@@ -13,6 +13,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to list only configured catalog entries (2026-12-23).
+// Modified to retain cached input pricing on personal supplier offers (2026-12-25).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -322,7 +323,7 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                     .Select(m => new PersonalSupplierModel(m.ModelName, m.ModelName,
                         m.InputPricePerMillion is null || m.OutputPricePerMillion is null ? null :
                             new Anex.Contracts.Catalog.ModelPrice(m.Id.ToString(), m.ModelName, m.InputPricePerMillion.Value,
-                                m.OutputPricePerMillion.Value, null, m.Currency, DateTimeOffset.UtcNow))).ToArray(),
+                                m.OutputPricePerMillion.Value, m.CachedInputPerMillion, m.Currency, DateTimeOffset.UtcNow))).ToArray(),
                 new SupplierDataPolicy(false, false, false, supplier.ZeroDataRetention, 0, null));
         });
 
@@ -479,7 +480,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
         foreach (var model in models)
         {
             supplier.AddModel(model.ModelId, model.ModelId, model.Price?.InputPerMillionTokens,
-                model.Price?.OutputPerMillionTokens, model.Price?.Currency ?? "CNY", 8192);
+                model.Price?.OutputPerMillionTokens, model.Price?.Currency ?? "CNY", 8192,
+                model.Price?.CachedInputPerMillionTokens);
         }
     }
 

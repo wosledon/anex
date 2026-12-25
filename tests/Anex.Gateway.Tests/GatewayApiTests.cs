@@ -17,6 +17,7 @@
 // Modified to cover streaming concurrency permit lifetime (2026-12-25).
 // Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
 // Modified to cover organization sync conflicts and departed users (2026-12-25).
+// Modified to cover cached pricing, currency conversion, and calibrated supplier costs (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -294,6 +295,134 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.True(completion.IsSuccess, completion.Error?.ToString());
         Assert.Equal(key, Assert.Single(limiter.Exited));
         accessor.HttpContext = null;
+    }
+
+    [Fact]
+    public async Task InvocationUsesCachedPriceLockedRateAndCalibratedSupplierCost()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        Guid organizationId;
+        decimal budgetBefore;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var clock = scope.ServiceProvider.GetRequiredService<IApplicationClock>();
+            var model = unitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().Query(m => m.Prices)
+                .Single(m => m.Code == "company-default");
+            await unitOfWork.Repository<Anex.Domain.Catalog.ModelPrice>().AddAsync(new Anex.Domain.Catalog.ModelPrice
+            {
+                Id = Guid.NewGuid(),
+                ModelId = model.Id,
+                InputPerMillion = 2m,
+                OutputPerMillion = 4m,
+                CachedInputPerMillion = 0.5m,
+                Currency = "USD",
+                EffectiveFrom = clock.UtcNow
+            });
+            var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            organizationId = employee.OrganizationId;
+            await unitOfWork.Repository<Anex.Domain.Cost.ExchangeRate>().AddAsync(new Anex.Domain.Cost.ExchangeRate
+            {
+                BaseCurrency = "USD",
+                QuoteCurrency = "CNY",
+                Rate = 7m,
+                EffectiveAt = clock.UtcNow.AddMinutes(-10)
+            });
+            await unitOfWork.Repository<Anex.Domain.Cost.ExchangeRate>().AddAsync(new Anex.Domain.Cost.ExchangeRate
+            {
+                BaseCurrency = "EUR",
+                QuoteCurrency = "CNY",
+                Rate = 8m,
+                EffectiveAt = clock.UtcNow.AddMinutes(-10)
+            });
+            await unitOfWork.SaveChangesAsync();
+            budgetBefore = unitOfWork.Repository<Anex.Domain.Cost.Budget>().Query()
+                .Single(b => b.OrganizationId == organizationId && b.PeriodStart <= clock.UtcNow && b.PeriodEnd > clock.UtcNow)
+                .UsedAmount;
+        }
+
+        var transport = (FakeUpstreamTransport)factory.Services.GetRequiredService<IUpstreamTransport>();
+        transport.CachedInputTokens = 8;
+        transport.SupplierReportedCost = 0.001m;
+        transport.SupplierReportedCurrency = "EUR";
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        }))
+        {
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var call = unitOfWork.Repository<CallRecord>().Query().Single(item => item.ModelCode == "company-default");
+            Assert.Equal("USD", call.Currency);
+            Assert.Equal("CNY", call.BaseCurrency);
+            Assert.Equal(7m, call.ExchangeRate);
+            Assert.Equal(0.000028m, call.EstimatedCost);
+            Assert.Equal(0.008m, Math.Round(call.NormalizedCost, 9));
+            Assert.Equal(0.000084m, Math.Round(call.NormalizedCachedSavings, 9));
+            Assert.Equal(Math.Round(0.001m * 8m / 7m, 12), Math.Round(call.SupplierReportedCost!.Value, 12));
+            var checkTime = DateTimeOffset.UtcNow;
+            var budget = unitOfWork.Repository<Anex.Domain.Cost.Budget>().Query()
+                .Single(b => b.OrganizationId == organizationId && b.PeriodStart <= checkTime && b.PeriodEnd > checkTime);
+            Assert.Equal(0.008m, Math.Round(budget.UsedAmount - budgetBefore, 9));
+        }
+
+        client.DefaultRequestHeaders.Authorization = null;
+        var admin = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
+        var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToString("O"));
+        using var summaryResponse = await client.GetAsync($"/api/v1/admin/costs/summary?from={from}&to={to}");
+        Assert.True(summaryResponse.IsSuccessStatusCode, await summaryResponse.Content.ReadAsStringAsync());
+        var summary = await summaryResponse.Content.ReadFromJsonAsync<Anex.Contracts.Cost.CostSummary>(ContractJson.DefaultOptions);
+        Assert.Equal("CNY", summary!.Currency);
+        Assert.Equal(0.008m, Math.Round(summary.EstimatedCost, 9));
+        Assert.Equal(0.000084m, Math.Round(summary.CachedTokenSavings.Amount, 9));
+    }
+
+    [Fact]
+    public async Task InvocationRejectsPricedModelWhenExchangeRateIsMissing()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var clock = scope.ServiceProvider.GetRequiredService<IApplicationClock>();
+            var model = unitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().Query(m => m.Prices)
+                .Single(m => m.Code == "company-default");
+            await unitOfWork.Repository<Anex.Domain.Catalog.ModelPrice>().AddAsync(new Anex.Domain.Catalog.ModelPrice
+            {
+                Id = Guid.NewGuid(),
+                ModelId = model.Id,
+                InputPerMillion = 2m,
+                OutputPerMillion = 4m,
+                CachedInputPerMillion = 0.5m,
+                Currency = "USD",
+                EffectiveFrom = clock.UtcNow
+            });
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        var transport = (FakeUpstreamTransport)factory.Services.GetRequiredService<IUpstreamTransport>();
+        using var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        });
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Empty(transport.RequestedModels);
     }
 
     [Fact]
@@ -1003,6 +1132,9 @@ internal sealed class FakeExternalIdentityClient : IExternalIdentityClient
 internal sealed class FakeUpstreamTransport : IUpstreamTransport
 {
     public string? FailedUpstreamModel { get; set; }
+    public int CachedInputTokens { get; set; }
+    public decimal? SupplierReportedCost { get; set; }
+    public string? SupplierReportedCurrency { get; set; }
     public System.Collections.Concurrent.ConcurrentQueue<string> RequestedModels { get; } = new();
 
     public Task<HttpResponseMessage> SendAsync(UpstreamRequest request, CancellationToken cancellationToken = default)
@@ -1027,7 +1159,7 @@ internal sealed class FakeUpstreamTransport : IUpstreamTransport
         return Task.FromResult(response);
     }
 
-    private static HttpContent JsonContent(ModelProtocol protocol)
+    private HttpContent JsonContent(ModelProtocol protocol)
     {
         var json = protocol switch
         {
@@ -1037,6 +1169,18 @@ internal sealed class FakeUpstreamTransport : IUpstreamTransport
             ModelProtocol.Rerank => "{\"object\":\"list\",\"results\":[{\"index\":0,\"relevance_score\":0.9}],\"model\":\"mock-rerank\",\"usage\":{\"total_tokens\":12}}",
             _ => "{\"id\":\"chatcmpl_test\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"mock-chat\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"mock\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4,\"total_tokens\":16}}"
         };
+        if (CachedInputTokens > 0 && protocol == ModelProtocol.OpenAiCompletions)
+        {
+            json = json.Replace("\"usage\":{", $"\"usage\":{{\"prompt_tokens_details\":{{\"cached_tokens\":{CachedInputTokens}}},");
+        }
+
+        if (SupplierReportedCost is { } reported)
+        {
+            var currency = string.IsNullOrWhiteSpace(SupplierReportedCurrency) ? "USD" : SupplierReportedCurrency;
+            json = json[..^1] +
+                $",\"cost\":{reported.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"currency\":\"{currency}\"}}";
+        }
+
         return new StringContent(json, Encoding.UTF8, "application/json");
     }
 

@@ -209,7 +209,7 @@ Web 客户端 ID 为 `anex-web` 时，Refresh Token 通过 `anex_refresh` HttpOn
 | `Models:MaxConcurrentRequests` | `10` | 进程内模型并发限制 |
 | `Models:CircuitBreakerErrorRate` | `0.5` | 当前代码默认熔断错误率 |
 | `Models:CircuitBreakerMinimumSamples` | `10` | 熔断最小样本数 |
-| `Cost:DefaultCurrency` | `CNY` | 默认币种；金额必须配对币种 |
+| `Cost:DefaultCurrency` | `CNY` | 记账本位币；金额必须配对币种，非本位币价格按生效历史汇率折算 |
 | `Cost:RealtimeCalibration` | `true` | 实时计费校准 |
 | `Realtime:EnableSignalR` | `true` | 设计配置；当前 Hub 映射和前端连接以代码为准 |
 | `Realtime:MetricPushIntervalSeconds` | `5` | 设计配置；当前代码未直接读取 |

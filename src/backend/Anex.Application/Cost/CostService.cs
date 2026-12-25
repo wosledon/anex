@@ -10,6 +10,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to convert costs into the configured base currency with locked historical rates (2026-12-25).
+// Modified to use explicit currencies for amount quotas and budgets (2026-12-25).
 
 using Anex.Application.Common;
 using Anex.Contracts.Common;
@@ -33,7 +35,8 @@ using RateLimitRuleEntity = Anex.Domain.Cost.RateLimitRule;
 namespace Anex.Application.Cost;
 
 public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
-    IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext)
+    IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
+    ICurrencyConverter converter)
     : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), ICostService
 {
     public Task<Result<CostSummary>> GetCostSummaryAsync(DateTimeOffset? from, DateTimeOffset? to, string? organizationId) =>
@@ -42,12 +45,14 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             Permissions.Current.Require(Anex.Domain.Permissions.CostRead);
             var start = from ?? Clock.UtcNow.AddDays(-30);
             var end = to ?? Clock.UtcNow;
+            var reportCurrency = converter.DefaultCurrency;
             var calls = ScopedCalls(start, end, organizationId).ToArray();
             var duration = end - start;
-            var previous = ScopedCalls(start - duration, start, organizationId).Sum(c => c.SupplierReportedCost ?? c.EstimatedCost);
-            var total = calls.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost);
-            return Task.FromResult(new CostSummary(start, end, "CNY", total, previous,
-                previous == 0 ? 0 : (total - previous) / previous * 100, new Money(0, "CNY"), calls.Length,
+            var previous = ScopedCalls(start - duration, start, organizationId).ToArray().Sum(c => CallCost(c, reportCurrency));
+            var total = calls.Sum(c => CallCost(c, reportCurrency));
+            var cachedSavings = calls.Sum(c => CallCachedSavings(c, reportCurrency));
+            return Task.FromResult(new CostSummary(start, end, reportCurrency, total, previous,
+                previous == 0 ? 0 : (total - previous) / previous * 100, new Money(cachedSavings, reportCurrency), calls.Length,
                 calls.Sum(c => c.InputTokens + c.OutputTokens)));
         }, Anex.Domain.Permissions.CostRead);
 
@@ -57,13 +62,14 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         {
             Permissions.Current.Require(Anex.Domain.Permissions.CostRead);
             var start = from ?? Clock.UtcNow.AddDays(-30);
+            var reportCurrency = converter.DefaultCurrency;
             var calls = ScopedCalls(start, to ?? Clock.UtcNow, null).ToArray();
             var points = calls.GroupBy(c => granularity.Equals("month", StringComparison.OrdinalIgnoreCase)
                 ? new DateTimeOffset(c.StartedAt.Year, c.StartedAt.Month, 1, 0, 0, 0, TimeSpan.Zero)
                 : granularity.Equals("week", StringComparison.OrdinalIgnoreCase)
                     ? new DateTimeOffset(c.StartedAt.Date.AddDays(-(((int)c.StartedAt.DayOfWeek + 6) % 7)))
                     : new DateTimeOffset(c.StartedAt.Year, c.StartedAt.Month, c.StartedAt.Day, 0, 0, 0, TimeSpan.Zero))
-                .Select(g => new CostTrendPoint(g.Key, "CNY", g.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost), g.LongCount())).AsQueryable();
+                .Select(g => new CostTrendPoint(g.Key, reportCurrency, g.Sum(c => CallCost(c, reportCurrency)), g.LongCount())).AsQueryable();
             return PageAsync(points.OrderBy(p => p.Timestamp), page, pageSize);
         }, Anex.Domain.Permissions.CostRead);
 
@@ -71,12 +77,13 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         ExecuteAsync(() =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.CostRead);
+            var reportCurrency = converter.DefaultCurrency;
             var groups = ScopedCalls(from ?? Clock.UtcNow.AddDays(-30), to ?? Clock.UtcNow, null).ToArray().GroupBy(c => c.ModelCode).ToArray();
-            var total = groups.Sum(g => g.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost));
+            var total = groups.Sum(g => g.Sum(c => CallCost(c, reportCurrency)));
             return PageAsync(groups.Select(g =>
             {
-                var cost = g.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost);
-                return new ModelCostSummary(g.Key, "CNY", cost, total == 0 ? 0 : cost / total * 100, g.LongCount());
+                var cost = g.Sum(c => CallCost(c, reportCurrency));
+                return new ModelCostSummary(g.Key, reportCurrency, cost, total == 0 ? 0 : cost / total * 100, g.LongCount());
             }).AsQueryable(), page, pageSize);
         }, Anex.Domain.Permissions.CostRead);
 
@@ -104,12 +111,14 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             };
             var end = request.Period == Contracts.Cost.QuotaPeriod.Daily ? start.AddDays(1)
                 : request.Period == Contracts.Cost.QuotaPeriod.Weekly ? start.AddDays(7) : start.AddMonths(1);
+            var budgetCurrency = CurrencyConverter.Normalize(request.TotalBudget.Currency)
+                ?? throw new ApplicationException(400, "invalid-currency", "A three-letter ISO currency code is required.");
             var budget = new Budget(Guid.NewGuid(), orgId, null, request.OrgNodeId, request.TotalBudget.Amount,
-                request.TotalBudget.Currency, start, end);
+                budgetCurrency, start, end);
             budget.ConfigurePolicy(DtoMapping.ToDomain(request.OverQuotaPolicy),
                 request.OverQuotaPolicy == Contracts.Cost.OverQuotaPolicy.NotifyThenAllow,
                 request.SoftLimitPercent / 100m);
-            budget.RecordUsage(ScopedCalls(start, end, request.OrgNodeId).Sum(c => c.SupplierReportedCost ?? c.EstimatedCost), request.TotalBudget.Currency);
+            budget.RecordUsage(ScopedCalls(start, end, request.OrgNodeId).ToArray().Sum(c => CallCost(c, budgetCurrency)), budgetCurrency);
             await UnitOfWork.Repository<Budget>().AddAsync(budget);
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("budget.create", "Budget", budget.Id.ToString(), Serialize(new { request.OrgNodeId, request.TotalBudget }), organizationId: orgId);
@@ -121,7 +130,12 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         {
             var budget = await UnitOfWork.Repository<Budget>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
             Permissions.Current.RequireOrganization(budget.OrganizationId!.Value);
-            budget.UpdateLimit(request.TotalBudget.Amount, request.TotalBudget.Currency, Clock.UtcNow);
+            var budgetCurrency = CurrencyConverter.Normalize(request.TotalBudget.Currency)
+                ?? throw new ApplicationException(400, "invalid-currency", "A three-letter ISO currency code is required.");
+            var convertedUsed = string.Equals(budget.Currency, budgetCurrency, StringComparison.OrdinalIgnoreCase)
+                ? (decimal?)null
+                : ConvertOrThrow(budget.UsedAmount, budget.Currency, budgetCurrency, Clock.UtcNow);
+            budget.UpdateLimit(request.TotalBudget.Amount, budgetCurrency, Clock.UtcNow, convertedUsed);
             budget.ConfigurePolicy(DtoMapping.ToDomain(request.OverQuotaPolicy),
                 request.OverQuotaPolicy == Contracts.Cost.OverQuotaPolicy.NotifyThenAllow,
                 request.SoftLimitPercent / 100m);
@@ -150,11 +164,17 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             }
 
             var subjectId = ParseId(request.SubjectId);
-            var quota = new Quota(Guid.NewGuid(), request.Name, DtoMapping.ToDomain(request.Dimension),
+            var dimension = DtoMapping.ToDomain(request.Dimension);
+            var quotaCurrency = dimension == QuotaDimension.Amount
+                ? CurrencyConverter.Normalize(request.Currency ?? converter.DefaultCurrency)
+                  ?? throw new ApplicationException(400, "invalid-currency", "A three-letter ISO currency code is required.")
+                : null;
+            var quota = new Quota(Guid.NewGuid(), request.Name, dimension,
                 DtoMapping.ToDomain(request.Period), (long)request.Limit, organizationId,
                 request.SubjectType.Equals("employee", StringComparison.OrdinalIgnoreCase) ? subjectId : null,
                 request.SubjectType.Equals("workload", StringComparison.OrdinalIgnoreCase) ? subjectId : null,
-                request.SubjectType.Equals("model", StringComparison.OrdinalIgnoreCase) ? subjectId : null);
+                request.SubjectType.Equals("model", StringComparison.OrdinalIgnoreCase) ? subjectId : null,
+                quotaCurrency);
             quota.SetCustomPeriod(request.CustomPeriodStart, request.CustomPeriodEnd);
             quota.ConfigureRates(0, 0, 0, 0, DtoMapping.ToDomain(request.OverQuotaPolicy),
                 request.OverQuotaPolicy == Contracts.Cost.OverQuotaPolicy.NotifyThenAllow);
@@ -234,12 +254,13 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         ExecuteAsync(() =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.CostRead);
+            var reportCurrency = converter.DefaultCurrency;
             var calls = ScopedCalls(from ?? Clock.UtcNow.AddDays(-30), to ?? Clock.UtcNow, null).ToArray();
-            var total = calls.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost);
+            var total = calls.Sum(c => CallCost(c, reportCurrency));
             return PageAsync(calls.GroupBy(c => c.OrganizationId).Select(g =>
             {
-                var amount = g.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost);
-                return new CostAllocation(g.Key.ToString(), "CNY", amount, total == 0 ? 0 : amount / total * 100, g.LongCount());
+                var amount = g.Sum(c => CallCost(c, reportCurrency));
+                return new CostAllocation(g.Key.ToString(), reportCurrency, amount, total == 0 ? 0 : amount / total * 100, g.LongCount());
             }).AsQueryable(), page, pageSize);
         }, Anex.Domain.Permissions.CostRead);
 
@@ -251,10 +272,19 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
                 throw new ApplicationException(400, "invalid-rate", "Exchange rates must be positive.");
             }
 
+            var baseCurrency = CurrencyConverter.Normalize(request.BaseCurrency)
+                ?? throw new ApplicationException(400, "invalid-currency", "A three-letter ISO currency code is required for the base currency.");
+            var quoteCurrency = CurrencyConverter.Normalize(request.TargetCurrency)
+                ?? throw new ApplicationException(400, "invalid-currency", "A three-letter ISO currency code is required for the target currency.");
+            if (baseCurrency == quoteCurrency)
+            {
+                throw new ApplicationException(400, "invalid-currency-pair", "The base and target currencies must differ.");
+            }
+
             var rate = new ExchangeRate
             {
-                BaseCurrency = request.BaseCurrency,
-                QuoteCurrency = request.TargetCurrency,
+                BaseCurrency = baseCurrency,
+                QuoteCurrency = quoteCurrency,
                 Rate = request.Rate,
                 EffectiveAt = request.EffectiveAt,
                 Source = request.Source
@@ -262,7 +292,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             await UnitOfWork.Repository<ExchangeRate>().AddAsync(rate);
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("currency-rate.create", "ExchangeRate", rate.Id.ToString(), Serialize(request));
-            return request;
+            return request with { BaseCurrency = baseCurrency, TargetCurrency = quoteCurrency };
         }, Anex.Domain.Permissions.CostManage);
 
     public Task<Result<CostEstimate>> EstimateAsync(string modelId, long inputTokens, long outputTokens, long cachedInputTokens) =>
@@ -275,10 +305,11 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
                 Math.Min(inputTokens, cachedInputTokens) * (price.CachedInputPerMillion ?? price.InputPerMillion) +
                 outputTokens * price.OutputPerMillion) / 1_000_000m;
             return Task.FromResult(new CostEstimate(model.Id.ToString(), inputTokens, outputTokens, cachedInputTokens,
-                new Money(amount, price?.Currency ?? "CNY"), Clock.UtcNow, price?.Id.ToString(), false));
+                new Money(amount, price?.Currency ?? converter.DefaultCurrency), Clock.UtcNow, price?.Id.ToString(), false));
         });
 
-    public Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens, decimal estimatedCost) =>
+    public Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens,
+        decimal estimatedCost, string estimatedCurrency = "CNY") =>
         ExecuteAsync(() =>
         {
             var context = Permissions.Current;
@@ -289,6 +320,8 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
                 throw new ApplicationException(403, "organization-required", "An organization attribution is required.");
             }
 
+            var now = Clock.UtcNow;
+            var estimatedInBase = ConvertOrThrow(estimatedCost, estimatedCurrency, converter.DefaultCurrency, now);
             IQueryable<Quota> quotaQuery = UnitOfWork.Repository<Quota>().Query();
             quotaQuery = context.WorkloadIdentityId is { } workloadId
                 ? quotaQuery.Where(q => q.WorkloadIdentityId == workloadId || q.OrganizationId == organizationId || q.ModelId == model.Id)
@@ -302,7 +335,8 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
                     QuotaDimension.InputTokens => inputTokens,
                     QuotaDimension.OutputTokens => outputTokens,
                     QuotaDimension.TotalTokens => inputTokens + outputTokens,
-                    QuotaDimension.Amount => estimatedCost,
+                    QuotaDimension.Amount => ConvertOrThrow(estimatedInBase, converter.DefaultCurrency,
+                        quota.Currency ?? converter.DefaultCurrency, now),
                     _ => 0
                 };
                 if (!CanProceed(quota, UsageFor(quota), required))
@@ -312,9 +346,10 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             }
 
             foreach (var budget in UnitOfWork.Repository<Budget>().Query().Where(b => b.OrganizationId == organizationId &&
-                         b.PeriodStart <= Clock.UtcNow && b.PeriodEnd > Clock.UtcNow).ToArray())
+                         b.PeriodStart <= now && b.PeriodEnd > now).ToArray())
             {
-                if (!budget.Allows(estimatedCost))
+                var required = ConvertOrThrow(estimatedInBase, converter.DefaultCurrency, budget.Currency, now);
+                if (!budget.Allows(required))
                 {
                     return Task.FromResult(new UsageCheckResult(false, "budget-exceeded", budget.OverQuotaPolicy.ToString()));
                 }
@@ -327,25 +362,29 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         ExecuteAsync(() =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.CostRead);
-            var csv = new System.Text.StringBuilder("traceId,occurredAt,orgNodeId,model,inputTokens,outputTokens,cost,currency\n");
+            var csv = new System.Text.StringBuilder("traceId,occurredAt,orgNodeId,model,inputTokens,outputTokens,cost,currency,normalizedCost,baseCurrency\n");
             foreach (var call in ScopedCalls(from ?? Clock.UtcNow.AddDays(-30), to ?? Clock.UtcNow, null).ToArray())
             {
                 csv.AppendLine(Anex.Application.Common.CsvEncoder.Line(call.TraceId, call.StartedAt.ToString("O"), call.OrganizationId,
-                    call.ModelCode, call.InputTokens, call.OutputTokens, call.EstimatedCost, call.Currency));
+                    call.ModelCode, call.InputTokens, call.OutputTokens, call.EstimatedCost, call.Currency,
+                    call.NormalizedCost, call.BaseCurrency));
             }
 
             return Task.FromResult(csv.ToString());
         }, Anex.Domain.Permissions.CostRead);
 
-    public async Task RecordUsageAsync(Guid organizationId, decimal cost, string currency, CancellationToken cancellationToken = default)
+    public async Task RecordUsageAsync(Guid organizationId, decimal cost, string currency,
+        CancellationToken cancellationToken = default, DateTimeOffset? rateAt = null)
     {
         if (cost <= 0) return;
+        var effectiveAt = rateAt ?? Clock.UtcNow;
+        var baseAmount = ConvertOrThrow(cost, currency, converter.DefaultCurrency, effectiveAt);
         var budgets = UnitOfWork.Repository<Budget>().Query().Where(b => b.OrganizationId == organizationId &&
             b.PeriodStart <= Clock.UtcNow && b.PeriodEnd > Clock.UtcNow).ToArray();
         foreach (var budget in budgets)
         {
-            if (!string.Equals(budget.Currency, currency, StringComparison.OrdinalIgnoreCase)) continue;
-            budget.RecordUsage(cost, currency);
+            var amount = ConvertOrThrow(baseAmount, converter.DefaultCurrency, budget.Currency, effectiveAt);
+            budget.RecordUsage(amount, budget.Currency);
         }
 
         await UnitOfWork.SaveChangesAsync(cancellationToken);
@@ -420,10 +459,32 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             QuotaDimension.InputTokens => query.Sum(c => c.InputTokens),
             QuotaDimension.OutputTokens => query.Sum(c => c.OutputTokens),
             QuotaDimension.TotalTokens => query.Sum(c => c.InputTokens + c.OutputTokens),
-            QuotaDimension.Amount => query.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost),
+            QuotaDimension.Amount => query.ToArray().Sum(c => CallCost(c, quota.Currency ?? converter.DefaultCurrency)),
             _ => 0
         };
     }
+
+    private decimal ConvertOrThrow(decimal amount, string fromCurrency, string toCurrency, DateTimeOffset at)
+    {
+        var converted = converter.Convert(amount, fromCurrency, toCurrency, at);
+        if (converted is null)
+        {
+            throw new ApplicationException(409, "exchange-rate-missing",
+                $"No exchange rate from {fromCurrency} to {toCurrency} is effective at {at:O}.");
+        }
+
+        return converted.Value;
+    }
+
+    private decimal CallCost(CallRecord call, string targetCurrency) =>
+        string.Equals(call.BaseCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase)
+            ? call.NormalizedCost
+            : ConvertOrThrow(call.NormalizedCost, call.BaseCurrency, targetCurrency, call.StartedAt);
+
+    private decimal CallCachedSavings(CallRecord call, string targetCurrency) =>
+        string.Equals(call.BaseCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase)
+            ? call.NormalizedCachedSavings
+            : ConvertOrThrow(call.NormalizedCachedSavings, call.BaseCurrency, targetCurrency, call.StartedAt);
 
     private static bool CanProceed(Quota quota, decimal used, decimal additional)
     {
@@ -492,11 +553,12 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             budget.IsExceeded ? BudgetStatus.Exceeded : budget.UsageRatio >= budget.WarningThreshold ? BudgetStatus.ApproachingLimit : BudgetStatus.Normal,
             DtoMapping.ToContract(budget.OverQuotaPolicy));
 
-    private static QuotaDefinition ToQuotaDefinition(Quota quota) =>
+    private QuotaDefinition ToQuotaDefinition(Quota quota) =>
         new(quota.Id.ToString(), quota.Name, quota.EmployeeId is null ? quota.WorkloadIdentityId is null ? "organization" : "workload" : "employee",
             quota.EmployeeId?.ToString() ?? quota.WorkloadIdentityId?.ToString() ?? quota.OrganizationId?.ToString() ?? string.Empty,
             quota.OrganizationId?.ToString(), DtoMapping.ToContract(quota.Dimension), quota.Limit,
-            quota.Dimension == QuotaDimension.Amount ? "CNY" : null, DtoMapping.ToContract(quota.Period),
+            quota.Dimension == QuotaDimension.Amount ? quota.Currency ?? converter.DefaultCurrency : null,
+            DtoMapping.ToContract(quota.Period),
             quota.CustomPeriodStart, quota.CustomPeriodEnd,
             DtoMapping.ToContract(quota.OverQuotaPolicy), DtoMapping.ToContract(EntityStatus.Enabled));
 
@@ -509,7 +571,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             quota.EmployeeId?.ToString() ?? quota.WorkloadIdentityId?.ToString() ?? quota.OrganizationId?.ToString() ?? string.Empty,
             DtoMapping.ToContract(quota.Dimension), quota.Limit, used, Math.Max(0, quota.Limit - used),
             quota.Limit == 0 ? 0 : used / quota.Limit * 100,
-            quota.Dimension == QuotaDimension.Amount ? "CNY" : null, start, end, end,
+            quota.Dimension == QuotaDimension.Amount ? quota.Currency ?? converter.DefaultCurrency : null, start, end, end,
             CanProceed(quota, used, 0) ? BudgetStatus.Normal : BudgetStatus.Exceeded);
     }
 

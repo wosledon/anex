@@ -39,9 +39,11 @@ public interface ICostService
     Task<Result<PagedResponse<CostAllocation>>> GetAllocationsAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize);
     Task<Result<CurrencyRate>> CreateCurrencyRateAsync(CurrencyRate request);
     Task<Result<CostEstimate>> EstimateAsync(string modelId, long inputTokens, long outputTokens, long cachedInputTokens);
-    Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens, decimal estimatedCost);
+    Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens, decimal estimatedCost,
+        string estimatedCurrency = "CNY");
     Task<Result<PagedResponse<OrganizationBudget>>> GetMyBudgetsAsync();
-    Task RecordUsageAsync(Guid organizationId, decimal cost, string currency, CancellationToken cancellationToken = default);
+    Task RecordUsageAsync(Guid organizationId, decimal cost, string currency, CancellationToken cancellationToken = default,
+        DateTimeOffset? rateAt = null);
     Task<Result<string>> ExportCostsAsync(DateTimeOffset? from, DateTimeOffset? to);
 }
 

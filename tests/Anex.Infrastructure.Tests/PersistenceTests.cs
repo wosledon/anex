@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to verify supplier-scoped model codes (2026-12-22).
+// Modified to verify multi-currency costing migration columns and backfills (2026-12-25).
 
 using Anex.Application.Common;
 using Anex.Domain;
@@ -98,6 +99,32 @@ public sealed class PersistenceTests
             while (await networkReader.ReadAsync()) networkColumns.Add(networkReader.GetString(1));
             Assert.Contains("OrgNodeIdsJson", networkColumns);
             Assert.Contains("RoleIdsJson", networkColumns);
+            await networkReader.DisposeAsync();
+            command.CommandText = "PRAGMA table_info('CallDetails');";
+            using var callReader = await command.ExecuteReaderAsync();
+            var callColumns = new List<string>();
+            while (await callReader.ReadAsync()) callColumns.Add(callReader.GetString(1));
+            await callReader.DisposeAsync();
+            Assert.Contains("BaseCurrency", callColumns);
+            Assert.Contains("ExchangeRate", callColumns);
+            Assert.Contains("NormalizedCost", callColumns);
+            Assert.Contains("NormalizedCachedSavings", callColumns);
+            command.CommandText = "PRAGMA table_info('Quotas');";
+            using var quotaReader = await command.ExecuteReaderAsync();
+            var quotaColumns = new List<string>();
+            while (await quotaReader.ReadAsync()) quotaColumns.Add(quotaReader.GetString(1));
+            await quotaReader.DisposeAsync();
+            Assert.Contains("Currency", quotaColumns);
+            command.CommandText = "PRAGMA table_info('PersonalModelOffers');";
+            using var offerReader = await command.ExecuteReaderAsync();
+            var offerColumns = new List<string>();
+            while (await offerReader.ReadAsync()) offerColumns.Add(offerReader.GetString(1));
+            await offerReader.DisposeAsync();
+            Assert.Contains("CachedInputPerMillion", offerColumns);
+            var sqliteScript = context.GetService<IMigrator>().GenerateScript(
+                "20261224021403_AddMultiProviderAuthenticationSqlite", null, MigrationsSqlGenerationOptions.Default);
+            Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\"", sqliteScript);
+            Assert.Contains("UPDATE \"Quotas\" SET \"Currency\"", sqliteScript);
         }
         finally
         {
@@ -202,6 +229,10 @@ public sealed class PersistenceTests
         Assert.Contains("CREATE TABLE \"Files\"", script);
         Assert.Contains("CREATE TABLE \"Batches\"", script);
         Assert.Contains("StateValue", script);
+        Assert.Contains("NormalizedCost", script);
+        Assert.Contains("CachedInputPerMillion", script);
+        Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\"", script);
+        Assert.Contains("UPDATE \"Quotas\" SET \"Currency\"", script);
     }
 
     [PostgresFact]

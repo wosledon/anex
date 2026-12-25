@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to support cached input pricing on personal model offers (2026-12-25).
 
 using Anex.Domain.Iam;
 
@@ -98,11 +99,22 @@ public sealed class PersonalSupplier : AggregateRoot
     }
 
     public void AddModel(string modelName, string upstreamModelId, decimal? inputPrice, decimal? outputPrice,
-        string currency, int contextLength)
+        string currency, int contextLength, decimal? cachedInputPrice = null)
     {
         if (string.IsNullOrWhiteSpace(modelName))
         {
             throw new ArgumentException("A personal model name is required.", nameof(modelName));
+        }
+
+        if (inputPrice < 0 || outputPrice < 0 || cachedInputPrice < 0)
+        {
+            throw new ArgumentException("Personal model prices cannot be negative.", nameof(inputPrice));
+        }
+
+        var normalizedCurrency = string.IsNullOrWhiteSpace(currency) ? "CNY" : currency.Trim().ToUpperInvariant();
+        if (inputPrice is not null || outputPrice is not null)
+        {
+            new Money(inputPrice ?? 0, normalizedCurrency).Validate();
         }
 
         Models.Add(new PersonalModelOffer
@@ -113,7 +125,8 @@ public sealed class PersonalSupplier : AggregateRoot
             UpstreamModelId = upstreamModelId,
             InputPricePerMillion = inputPrice,
             OutputPricePerMillion = outputPrice,
-            Currency = currency,
+            CachedInputPerMillion = cachedInputPrice,
+            Currency = normalizedCurrency,
             ContextLength = contextLength
         });
     }
@@ -145,6 +158,7 @@ public sealed class PersonalModelOffer
     public string UpstreamModelId { get; set; } = string.Empty;
     public decimal? InputPricePerMillion { get; set; }
     public decimal? OutputPricePerMillion { get; set; }
+    public decimal? CachedInputPerMillion { get; set; }
     public string Currency { get; set; } = "CNY";
     public int ContextLength { get; set; }
     public EntityStatus Status { get; set; } = EntityStatus.Enabled;

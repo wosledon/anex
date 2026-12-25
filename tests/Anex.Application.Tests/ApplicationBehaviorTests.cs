@@ -13,6 +13,7 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
+// Modified to register currency conversion for cost tests (2026-12-25).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -366,6 +367,74 @@ public sealed class ApplicationBehaviorTests
     }
 
     [Fact]
+    public async Task CostReportsUseLockedHistoricalRatesAndAmountQuotasUseTheirCurrency()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.PlatformAdmin, Anex.Domain.Permissions.CostRead,
+                Anex.Domain.Permissions.CostManage, Anex.Domain.Permissions.QuotaRead], []);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        await fixture.UnitOfWork.Repository<ExchangeRate>().AddAsync(new ExchangeRate
+        {
+            BaseCurrency = "USD",
+            QuoteCurrency = "CNY",
+            Rate = 7m,
+            EffectiveAt = now.AddDays(-3)
+        });
+        await fixture.UnitOfWork.Repository<ExchangeRate>().AddAsync(new ExchangeRate
+        {
+            BaseCurrency = "USD",
+            QuoteCurrency = "CNY",
+            Rate = 8m,
+            EffectiveAt = now.AddDays(-1)
+        });
+        var earlier = new CallRecord(Guid.NewGuid(), "usd-call", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "model", 200, now.AddDays(-2), now.AddDays(-2));
+        earlier.SetIdentity(employeeId, null, null, organizationId);
+        earlier.RecordUsage(1000, 500, 200, 0, 10m, "USD", null, 1m, "USD", 2m);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(earlier);
+        var current = new CallRecord(Guid.NewGuid(), "cny-call", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "model", 200, now, now);
+        current.SetIdentity(employeeId, null, null, organizationId);
+        current.RecordUsage(1000, 500, 200, 0, 100m, "CNY", null, 1m, "CNY", 5m);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(current);
+        var quota = new Quota(Guid.NewGuid(), "amount quota", QuotaDimension.Amount, QuotaPeriod.Day, 80,
+            organizationId, employeeId, null, null, "USD");
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(quota);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+
+        var summary = await service.GetCostSummaryAsync(now.AddDays(-3), now.AddHours(1), organizationId.ToString());
+        Assert.True(summary.IsSuccess, summary.Error?.ToString());
+        Assert.Equal("CNY", summary.Value.Currency);
+        Assert.Equal(170m, summary.Value.EstimatedCost);
+        Assert.Equal(19m, summary.Value.CachedTokenSavings.Amount);
+        var trend = await service.GetCostTrendAsync(now.AddDays(-3), now.AddHours(1), "day", 1, 10);
+        Assert.Equal(170m, trend.Value.Items.Sum(item => item.Amount));
+        var allocations = await service.GetAllocationsAsync(now.AddDays(-3), now.AddHours(1), 1, 10);
+        Assert.Equal(170m, Assert.Single(allocations.Value.Items).AllocatedAmount);
+
+        var budget = await service.CreateBudgetAsync(new Anex.Contracts.Cost.CreateBudgetRequest(organizationId.ToString(),
+            Anex.Contracts.Cost.QuotaPeriod.Monthly, new Anex.Contracts.Common.Money(1000m, "USD"), 80, 100,
+            Anex.Contracts.Cost.OverQuotaPolicy.Deny));
+        Assert.True(budget.IsSuccess, budget.Error?.ToString());
+        Assert.Equal("USD", budget.Value.TotalBudget.Currency);
+        Assert.Equal(12.5m, budget.Value.UsedAmount.Amount);
+        var usage = await service.CheckUsageAsync("model", 1, 1, 650m, "CNY");
+        Assert.True(usage.IsSuccess, usage.Error?.ToString());
+        Assert.False(usage.Value.Allowed);
+        Assert.Equal("quota-exceeded", usage.Value.Reason);
+
+        var missing = await service.CheckUsageAsync("model", 1, 1, 10m, "EUR");
+        Assert.False(missing.IsSuccess);
+        Assert.Equal("exchange-rate-missing", missing.Error!.Code);
+    }
+
+    [Fact]
     public async Task EmployeeModelListingUsesRoleAndAncestorGrantPolicy()
     {
         var fixture = new Fixture();
@@ -468,6 +537,8 @@ public sealed class ApplicationBehaviorTests
             var services = new ServiceCollection();
             services.AddSingleton<IUnitOfWork>(UnitOfWork);
             services.AddSingleton<IPermissionContextAccessor>(Permissions);
+            services.AddSingleton<ICostPolicy>(new FixedCostPolicy());
+            services.AddScoped<ICurrencyConverter, CurrencyConverter>();
             services.AddSingleton<IAuditWriter, FakeAuditWriter>();
             services.AddSingleton<IApplicationClock>(new SystemApplicationClock(Clock));
             services.AddSingleton<ITraceContextAccessor, FixedTraceContext>();
@@ -569,6 +640,11 @@ public sealed class ApplicationBehaviorTests
     private sealed class DevelopmentEndpointPolicy : IOutboundEndpointPolicy
     {
         public bool AllowLoopback => true;
+    }
+
+    private sealed class FixedCostPolicy : ICostPolicy
+    {
+        public string DefaultCurrency => "CNY";
     }
 
     private sealed class FixedTraceContext : ITraceContextAccessor

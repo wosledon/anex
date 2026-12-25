@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to route using request estimates and configured personal offers (2026-12-25).
 // Modified to hold the actual supplier's concurrency permit for the stream lifetime (2026-12-25).
+// Modified to account invocation costs with target currency, cached prices, and locked exchange rates (2026-12-25).
 
 using System.Diagnostics;
 using System.Net;
@@ -45,7 +46,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
     ITelemetryService telemetry, IRoutingService routing, ICostService costs, IUpstreamTransport transport,
     IConcurrencyLimiter concurrency, ICircuitBreaker circuits, IIdempotencyStore idempotency,
     IContentSecurityInspector inspector, ISecurityEventWriter securityEvents, IApplicationClock clock,
-    IModelReliabilityPolicy reliability, IOutboundEndpointPolicy endpointPolicy) : IModelInvocationService
+    IModelReliabilityPolicy reliability, IOutboundEndpointPolicy endpointPolicy, ICurrencyConverter currencies) : IModelInvocationService
 {
     public async Task<Result<ModelInvocationOutcome>> InvokeAsync(ModelInvocationRequest request,
         CancellationToken cancellationToken = default)
@@ -147,9 +148,39 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                     securityDenied ? "No candidate satisfies the configured security and endpoint policies." : "No healthy upstream is available for this model.");
             }
 
+            var reportCurrency = currencies.DefaultCurrency;
+            var costedTargets = new List<(InvocationTarget Target, decimal BaseCost)>();
+            var missingRate = false;
+            foreach (var target in targets)
+            {
+                var targetCost = EstimateTargetCost(target, inputTokens, outputTokens);
+                if (targetCost == 0)
+                {
+                    costedTargets.Add((target, 0));
+                    continue;
+                }
+
+                var rate = currencies.Rate(target.Currency, reportCurrency, started);
+                if (rate is null)
+                {
+                    missingRate = true;
+                    continue;
+                }
+
+                costedTargets.Add((target, targetCost * rate.Value));
+            }
+
+            if (costedTargets.Count == 0)
+            {
+                throw new ApplicationException(missingRate ? 409 : 503,
+                    missingRate ? "exchange_rate_missing" : "no_healthy_upstream",
+                    missingRate ? "No exchange rate is configured for a priced model candidate." : "No healthy upstream is available for this model.");
+            }
+
+            targets = costedTargets.Select(item => item.Target).ToList();
             var selected = targets[0];
-            var price = targets.Max(target => EstimateTargetCost(target, inputTokens, outputTokens));
-            var usageCheck = await costs.CheckUsageAsync(model.Code, inputTokens, outputTokens, price);
+            var price = costedTargets.Max(item => item.BaseCost);
+            var usageCheck = await costs.CheckUsageAsync(model.Code, inputTokens, outputTokens, price, reportCurrency);
             if (!usageCheck.IsSuccess)
             {
                 return Result<ModelInvocationOutcome>.Failure(usageCheck.Error!);
@@ -244,12 +275,15 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                                         {
                                             var status = cancelled ? 499 : timedOut ? 504 : completed ? 200 : 502;
                                             var cost = CalculateCost(target, usage.InputTokens, usage.OutputTokens, usage.CachedInputTokens);
+                                            var cachedSavings = CalculateCachedSavings(target, usage.CachedInputTokens);
                                             var record = await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId,
                                                 started, timer.ElapsedMilliseconds, status, !cancelled && !timedOut && completed, usage, cost,
                                                 cancelled ? "request_cancelled" : timedOut ? "request_timeout" : completed ? null : "stream_interrupted",
                                                 cancelled ? "cancelled" : timedOut ? "timeout" : completed ? null : "stream", targetIndex, attempt,
-                                                cancelled: cancelled, timedOut: timedOut, cancellationToken: ct));
-                                            if (completed) await costs.RecordUsageAsync(organizationId, cost, "CNY", ct);
+                                                cancelled: cancelled, timedOut: timedOut, cancellationToken: ct,
+                                                currency: target.Currency, exchangeRate: RateToBase(target, started),
+                                                baseCurrency: reportCurrency, cachedSavings: cachedSavings));
+                                            if (completed) await costs.RecordUsageAsync(organizationId, cost, target.Currency, ct, started);
                                             return record.Map(_ => usage);
                                         }
                                         finally
@@ -267,11 +301,15 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                             response.Dispose();
                             var actualUsage = ExtractUsage(bytes, request.Protocol);
                             var actualCost = CalculateCost(target, actualUsage.InputTokens, actualUsage.OutputTokens, actualUsage.CachedInputTokens);
-                            var supplierCost = ExtractSupplierCost(bytes);
+                            var cachedSavings = CalculateCachedSavings(target, actualUsage.CachedInputTokens);
+                            var supplierCost = NormalizeSupplierCost(ExtractSupplierCost(bytes), target.Currency, started);
+                            var billableCost = supplierCost ?? actualCost;
                             await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId, started,
                                 timer.ElapsedMilliseconds, 200, true, actualUsage, actualCost, null, null, targetIndex, attempt,
-                                cancellationToken: cancellationToken, supplierReportedCost: supplierCost));
-                            await costs.RecordUsageAsync(organizationId, actualCost, "CNY", cancellationToken);
+                                cancellationToken: cancellationToken, supplierReportedCost: supplierCost,
+                                currency: target.Currency, exchangeRate: RateToBase(target, started),
+                                baseCurrency: reportCurrency, cachedSavings: cachedSavings));
+                            await costs.RecordUsageAsync(organizationId, billableCost, target.Currency, cancellationToken, started);
                             if (idempotencyKey is not null)
                             {
                                 await idempotency.StoreAsync(idempotencyKey, bytes, TimeSpan.FromMinutes(5), cancellationToken);
@@ -338,6 +376,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                     401 => ResultErrorKind.Unauthorized,
                     403 => ResultErrorKind.Forbidden,
                     404 => ResultErrorKind.NotFound,
+                    409 => ResultErrorKind.Conflict,
                     503 => ResultErrorKind.Unavailable,
                     _ => ResultErrorKind.Failure
                 }, exception.Code, exception.Message));
@@ -379,7 +418,8 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                     continue;
                 }
 
-                var selectedOffer = route.SelectOffer(offers, inputTokens, outputTokens);
+                var selectedOffer = route.SelectOffer(offers, inputTokens, outputTokens, currencies.DefaultCurrency,
+                    (from, to) => currencies.Rate(from, to, clock.UtcNow));
                 var selectedSupplier = candidates.First(pair => pair.Offer!.Id == selectedOffer.Id).Supplier!;
 
                 var decision = System.Text.Json.JsonSerializer.Serialize(new
@@ -393,15 +433,17 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 });
                 targets.Add(new InvocationTarget(selectedSupplier.Id, selectedSupplier.Id, selectedOffer.Id,
                     selectedOffer.UpstreamModelId, selectedSupplier.Name, selectedSupplier.Endpoint, protocol,
-                    selectedOffer.InputPricePerMillion, selectedOffer.OutputPricePerMillion, selectedSupplier.ZeroDataRetention,
-                    null, selectedSupplier, 0, 1, selectedSupplier.AverageLatencyMs, decision));
+                    selectedOffer.InputPricePerMillion, selectedOffer.OutputPricePerMillion,
+                    selectedOffer.CachedInputPerMillion, selectedOffer.Currency,
+                    selectedSupplier.ZeroDataRetention, null, selectedSupplier, 0, 1, selectedSupplier.AverageLatencyMs, decision));
                 foreach (var candidate in candidates.Where(pair => pair.Offer!.Id != selectedOffer.Id).DistinctBy(pair => pair.Offer!.Id))
                 {
                     var fallback = candidate.Supplier!;
                     var fallbackOffer = candidate.Offer!;
                     targets.Add(new InvocationTarget(fallback.Id, fallback.Id, fallbackOffer.Id, fallbackOffer.UpstreamModelId,
                         fallback.Name, fallback.Endpoint, protocol, fallbackOffer.InputPricePerMillion,
-                        fallbackOffer.OutputPricePerMillion, fallback.ZeroDataRetention, null, fallback, 1, 1,
+                        fallbackOffer.OutputPricePerMillion, fallbackOffer.CachedInputPerMillion, fallbackOffer.Currency,
+                        fallback.ZeroDataRetention, null, fallback, 1, 1,
                         fallback.AverageLatencyMs, decision));
                 }
             }
@@ -428,6 +470,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                                  ?? throw new ApplicationException(503, "credential_missing", "The supplier has no enabled credential.");
                 targets.Add(new InvocationTarget(candidate.UpstreamId, supplier.Id, upstreamModel.Id, candidate.UpstreamModelId,
                     supplier.Name, supplier.Endpoint, protocol, candidate.InputPricePerMillion, candidate.OutputPricePerMillion,
+                    candidate.CachedInputPerMillion, string.IsNullOrWhiteSpace(candidate.Currency) ? currencies.DefaultCurrency : candidate.Currency,
                     candidate.ZeroDataRetention, credential, null, candidate.Priority, candidate.Weight, candidate.AverageLatencyMs,
                     decision.DecisionJson));
             }
@@ -491,23 +534,27 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         var usage = new StreamingUsage();
         await telemetry.RecordCallAsync(CallInput(request, model, target, organizationId, started, duration, status,
             false, usage, 0, code, category, failoverCount, retryCount,
-            cancelled: cancelled, timedOut: timedOut, cancellationToken: cancellationToken));
+            cancelled: cancelled, timedOut: timedOut, cancellationToken: cancellationToken,
+            currency: target.Currency, exchangeRate: RateToBase(target, started), baseCurrency: currencies.DefaultCurrency));
     }
 
     private CallRecordInput CallInput(ModelInvocationRequest request, ModelDefinition model, InvocationTarget target,
         Guid organizationId, DateTimeOffset started, long duration, int status, bool success, StreamingUsage usage,
         decimal cost, string? errorCode, string? category, int failoverCount, int retryCount,
         CancellationToken cancellationToken = default, bool cancelled = false, bool timedOut = false,
-        decimal? supplierReportedCost = null)
+        decimal? supplierReportedCost = null, string? currency = null, decimal exchangeRate = 1m,
+        string? baseCurrency = null, decimal cachedSavings = 0)
     {
         var context = permissions.Current;
+        var callCurrency = string.IsNullOrWhiteSpace(currency) ? target.Currency : currency;
         return new CallRecordInput(request.TraceId, model.Protocol, model.Code, target.UpstreamModelId,
             context.EmployeeId, context.WorkloadIdentityId, context.SessionId, organizationId,
             target.SupplierId, target.SupplierName, target.DecisionJson, status, success, usage.InputTokens,
-            usage.OutputTokens, usage.CachedInputTokens, usage.ReasoningTokens, cost, "CNY", supplierReportedCost,
+            usage.OutputTokens, usage.CachedInputTokens, usage.ReasoningTokens, cost, callCurrency, supplierReportedCost,
             usage.FirstTokenLatencyMs, duration, retryCount, failoverCount, timedOut, cancelled,
             errorCode, category, request.WorkspaceId, request.AgentId, request.ResourceId, request.ResourceVersion,
-            Hash(request.IdempotencyKey ?? string.Empty));
+            Hash(request.IdempotencyKey ?? string.Empty), exchangeRate, baseCurrency ?? currencies.DefaultCurrency,
+            cachedSavings);
     }
 
     private static ModelInvocationOutcome ErrorOutcome(ModelInvocationRequest request, string model, int status,
@@ -527,7 +574,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         }
     }
 
-    private static decimal? ExtractSupplierCost(byte[] bytes)
+    private static (decimal? Cost, string? Currency) ExtractSupplierCost(byte[] bytes)
     {
         try
         {
@@ -544,7 +591,13 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 if (path.Scope.ValueKind == JsonValueKind.Object && path.Scope.TryGetProperty(path.Property, out var value) &&
                     value.TryGetDecimal(out var cost))
                 {
-                    return cost;
+                    var currency = path.Scope.TryGetProperty("currency", out var scopeCurrency) &&
+                                   scopeCurrency.ValueKind == JsonValueKind.String
+                        ? scopeCurrency.GetString()
+                        : root.TryGetProperty("currency", out var rootCurrency) && rootCurrency.ValueKind == JsonValueKind.String
+                            ? rootCurrency.GetString()
+                            : null;
+                    return (cost, currency);
                 }
             }
         }
@@ -552,7 +605,30 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         {
         }
 
-        return null;
+        return (null, null);
+    }
+
+    private decimal? NormalizeSupplierCost((decimal? Cost, string? Currency) reported, string targetCurrency, DateTimeOffset at)
+    {
+        if (reported.Cost is null or < 0)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(reported.Currency))
+        {
+            return reported.Cost;
+        }
+
+        var code = CurrencyConverter.Normalize(reported.Currency);
+        if (code is null)
+        {
+            return null;
+        }
+
+        return string.Equals(code, targetCurrency, StringComparison.OrdinalIgnoreCase)
+            ? reported.Cost
+            : currencies.Convert(reported.Cost.Value, code, targetCurrency, at);
     }
 
     private static StreamingUsage Extract(JsonElement root, CatalogProtocol protocol)
@@ -646,10 +722,51 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         target.InputPricePerMillion is null || target.OutputPricePerMillion is null ? 0 :
             (input * target.InputPricePerMillion.Value + output * target.OutputPricePerMillion.Value) / 1_000_000m;
 
-    private static decimal CalculateCost(InvocationTarget target, long input, long output, long cached) =>
-        target.InputPricePerMillion is null || target.OutputPricePerMillion is null ? 0 :
-            ((input - Math.Min(input, cached)) * target.InputPricePerMillion.Value +
-             Math.Min(input, cached) * target.InputPricePerMillion.Value + output * target.OutputPricePerMillion.Value) / 1_000_000m;
+    private static decimal CalculateCost(InvocationTarget target, long input, long output, long cached)
+    {
+        if (target.InputPricePerMillion is null || target.OutputPricePerMillion is null)
+        {
+            return 0;
+        }
+
+        var cachedTokens = Math.Min(Math.Max(0, input), Math.Max(0, cached));
+        var cachedPrice = target.CachedInputPerMillion ?? target.InputPricePerMillion.Value;
+        return ((input - cachedTokens) * target.InputPricePerMillion.Value +
+                cachedTokens * cachedPrice + output * target.OutputPricePerMillion.Value) / 1_000_000m;
+    }
+
+    private static decimal CalculateCachedSavings(InvocationTarget target, long cached)
+    {
+        if (target.InputPricePerMillion is null || target.CachedInputPerMillion is null || cached <= 0)
+        {
+            return 0;
+        }
+
+        var savings = cached * (target.InputPricePerMillion.Value - target.CachedInputPerMillion.Value) / 1_000_000m;
+        return Math.Max(0, savings);
+    }
+
+    private decimal RateToBase(InvocationTarget target, DateTimeOffset at)
+    {
+        if (string.Equals(target.Currency, currencies.DefaultCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return 1m;
+        }
+
+        var rate = currencies.Rate(target.Currency, currencies.DefaultCurrency, at);
+        if (rate is not null)
+        {
+            return rate.Value;
+        }
+
+        if (target.InputPricePerMillion is null || target.OutputPricePerMillion is null)
+        {
+            return 1m;
+        }
+
+        throw new ApplicationException(409, "exchange_rate_missing",
+            $"No exchange rate from {target.Currency} to {currencies.DefaultCurrency} is effective at {at:O}.");
+    }
 
     private string? BuildIdempotencyKey(ModelInvocationRequest request) =>
         string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null :
@@ -682,7 +799,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
 
     private sealed record InvocationTarget(Guid UpstreamId, Guid SupplierId, Guid ModelId, string UpstreamModelId,
         string SupplierName, Uri Endpoint, CatalogProtocol Protocol, decimal? InputPricePerMillion,
-        decimal? OutputPricePerMillion, bool ZeroDataRetention, SupplierCredential? EnterpriseCredential,
+        decimal? OutputPricePerMillion, decimal? CachedInputPerMillion, string Currency, bool ZeroDataRetention, SupplierCredential? EnterpriseCredential,
         PersonalSupplierEntity? PersonalSupplier, int Priority, int Weight, double AverageLatencyMs, string DecisionJson);
 }
 

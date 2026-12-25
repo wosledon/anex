@@ -11,11 +11,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to commit telemetry batches and outbox events atomically (2026-12-25).
+// Modified to aggregate costs in the configured base currency with locked historical rates (2026-12-25).
 
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Anex.Application.Common;
+using Anex.Application.Cost;
 using Anex.Application.Resources;
 using Anex.Contracts.Common;
 using Anex.Contracts.Telemetry;
@@ -37,7 +39,8 @@ namespace Anex.Application.Telemetry;
 
 public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
     IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
-    IOutboxWriter outbox, IResourceUsageCollector resourceUsage) : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), ITelemetryService
+    IOutboxWriter outbox, IResourceUsageCollector resourceUsage, ICurrencyConverter converter)
+    : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), ITelemetryService
 {
     public Task<Result<EventBatchUploadResponse>> UploadEventsAsync(EventBatchUploadRequest request) =>
         ExecuteAsync(async () =>
@@ -232,12 +235,13 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
             var count = calls.Length;
             var success = calls.Count(c => c.Success);
             var durations = calls.Select(c => (decimal)c.DurationMs).OrderBy(d => d).ToArray();
-            var cost = calls.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost);
+            var reportCurrency = converter.DefaultCurrency;
+            var cost = calls.Sum(c => CallCost(c, reportCurrency));
             var average = count == 0 ? 0 : durations.Average();
             return Task.FromResult(new CallAnalyticsSummary(count, success, count - success,
                 count == 0 ? 0 : (decimal)success / count,
                 calls.Sum(c => c.InputTokens), calls.Sum(c => c.OutputTokens), calls.Sum(c => c.CachedInputTokens),
-                new Money(cost, "CNY"), average, Percentile(durations, 0.50m), Percentile(durations, 0.95m),
+                new Money(cost, reportCurrency), average, Percentile(durations, 0.50m), Percentile(durations, 0.95m),
                 Percentile(durations, 0.99m), calls.Count(c => c.TimedOut),
                 count == 0 ? 0 : (decimal)calls.Count(c => c.DurationMs > 10000) / count));
         }, Anex.Domain.Permissions.CallRead);
@@ -246,6 +250,7 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
         ExecuteAsync(() =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.CallRead);
+            var reportCurrency = converter.DefaultCurrency;
             var models = ScopedCalls(from ?? Clock.UtcNow.AddDays(-7), to ?? Clock.UtcNow, null).ToArray()
                 .GroupBy(c => c.ModelCode).Select(group =>
                 {
@@ -253,7 +258,7 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
                     return new ModelUsageSummary(definition?.Id.ToString() ?? group.Key, group.Key, group.LongCount(),
                         group.Select(c => c.EmployeeId ?? c.WorkloadIdentityId).Distinct().Count(),
                         group.Count(c => c.Success) / (decimal)group.LongCount(), (decimal)group.Average(c => c.DurationMs),
-                        new Money(group.Sum(c => c.SupplierReportedCost ?? c.EstimatedCost), "CNY"));
+                        new Money(group.Sum(c => CallCost(c, reportCurrency)), reportCurrency));
                 }).AsQueryable();
             return PageAsync(models.OrderByDescending(m => m.CallCount), page, pageSize);
         }, Anex.Domain.Permissions.CallRead);
@@ -362,7 +367,8 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
             call.SetDevice(Permissions.Current.DeviceId);
             call.SetRoute(input.SupplierId ?? Guid.Empty, input.SupplierName, input.UpstreamModelId, input.RouteDecisionJson);
             call.RecordUsage(input.InputTokens, input.OutputTokens, input.CachedInputTokens, input.ReasoningTokens,
-                input.EstimatedCost, input.Currency, input.SupplierReportedCost);
+                input.EstimatedCost, input.Currency, input.SupplierReportedCost, input.ExchangeRate,
+                input.BaseCurrency, input.CachedSavings);
             call.SetLatency(input.FirstTokenLatencyMs, input.DurationMs);
             call.SetFailure(input.ErrorCode ?? "none", input.ErrorCategory ?? "none", input.RetryCount, input.FailoverCount,
                 input.TimedOut, input.Cancelled);
@@ -544,6 +550,13 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
         await Task.CompletedTask;
         return result;
     }
+
+    private decimal CallCost(CallRecord call, string targetCurrency) =>
+        string.Equals(call.BaseCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase)
+            ? call.NormalizedCost
+            : converter.Convert(call.NormalizedCost, call.BaseCurrency, targetCurrency, call.StartedAt)
+              ?? throw new ApplicationException(409, "exchange-rate-missing",
+                  $"No exchange rate from {call.BaseCurrency} to {targetCurrency} is effective at {call.StartedAt:O}.");
 
     private static CallDetail ToCallDetail(CallRecord call, bool employeeView) =>
         new(call.Id.ToString(), call.TraceId, call.StartedAt, call.EmployeeId is null ? CallerType.Workload : CallerType.Employee,

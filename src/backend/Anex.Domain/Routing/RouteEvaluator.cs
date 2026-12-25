@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to compare lowest-cost candidates in a converted target currency (2026-12-25).
 
 using System.Text.Json;
 
@@ -29,12 +30,30 @@ public sealed record RouteCandidate(
     decimal? OutputPricePerMillion,
     string Currency,
     bool Healthy,
-    bool ZeroDataRetention)
+    bool ZeroDataRetention,
+    decimal? CachedInputPerMillion = null)
 {
-    public decimal EstimatedCost(long inputTokens, long outputTokens) =>
-        InputPricePerMillion is null || OutputPricePerMillion is null
-            ? 0
-            : (inputTokens * InputPricePerMillion.Value + outputTokens * OutputPricePerMillion.Value) / 1_000_000m;
+    public decimal? EstimatedCost(long inputTokens, long outputTokens, string targetCurrency = "CNY",
+        Func<string, string, decimal?>? exchangeRate = null, long cachedInputTokens = 0)
+    {
+        if (InputPricePerMillion is null || OutputPricePerMillion is null)
+        {
+            return null;
+        }
+
+        var rate = string.Equals(Currency, targetCurrency, StringComparison.OrdinalIgnoreCase)
+            ? 1m
+            : exchangeRate?.Invoke(Currency, targetCurrency);
+        if (rate is null)
+        {
+            return null;
+        }
+
+        var cached = Math.Min(Math.Max(0, inputTokens), Math.Max(0, cachedInputTokens));
+        var cachedPrice = CachedInputPerMillion ?? InputPricePerMillion.Value;
+        return ((inputTokens - cached) * InputPricePerMillion.Value + cached * cachedPrice +
+                outputTokens * OutputPricePerMillion.Value) / 1_000_000m * rate.Value;
+    }
 }
 
 public sealed record RouteEvaluationInput(
@@ -45,7 +64,9 @@ public sealed record RouteEvaluationInput(
     long InputTokens,
     long OutputTokens,
     string TraceId,
-    string? PreferredUpstreamId = null);
+    string? PreferredUpstreamId = null,
+    string CostCurrency = "CNY",
+    Func<string, string, decimal?>? ExchangeRate = null);
 
 public sealed record RouteDecision(
     string ModelCode,
@@ -105,14 +126,19 @@ public sealed class RouteEvaluator
             throw new InvalidOperationException("All upstream candidates are unhealthy.");
         }
 
-        var affordable = healthy.Where(c => c.InputPricePerMillion is not null && c.OutputPricePerMillion is not null).ToArray();
+        var affordable = healthy
+            .Select(c => (Candidate: c, Cost: c.EstimatedCost(input.InputTokens, input.OutputTokens,
+                input.CostCurrency, input.ExchangeRate)))
+            .Where(item => item.Cost is not null)
+            .ToArray();
         RouteCandidate selected;
         string explanation;
         switch (strategy)
         {
             case RouteStrategy.LowestCost when affordable.Length > 0:
-                selected = affordable.OrderBy(c => c.EstimatedCost(input.InputTokens, input.OutputTokens))
-                    .ThenBy(c => c.Priority).ThenBy(c => c.UpstreamId).First();
+                selected = affordable.OrderBy(item => item.Cost)
+                    .ThenBy(item => item.Candidate.Priority).ThenBy(item => item.Candidate.UpstreamId)
+                    .First().Candidate;
                 explanation = "Selected the lowest estimated cost among priced, healthy candidates.";
                 break;
             case RouteStrategy.LowestLatency:
@@ -151,7 +177,7 @@ public sealed class RouteEvaluator
         var target = definition.Nodes.First(n => candidatesByNode.TryGetValue(n.Id, out var c) && c.UpstreamId == selected.UpstreamId);
         return new RouteDecision(input.ModelCode, selected, healthy,
             [entry.Name, strategyNode.Name, target.Name], strategy.ToString(), explanation,
-            selected.EstimatedCost(input.InputTokens, input.OutputTokens));
+            selected.EstimatedCost(input.InputTokens, input.OutputTokens, input.CostCurrency, input.ExchangeRate) ?? 0);
     }
 
     public static bool Matches(string? conditionJson, RouteEvaluationInput input)
