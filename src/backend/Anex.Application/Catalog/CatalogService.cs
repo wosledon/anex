@@ -15,6 +15,7 @@
 // Modified to list only configured catalog entries (2026-12-23).
 // Modified to retain cached input pricing on personal supplier offers (2026-12-25).
 // Modified to keep personal routes enabled when a supplier connection test fails (2026-12-25).
+// Modified to explicitly track newly added personal model offers (2026-12-25).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -402,7 +403,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                     string.Equals(offer.ModelName, model.ModelId, StringComparison.OrdinalIgnoreCase));
                 if (existing is null)
                 {
-                    supplier.AddModel(model.ModelId, model.ModelId, inputPrice, outputPrice, currency, 8192, cachedPrice);
+                    var created = supplier.AddModel(model.ModelId, model.ModelId, inputPrice, outputPrice, currency, 8192, cachedPrice);
+                    await UnitOfWork.Repository<PersonalModelOffer>().AddAsync(created);
                 }
                 else
                 {

@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified to verify personal supplier offer persistence across updates (2026-12-25).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -462,6 +463,48 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
         var call = unitOfWork.Repository<CallRecord>().Query().Single(record => record.TraceId == traceId);
         Assert.Contains("Employee personal route", call.RouteDecisionJson);
         Assert.Equal(supplier.Id, call.SupplierId);
+    }
+
+    [Fact]
+    public async Task PersonalSupplierUpdatePreservesOffersAndPersistsNewModels()
+    {
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+        var name = "Personal update " + Guid.NewGuid().ToString("N");
+        using var createResponse = await client.PostAsJsonAsync("/api/v1/me/suppliers", new CreatePersonalSupplierRequest(
+            name, CatalogModelProtocol.OpenAiChatCompletions, "http://127.0.0.1:8787/v1",
+            SupplierAuthenticationMethod.BearerToken, "test-only", null,
+            [new PersonalSupplierModel("keep-model", "Keep model", null)], true));
+        createResponse.EnsureSuccessStatusCode();
+        Guid supplierId;
+        Guid originalOfferId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<Anex.Application.Common.IUnitOfWork>();
+            var supplier = unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>()
+                .Query(s => s.Models).Single(item => item.Name == name);
+            supplierId = supplier.Id;
+            originalOfferId = supplier.Models.Single().Id;
+        }
+
+        using var updateResponse = await client.PutAsJsonAsync($"/api/v1/me/suppliers/{supplierId}",
+            new UpdatePersonalSupplierRequest(name, "http://127.0.0.1:8787/v1",
+                SupplierAuthenticationMethod.BearerToken, null, null,
+                [
+                    new PersonalSupplierModel("keep-model", "Keep model", new ModelPrice("keep", "keep-model", 2m, 3m, null, "CNY", DateTimeOffset.UtcNow)),
+                    new PersonalSupplierModel("new-model", "New model", new ModelPrice("new", "new-model", 1m, 2m, null, "CNY", DateTimeOffset.UtcNow))
+                ],
+                EntityStatus.Active, true));
+        updateResponse.EnsureSuccessStatusCode();
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyUnitOfWork = verifyScope.ServiceProvider.GetRequiredService<Anex.Application.Common.IUnitOfWork>();
+        var updated = verifyUnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>()
+            .Query(s => s.Models).Single(item => item.Id == supplierId);
+        Assert.Equal(2, updated.Models.Count);
+        Assert.Equal(originalOfferId, updated.Models.Single(model => model.ModelName == "keep-model").Id);
+        Assert.Equal(2m, updated.Models.Single(model => model.ModelName == "keep-model").InputPricePerMillion);
+        Assert.Contains(updated.Models, model => model.ModelName == "new-model");
     }
 
     [Fact]
