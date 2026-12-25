@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to clear expired reservations before evaluating usage (2026-12-25).
 // Modified to convert costs into the configured base currency with locked historical rates (2026-12-25).
 // Modified to use explicit currencies for amount quotas and budgets (2026-12-25).
 // Modified to reserve quota and budget usage atomically and settle or release it (2026-12-25).
@@ -314,13 +315,21 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
                 new Money(amount, price?.Currency ?? converter.DefaultCurrency), Clock.UtcNow, price?.Id.ToString(), false));
         });
 
-    public Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens,
-        decimal estimatedCost, string estimatedCurrency = "CNY") =>
-        ExecuteAsync(() =>
+    public async Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens,
+        decimal estimatedCost, string estimatedCurrency = "CNY")
+    {
+        var cleanup = await ReleaseExpiredReservationsAsync();
+        if (cleanup.IsFailure)
+        {
+            return Result<UsageCheckResult>.Failure(cleanup.Error!);
+        }
+
+        return await ExecuteAsync(() =>
         {
             var evaluation = EvaluateUsage(modelCode, inputTokens, outputTokens, estimatedCost, estimatedCurrency, Clock.UtcNow);
             return Task.FromResult(new UsageCheckResult(evaluation.Allowed, evaluation.Reason, evaluation.Policy));
         });
+    }
 
     public Task<Result<UsageReservationLease>> ReserveUsageAsync(string modelCode, long inputTokens, long outputTokens,
         decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default) =>

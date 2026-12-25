@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to cover converted route selection and locked call cost fields (2026-12-25).
+// Modified to cover cached personal prices and reservation state transitions (2026-12-25).
 
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -290,6 +291,32 @@ public sealed class DomainInvariantTests
         Assert.Equal(7m, call.ExchangeRate);
         Assert.Equal(63m, call.NormalizedCost);
         Assert.Equal(14m, call.NormalizedCachedSavings);
+    }
+
+    [Fact]
+    public void PersonalModelCachedPriceRequiresBasePrices()
+    {
+        var supplier = new PersonalSupplier(Guid.NewGuid(), Guid.NewGuid(), "Personal",
+            ModelProtocol.OpenAiCompletions, new Uri("https://personal.example/v1"), "BearerToken", "protected");
+        Assert.Throws<ArgumentException>(() => supplier.AddModel("cached-only", "cached-only", null, null, "CNY", 4096, 0.5m));
+        Assert.Throws<ArgumentException>(() => supplier.AddModel("missing-output", "missing-output", 1m, null, "CNY", 4096, 0.5m));
+        var offer = supplier.AddModel("valid", "valid", 1m, 2m, "CNY", 4096, 0.5m);
+        Assert.Equal(0.5m, offer.CachedInputPerMillion);
+    }
+
+    [Fact]
+    public void UsageReservationTransitionsAreOneWay()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var reservation = new UsageReservation(Guid.NewGuid(), Guid.NewGuid(), "trace", now, now.AddMinutes(5), now, "[]");
+        reservation.Release(now.AddSeconds(1));
+        reservation.Settle(now.AddSeconds(2));
+        Assert.Equal(UsageReservation.ReleasedStatus, reservation.Status);
+        Assert.True(reservation.IsReserved is false);
+        var settled = new UsageReservation(Guid.NewGuid(), Guid.NewGuid(), "trace-2", now, now.AddMinutes(5), now, "[]");
+        settled.Settle(now.AddSeconds(1));
+        settled.Release(now.AddSeconds(2));
+        Assert.Equal(UsageReservation.SettledStatus, settled.Status);
     }
 
     [Fact]

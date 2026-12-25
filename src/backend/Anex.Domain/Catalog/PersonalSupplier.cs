@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to treat cached prices as requiring base input and output prices (2026-12-25).
 // Modified to support cached input pricing on personal model offers (2026-12-25).
 // Modified to update and disable personal model offers in place (2026-12-25).
 
@@ -129,6 +130,11 @@ public sealed class PersonalSupplier : AggregateRoot
         if (inputPrice < 0 || outputPrice < 0 || cachedInputPrice < 0)
         {
             throw new ArgumentException("Personal model prices cannot be negative.", nameof(inputPrice));
+        }
+
+        if (cachedInputPrice is not null && (inputPrice is null || outputPrice is null))
+        {
+            throw new ArgumentException("A cached input price requires input and output prices.", nameof(cachedInputPrice));
         }
 
         var normalizedCurrency = string.IsNullOrWhiteSpace(currency) ? "CNY" : currency.Trim().ToUpperInvariant();

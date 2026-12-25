@@ -505,6 +505,39 @@ public sealed class ApplicationBehaviorTests
     }
 
     [Fact]
+    public async Task CheckUsageClearsExpiredReservationsBeforeEvaluatingLimits()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.PlatformAdmin, Anex.Domain.Permissions.CostRead,
+                Anex.Domain.Permissions.CostManage, Anex.Domain.Permissions.QuotaRead], []);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var budget = new Budget(Guid.NewGuid(), organizationId, null, "Budget", 10m, "CNY", now.AddDays(-1), now.AddDays(1));
+        await fixture.UnitOfWork.Repository<Budget>().AddAsync(budget);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+        var reservation = await service.ReserveUsageAsync("model", 1, 1, 8m, "CNY", now.AddMinutes(1));
+        Assert.True(reservation.IsSuccess, reservation.Error?.ToString());
+        Assert.Equal(8m, budget.ReservedAmount);
+
+        var laterService = fixture.GetService<CostService>(s =>
+        {
+            s.AddScoped<ICostService, CostService>();
+            s.AddSingleton<IApplicationClock>(new SystemApplicationClock(new TestClock(now.AddMinutes(2))));
+        });
+        var check = await laterService.CheckUsageAsync("model", 1, 1, 5m, "CNY");
+        Assert.True(check.IsSuccess, check.Error?.ToString());
+        Assert.True(check.Value.Allowed);
+        Assert.Equal(0m, budget.ReservedAmount);
+        var released = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(reservation.Value.Id);
+        Assert.Equal(UsageReservation.ReleasedStatus, released!.Status);
+    }
+
+    [Fact]
     public async Task PersonalSupplierUpdatePreservesOfferIdentityAndStopsAffectedRoutes()
     {
         var fixture = new Fixture();

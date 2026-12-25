@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to map reservation optimistic concurrency (2026-12-25).
 // Modified to scope model codes to their supplier (2026-12-22).
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to map usage reservations and budget concurrency (2026-12-25).
@@ -317,6 +318,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
         modelBuilder.Entity<UsageReservation>(entity =>
         {
             entity.ToTable("UsageReservations");
+            entity.Property(e => e.RowVersion).IsConcurrencyToken();
             entity.HasIndex(e => new { e.Status, e.ExpiresAt });
             entity.HasIndex(e => e.TraceId);
         });

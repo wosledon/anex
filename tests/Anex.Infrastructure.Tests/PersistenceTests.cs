@@ -378,6 +378,27 @@ public sealed class PersistenceTests
             Assert.Equal(1, await verify.UsageReservations.CountAsync(item => item.Status == UsageReservation.ReservedStatus));
         }
 
+        Guid concurrencyReservationId;
+        await using (var seed = new PostgresAnexDbContext(options))
+        {
+            var reservation = new UsageReservation(Guid.NewGuid(), organizationId, "concurrency-trace",
+                now, now.AddMinutes(5), now, "[]");
+            concurrencyReservationId = reservation.Id;
+            seed.UsageReservations.Add(reservation);
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var first = new PostgresAnexDbContext(options))
+        await using (var second = new PostgresAnexDbContext(options))
+        {
+            var firstReservation = await first.UsageReservations.SingleAsync(item => item.Id == concurrencyReservationId);
+            var secondReservation = await second.UsageReservations.SingleAsync(item => item.Id == concurrencyReservationId);
+            firstReservation.Settle(now);
+            await new UnitOfWork(first).SaveChangesAsync();
+            secondReservation.Release(now);
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => new UnitOfWork(second).SaveChangesAsync());
+        }
+
         var winner = reservations[0].IsSuccess ? firstService : secondService;
         var lease = reservations.Single(result => result.IsSuccess).Value;
         var settled = await winner.SettleUsageAsync(lease.Id, new UsageSettlement(1, 1, 1, 7m, "CNY"));
@@ -387,7 +408,8 @@ public sealed class PersistenceTests
             var budget = await verify.Budgets.SingleAsync(item => item.Id == budgetId);
             Assert.Equal(0m, budget.ReservedAmount);
             Assert.Equal(7m, budget.UsedAmount);
-            Assert.Equal(1, await verify.UsageReservations.CountAsync(item => item.Status == UsageReservation.SettledStatus));
+            Assert.Equal(1, await verify.UsageReservations.CountAsync(item =>
+                item.Status == UsageReservation.SettledStatus && item.TraceId != "concurrency-trace"));
         }
     }
 

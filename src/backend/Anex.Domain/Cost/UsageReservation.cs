@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to protect reservation state transitions with optimistic concurrency (2026-12-25).
 
 namespace Anex.Domain.Cost;
 
@@ -56,6 +57,7 @@ public sealed class UsageReservation : AggregateRoot
     public DateTimeOffset? CompletedAt { get; private set; }
     public string Status { get; private set; } = ReservedStatus;
     public string AllocationsJson { get; private set; } = "[]";
+    public uint RowVersion { get; private set; }
 
     public bool IsReserved => Status == ReservedStatus;
 

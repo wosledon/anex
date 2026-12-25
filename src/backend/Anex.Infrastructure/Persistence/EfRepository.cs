@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to increment reservation row versions on save (2026-12-25).
 // Modified to retry database conflicts and detach reservation aggregates (2026-12-25).
 
 using System.Linq.Expressions;
@@ -57,6 +58,11 @@ public sealed class UnitOfWork(AnexDbContext context) : IUnitOfWork
         foreach (var entry in context.ChangeTracker.Entries<Budget>().Where(entry => entry.State is EntityState.Added or EntityState.Modified))
         {
             entry.Property(budget => budget.RowVersion).CurrentValue++;
+        }
+
+        foreach (var entry in context.ChangeTracker.Entries<UsageReservation>().Where(entry => entry.State is EntityState.Modified))
+        {
+            entry.Property(reservation => reservation.RowVersion).CurrentValue++;
         }
 
         if (context.Database.IsSqlite())
