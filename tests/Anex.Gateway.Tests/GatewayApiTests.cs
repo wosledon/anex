@@ -13,6 +13,7 @@
 // Modified to cover identity provider scope and default selection (2026-12-25).
 // Modified to test rollback when telemetry outbox publication fails (2026-12-25).
 // Modified to test transient supplier health recovery (2026-12-25).
+// Modified to cover configured personal-route cost selection and failover (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 // Modified for organization and user CRUD tests (2026-12-23).
@@ -221,6 +222,46 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         var finalUnitOfWork = finalScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         Assert.True((await finalUnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().FindAsync(supplierId))!.Healthy);
         Assert.True((await finalUnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().FindAsync(routeId))!.IsUsable);
+    }
+
+    [Fact]
+    public async Task PersonalRoutingUsesEstimatedCostAndOnlyConfiguredOffersForFailover()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+            var primary = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Primary",
+                ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:5022/v1"), "BearerToken", "protected");
+            primary.AddModel("company-default", "configured-primary", 10, 10, "CNY", 4096);
+            primary.AddModel("other", "unconfigured-primary", 0, 0, "CNY", 4096);
+            var backup = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Backup",
+                ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:5022/v1"), "BearerToken", "protected");
+            backup.AddModel("other", "unconfigured-backup", 0, 0, "CNY", 4096);
+            backup.AddModel("company-default", "configured-backup", 1, 1, "CNY", 4096);
+            var route = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employee.Id, "company-default",
+                Anex.Domain.RouteStrategy.LowestCost, primary.Id, primary.Models.First().Id,
+                backup.Id, backup.Models.Last().Id);
+            await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(primary);
+            await unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(backup);
+            await unitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().AddAsync(route);
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        var transport = (FakeUpstreamTransport)factory.Services.GetRequiredService<IUpstreamTransport>();
+        transport.FailedUpstreamModel = "configured-backup";
+        using var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        });
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.Equal(new[] { "configured-backup", "configured-primary" }, transport.RequestedModels.ToArray());
     }
 
     [Fact]
@@ -791,8 +832,19 @@ internal sealed class FakeExternalIdentityClient : IExternalIdentityClient
 
 internal sealed class FakeUpstreamTransport : IUpstreamTransport
 {
+    public string? FailedUpstreamModel { get; set; }
+    public System.Collections.Concurrent.ConcurrentQueue<string> RequestedModels { get; } = new();
+
     public Task<HttpResponseMessage> SendAsync(UpstreamRequest request, CancellationToken cancellationToken = default)
     {
+        RequestedModels.Enqueue(request.UpstreamModelId);
+        if (request.UpstreamModelId == FailedUpstreamModel)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            {
+                Content = new StringContent("{\"error\":{\"message\":\"unavailable\"}}", Encoding.UTF8, "application/json")
+            });
+        }
         var stream = request.Body.TryGetProperty("stream", out var value) && value.ValueKind == JsonValueKind.True;
         var raw = request.Body.GetRawText();
         HttpContent content = raw.Contains("slow-stream", StringComparison.Ordinal)

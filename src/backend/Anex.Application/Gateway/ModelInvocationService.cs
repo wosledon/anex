@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to route using request estimates and configured personal offers (2026-12-25).
 
 using System.Diagnostics;
 using System.Net;
@@ -109,7 +110,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
 
             var inputTokens = EstimateInputTokens(request.Body);
             var outputTokens = ReadOutputTokens(request.Body, model.MaxOutputTokens);
-            var targets = await ResolveTargetsAsync(model, request.Protocol, organizationId, request.TraceId);
+            var targets = await ResolveTargetsAsync(model, request.Protocol, organizationId, request.TraceId, inputTokens, outputTokens);
             if (targets.Count == 0)
             {
                 throw new ApplicationException(503, "no_healthy_upstream", "No healthy upstream is available for this model.");
@@ -330,7 +331,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         outcome.CompleteAsync(usage, completed, cancelled, timedOut, cancellationToken);
 
     private async Task<IReadOnlyList<InvocationTarget>> ResolveTargetsAsync(ModelDefinition model, CatalogProtocol protocol,
-        Guid organizationId, string traceId)
+        Guid organizationId, string traceId, long inputTokens, long outputTokens)
     {
         var targets = new List<InvocationTarget>();
         var personalRoutes = unitOfWork.Repository<PersonalRoute>().Query(r => r.PrimarySupplier, r => r.FallbackSupplier,
@@ -340,20 +341,22 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         {
             foreach (var route in personalRoutes)
             {
-                var suppliers = new[] { route.PrimarySupplier, route.FallbackSupplier }.Where(s => s is not null)
-                    .Cast<PersonalSupplierEntity>().Where(s => s.Status == EntityStatus.Enabled && s.Healthy).ToArray();
-                var offers = suppliers.SelectMany(s => s.Models).Where(o => o.Status == EntityStatus.Enabled).ToArray();
+                var candidates = new[]
+                {
+                    (Supplier: route.PrimarySupplier, Offer: route.PrimaryModelOffer),
+                    (Supplier: route.FallbackSupplier, Offer: route.FallbackModelOffer)
+                }.Where(pair => pair.Supplier is not null && pair.Offer is not null &&
+                    pair.Supplier.Status == EntityStatus.Enabled && pair.Supplier.Healthy &&
+                    pair.Supplier.Protocol == protocol && pair.Offer.Status == EntityStatus.Enabled &&
+                    pair.Offer.SupplierId == pair.Supplier.Id).ToArray();
+                var offers = candidates.Select(pair => pair.Offer!).DistinctBy(offer => offer.Id).ToArray();
                 if (offers.Length == 0)
                 {
                     continue;
                 }
 
-                var selectedOffer = route.SelectOffer(offers, 0, 0);
-                var selectedSupplier = suppliers.Single(s => s.Id == selectedOffer.SupplierId);
-                if (selectedSupplier.Protocol != protocol)
-                {
-                    continue;
-                }
+                var selectedOffer = route.SelectOffer(offers, inputTokens, outputTokens);
+                var selectedSupplier = candidates.First(pair => pair.Offer!.Id == selectedOffer.Id).Supplier!;
 
                 var decision = System.Text.Json.JsonSerializer.Serialize(new
                 {
@@ -368,16 +371,14 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                     selectedOffer.UpstreamModelId, selectedSupplier.Name, selectedSupplier.Endpoint, protocol,
                     selectedOffer.InputPricePerMillion, selectedOffer.OutputPricePerMillion, selectedSupplier.ZeroDataRetention,
                     null, selectedSupplier, 0, 1, selectedSupplier.AverageLatencyMs, decision));
-                if (route.FallbackSupplier is { } fallback && fallback.Status == EntityStatus.Enabled && fallback.Healthy && fallback.Protocol == protocol)
+                foreach (var candidate in candidates.Where(pair => pair.Offer!.Id != selectedOffer.Id).DistinctBy(pair => pair.Offer!.Id))
                 {
-                    var fallbackOffer = fallback.Models.FirstOrDefault(o => o.Status == EntityStatus.Enabled);
-                    if (fallbackOffer is not null)
-                    {
-                        targets.Add(new InvocationTarget(fallback.Id, fallback.Id, fallbackOffer.Id, fallbackOffer.UpstreamModelId,
-                            fallback.Name, fallback.Endpoint, protocol, fallbackOffer.InputPricePerMillion,
-                            fallbackOffer.OutputPricePerMillion, fallback.ZeroDataRetention, null, fallback, 1, 1,
-                            fallback.AverageLatencyMs, decision));
-                    }
+                    var fallback = candidate.Supplier!;
+                    var fallbackOffer = candidate.Offer!;
+                    targets.Add(new InvocationTarget(fallback.Id, fallback.Id, fallbackOffer.Id, fallbackOffer.UpstreamModelId,
+                        fallback.Name, fallback.Endpoint, protocol, fallbackOffer.InputPricePerMillion,
+                        fallbackOffer.OutputPricePerMillion, fallback.ZeroDataRetention, null, fallback, 1, 1,
+                        fallback.AverageLatencyMs, decision));
                 }
             }
 
@@ -385,7 +386,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         }
 
         var enterprise = await routing.ResolveEnterpriseRouteAsync(model.Code, organizationId, new Dictionary<string, string>(),
-            0, 0, traceId, permissions.Current.SessionId?.ToString());
+            inputTokens, outputTokens, traceId, permissions.Current.SessionId?.ToString());
         if (enterprise.IsSuccess)
         {
             var decision = enterprise.Value;
