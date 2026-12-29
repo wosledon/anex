@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to preserve the original currency when backfilling historical call costs (2026-12-29).
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -62,7 +63,7 @@ public partial class _20261225070201_AddMultiCurrencyCostingSqlite : Migration
             nullable: false,
             defaultValue: "0");
 
-        migrationBuilder.Sql("UPDATE \"CallDetails\" SET \"NormalizedCost\" = COALESCE(\"SupplierReportedCost\", \"EstimatedCost\");");
+        migrationBuilder.Sql("UPDATE \"CallDetails\" SET \"NormalizedCost\" = COALESCE(\"SupplierReportedCost\", \"EstimatedCost\"), \"BaseCurrency\" = \"Currency\";");
         migrationBuilder.Sql("UPDATE \"Quotas\" SET \"Currency\" = 'CNY' WHERE \"Dimension\" = 'Amount' AND \"Currency\" IS NULL;");
     }
 

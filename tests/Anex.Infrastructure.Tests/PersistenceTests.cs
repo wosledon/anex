@@ -14,6 +14,9 @@
 // Modified to verify multi-currency costing migration columns and backfills (2026-12-25).
 // Modified to verify usage reservation schema and budget concurrency migrations (2026-12-25).
 // Modified to verify fractional monetary quota persistence and migrations (2026-12-29).
+// Modified to verify call reservation links in both database providers (2026-12-29).
+// Modified to verify legacy call cost currency repairs (2026-12-29).
+// Modified to verify durable pending settlement columns (2026-12-29).
 
 using Anex.Application.Common;
 using Anex.Application.Cost;
@@ -113,6 +116,7 @@ public sealed class PersistenceTests
             Assert.Contains("ExchangeRate", callColumns);
             Assert.Contains("NormalizedCost", callColumns);
             Assert.Contains("NormalizedCachedSavings", callColumns);
+            Assert.Contains("ReservationId", callColumns);
             command.CommandText = "PRAGMA table_info('Quotas');";
             using var quotaReader = await command.ExecuteReaderAsync();
             var quotaColumns = new List<string>();
@@ -138,11 +142,19 @@ public sealed class PersistenceTests
             while (await quotaUsageReader.ReadAsync()) quotaUsageColumns.Add(quotaUsageReader.GetString(1));
             await quotaUsageReader.DisposeAsync();
             Assert.Contains("Reserved", quotaUsageColumns);
+            command.CommandText = "PRAGMA table_info('UsageReservations');";
+            using var reservationReader = await command.ExecuteReaderAsync();
+            var reservationColumns = new List<string>();
+            while (await reservationReader.ReadAsync()) reservationColumns.Add(reservationReader.GetString(1));
+            await reservationReader.DisposeAsync();
+            Assert.Contains("PendingCallJson", reservationColumns);
+            Assert.Contains("PendingSettlementJson", reservationColumns);
             command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='UsageReservations';";
             Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
             var sqliteScript = context.GetService<IMigrator>().GenerateScript(
                 "20261224021403_AddMultiProviderAuthenticationSqlite", null, MigrationsSqlGenerationOptions.Default);
-            Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\"", sqliteScript);
+            Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\" = COALESCE(\"SupplierReportedCost\", \"EstimatedCost\"), \"BaseCurrency\" = \"Currency\"", sqliteScript);
+            Assert.Contains("UPDATE \"CallDetails\" SET \"BaseCurrency\" = \"Currency\" WHERE \"Currency\" <> 'CNY'", sqliteScript);
             Assert.Contains("UPDATE \"Quotas\" SET \"Currency\"", sqliteScript);
         }
         finally
@@ -174,6 +186,43 @@ public sealed class PersistenceTests
             context.ChangeTracker.Clear();
             Assert.Equal(10m, (await context.Quotas.SingleAsync(item => item.Id == existing.Id)).Limit);
             Assert.Equal(0.75m, (await context.Quotas.SingleAsync(item => item.Id == fractional.Id)).Limit);
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteRepairMigrationRestoresOnlyLegacyCallCostCurrencies()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.GetService<IMigrator>().MigrateAsync("20261229073026_LinkCallDetailsToUsageReservationsSqlite");
+            var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var organizationId = Guid.NewGuid();
+            var employeeId = Guid.NewGuid();
+            var legacy = new CallRecord(Guid.NewGuid(), "legacy-usd", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+            legacy.SetIdentity(employeeId, null, null, organizationId);
+            legacy.SetRoute(Guid.NewGuid(), "Supplier", "upstream", "{}");
+            legacy.RecordUsage(1, 1, 0, 0, 10m, "USD", null, 1m, "CNY");
+            var converted = new CallRecord(Guid.NewGuid(), "converted-usd", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+            converted.SetIdentity(employeeId, null, null, organizationId);
+            converted.SetRoute(Guid.NewGuid(), "Supplier", "upstream", "{}");
+            converted.RecordUsage(1, 1, 0, 0, 10m, "USD", null, 7m, "CNY");
+            context.CallRecords.AddRange(legacy, converted);
+            await context.SaveChangesAsync();
+
+            await context.Database.MigrateAsync();
+            context.ChangeTracker.Clear();
+
+            Assert.Equal("USD", (await context.CallRecords.SingleAsync(item => item.Id == legacy.Id)).BaseCurrency);
+            var storedConverted = await context.CallRecords.SingleAsync(item => item.Id == converted.Id);
+            Assert.Equal("CNY", storedConverted.BaseCurrency);
+            Assert.Equal(70m, storedConverted.NormalizedCost);
         }
         finally
         {
@@ -280,11 +329,15 @@ public sealed class PersistenceTests
         Assert.Contains("StateValue", script);
         Assert.Contains("NormalizedCost", script);
         Assert.Contains("CachedInputPerMillion", script);
-        Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\"", script);
+        Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\" = COALESCE(\"SupplierReportedCost\", \"EstimatedCost\"), \"BaseCurrency\" = \"Currency\"", script);
+        Assert.Contains("UPDATE \"CallDetails\" SET \"BaseCurrency\" = \"Currency\" WHERE \"Currency\" <> 'CNY'", script);
         Assert.Contains("UPDATE \"Quotas\" SET \"Currency\"", script);
         Assert.Contains("CREATE TABLE \"UsageReservations\"", script);
         Assert.Contains("ReservedAmount", script);
         Assert.Contains("ALTER TABLE \"Quotas\" ALTER COLUMN \"Limit\" TYPE numeric", script);
+        Assert.Contains("IX_CallDetails_ReservationId", script);
+        Assert.Contains("PendingCallJson", script);
+        Assert.Contains("PendingSettlementJson", script);
         Assert.Contains("TR_Budgets_RowVersion", script);
     }
 

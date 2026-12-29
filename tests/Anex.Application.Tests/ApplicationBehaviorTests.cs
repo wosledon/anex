@@ -18,6 +18,7 @@
 // Modified to cover personal supplier updates preserving offer identity and stopping routes (2026-12-25).
 // Modified to cover admin identity provider management (2026-12-25).
 // Modified to cover fractional monetary quota limits (2026-12-29).
+// Modified to cover reservation-scoped settlement and budget currency safety (2026-12-29).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -517,6 +518,7 @@ public sealed class ApplicationBehaviorTests
         var call = new CallRecord(Guid.NewGuid(), "test-trace", Anex.Domain.ModelProtocol.OpenAiCompletions,
             "model", 200, now, now);
         call.SetIdentity(employeeId, null, null, organizationId);
+        call.SetReservation(expiring.Value.Id);
         call.RecordUsage(100, 50, 0, 0, 2m, "CNY");
         await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(call);
         var later = new DateTimeOffset(2026, 1, 1, 0, 2, 0, TimeSpan.Zero);
@@ -532,6 +534,122 @@ public sealed class ApplicationBehaviorTests
         Assert.Equal(5m, budget.UsedAmount);
         var expiredReservation = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(expiring.Value.Id);
         Assert.Equal(UsageReservation.SettledStatus, expiredReservation!.Status);
+    }
+
+    [Fact]
+    public async Task ExpiredReservationDoesNotSettleFromAnotherCallWithTheSameTraceId()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.ModelInvoke], [organizationId]);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var budget = new Budget(Guid.NewGuid(), organizationId, null, "Budget", 100m, "CNY", now.AddDays(-1), now.AddDays(1));
+        await fixture.UnitOfWork.Repository<Budget>().AddAsync(budget);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+        var reservation = await service.ReserveUsageAsync("model", 100, 50, 6m, "CNY", now.AddMinutes(1));
+        Assert.True(reservation.IsSuccess, reservation.Error?.ToString());
+
+        var unrelated = new CallRecord(Guid.NewGuid(), "test-trace", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "model", 200, now, now);
+        unrelated.SetIdentity(employeeId, null, null, organizationId);
+        unrelated.RecordUsage(100, 50, 0, 0, 2m, "CNY");
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(unrelated);
+        var laterService = fixture.GetService<CostService>(s =>
+        {
+            s.AddScoped<ICostService, CostService>();
+            s.AddSingleton<IApplicationClock>(new SystemApplicationClock(new TestClock(now.AddMinutes(2))));
+        });
+
+        var expired = await laterService.ReleaseExpiredReservationsAsync();
+        Assert.True(expired.IsSuccess, expired.Error?.ToString());
+        Assert.Equal(1, expired.Value);
+        var stored = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(reservation.Value.Id);
+        Assert.Equal(UsageReservation.ReleasedStatus, stored!.Status);
+        Assert.Equal(0m, budget.ReservedAmount);
+        Assert.Equal(0m, budget.UsedAmount);
+    }
+
+    [Fact]
+    public async Task ExpiredReservationRecoversPendingCallAndSettlement()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.ModelInvoke], [organizationId]);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var budget = new Budget(Guid.NewGuid(), organizationId, null, "Budget", 100m, "CNY", now.AddDays(-1), now.AddDays(1));
+        await fixture.UnitOfWork.Repository<Budget>().AddAsync(budget);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+        var reservation = await service.ReserveUsageAsync("model", 100, 50, 6m, "CNY", now.AddMinutes(1));
+        Assert.True(reservation.IsSuccess, reservation.Error?.ToString());
+        var call = new CallRecordInput(TraceId: "pending-trace", Protocol: Anex.Domain.ModelProtocol.OpenAiCompletions,
+            ModelCode: "model", UpstreamModelId: "upstream", EmployeeId: employeeId, WorkloadIdentityId: null,
+            SessionId: null, OrganizationId: organizationId, SupplierId: Guid.NewGuid(), SupplierName: "Supplier",
+            RouteDecisionJson: "{}", StatusCode: 502, Success: false, InputTokens: 100, OutputTokens: 50,
+            CachedInputTokens: 0, ReasoningTokens: 0, EstimatedCost: 3m, Currency: "CNY", SupplierReportedCost: null,
+            FirstTokenLatencyMs: 1, DurationMs: 10, RetryCount: 0, FailoverCount: 0, TimedOut: false,
+            Cancelled: false, ErrorCode: "invocation_incomplete", ErrorCategory: "recovery", WorkspaceId: null, AgentId: null,
+            ResourceId: null, ResourceVersion: null, IdempotencyKeyHash: null, ReservationId: reservation.Value.Id,
+            StartedAt: now);
+        var settlement = new UsageSettlement(1, 100, 50, 3m, "CNY");
+        var pending = await service.MarkUsageSettlementPendingAsync(reservation.Value.Id, call, settlement);
+        Assert.True(pending.IsSuccess, pending.Error?.ToString());
+        var laterService = fixture.GetService<CostService>(s =>
+        {
+            s.AddScoped<ICostService, CostService>();
+            s.AddSingleton<IApplicationClock>(new SystemApplicationClock(new TestClock(now.AddMinutes(2))));
+        });
+
+        var recovered = await laterService.ReleaseExpiredReservationsAsync();
+
+        Assert.True(recovered.IsSuccess, recovered.Error?.ToString());
+        Assert.Equal(1, recovered.Value);
+        var stored = await fixture.UnitOfWork.Repository<UsageReservation>().FindAsync(reservation.Value.Id);
+        Assert.Equal(UsageReservation.SettledStatus, stored!.Status);
+        Assert.False(stored.HasPendingSettlement);
+        Assert.Equal(3m, budget.UsedAmount);
+        Assert.Equal(0m, budget.ReservedAmount);
+        var recoveredCall = fixture.UnitOfWork.Repository<CallRecord>().Query()
+            .Single(item => item.ReservationId == reservation.Value.Id);
+        Assert.Equal("pending-trace", recoveredCall.TraceId);
+        Assert.Equal("invocation_incomplete", recoveredCall.ErrorCode);
+        Assert.Equal(now, recoveredCall.StartedAt);
+    }
+
+    [Fact]
+    public async Task BudgetCurrencyCannotChangeWhileUsageIsReserved()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var now = fixture.Clock.UtcNow;
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.ModelInvoke, Anex.Domain.Permissions.CostManage], [organizationId]);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var budget = new Budget(Guid.NewGuid(), organizationId, null, "Budget", 100m, "CNY", now.AddDays(-1), now.AddDays(1));
+        await fixture.UnitOfWork.Repository<Budget>().AddAsync(budget);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+        var reservation = await service.ReserveUsageAsync("model", 1, 1, 6m, "CNY", now.AddMinutes(5));
+        Assert.True(reservation.IsSuccess, reservation.Error?.ToString());
+
+        var updated = await service.UpdateBudgetAsync(budget.Id.ToString(), new Anex.Contracts.Cost.UpdateBudgetRequest(
+            new Money(100m, "USD"), 80, 100, Anex.Contracts.Cost.OverQuotaPolicy.Deny));
+
+        Assert.True(updated.IsFailure);
+        Assert.Equal("budget-currency-reserved", updated.Error!.Code);
+        Assert.Equal("CNY", budget.Currency);
+        Assert.Equal(6m, budget.ReservedAmount);
     }
 
     [Fact]
@@ -762,6 +880,7 @@ public sealed class ApplicationBehaviorTests
             services.AddSingleton<IModelsDevCatalog, FakeModelsDev>();
             services.AddSingleton<IOutboxWriter, FakeOutbox>();
             services.AddSingleton<IResourceUsageCollector, FakeResourceUsageCollector>();
+            services.AddScoped<ITelemetryService, TelemetryService>();
             services.AddSingleton<IExternalIdentityClient, FakeExternalIdentityClient>();
             register(services);
             services.AddScoped(typeof(T));

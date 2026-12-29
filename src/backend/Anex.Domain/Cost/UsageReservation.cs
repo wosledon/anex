@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to protect reservation state transitions with optimistic concurrency (2026-12-25).
+// Modified to retain pending call metadata for durable settlement recovery (2026-12-29).
 
 namespace Anex.Domain.Cost;
 
@@ -57,9 +58,37 @@ public sealed class UsageReservation : AggregateRoot
     public DateTimeOffset? CompletedAt { get; private set; }
     public string Status { get; private set; } = ReservedStatus;
     public string AllocationsJson { get; private set; } = "[]";
+    public string? PendingCallJson { get; private set; }
+    public string? PendingSettlementJson { get; private set; }
     public uint RowVersion { get; private set; }
 
     public bool IsReserved => Status == ReservedStatus;
+    public bool HasPendingSettlement => !string.IsNullOrWhiteSpace(PendingCallJson) &&
+        !string.IsNullOrWhiteSpace(PendingSettlementJson);
+
+    public void MarkPendingSettlement(string callJson, string settlementJson)
+    {
+        if (!IsReserved)
+        {
+            throw new InvalidOperationException("Only active reservations can retain pending settlement.");
+        }
+
+        if (string.IsNullOrWhiteSpace(callJson) || string.IsNullOrWhiteSpace(settlementJson))
+        {
+            throw new ArgumentException("Pending call and settlement payloads are required.");
+        }
+
+        PendingCallJson = callJson;
+        PendingSettlementJson = settlementJson;
+    }
+
+    public void Extend(DateTimeOffset expiresAt)
+    {
+        if (IsReserved && expiresAt > ExpiresAt)
+        {
+            ExpiresAt = expiresAt;
+        }
+    }
 
     public void Settle(DateTimeOffset now)
     {
@@ -70,6 +99,8 @@ public sealed class UsageReservation : AggregateRoot
 
         Status = SettledStatus;
         CompletedAt = now;
+        PendingCallJson = null;
+        PendingSettlementJson = null;
     }
 
     public void Release(DateTimeOffset now)
@@ -81,5 +112,7 @@ public sealed class UsageReservation : AggregateRoot
 
         Status = ReleasedStatus;
         CompletedAt = now;
+        PendingCallJson = null;
+        PendingSettlementJson = null;
     }
 }

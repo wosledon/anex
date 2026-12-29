@@ -15,7 +15,7 @@ partial class SqliteAnexDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229072259_PreserveFractionalQuotaLimitsSqlite";
+    public override string LastMigrationId => "20261229073748_PersistPendingUsageSettlementSqlite";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -823,6 +823,12 @@ partial class SqliteAnexDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<Guid>("OrganizationId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PendingCallJson")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PendingSettlementJson")
                     .HasColumnType("TEXT");
 
                 b.Property<long>("RateAt")
@@ -2807,6 +2813,9 @@ partial class SqliteAnexDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("ReasoningTokens")
                     .HasColumnType("INTEGER");
 
+                b.Property<Guid?>("ReservationId")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("ResourceId")
                     .HasColumnType("TEXT");
 
@@ -2858,6 +2867,8 @@ partial class SqliteAnexDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.HasKey("Id");
+
+                b.HasIndex("ReservationId");
 
                 b.HasIndex("TraceId");
 

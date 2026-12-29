@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to lock exchange rates and normalized billable cost on call records (2026-12-25).
+// Modified to associate call records with usage reservations (2026-12-29).
 
 using Anex.Domain.Catalog;
 
@@ -33,6 +34,7 @@ public sealed class CallRecord : AggregateRoot
     private CallRecord() : base(Guid.NewGuid()) { }
 
     public string TraceId { get; private set; } = string.Empty;
+    public Guid? ReservationId { get; private set; }
     public ModelProtocol Protocol { get; private set; }
     public string ModelCode { get; private set; } = string.Empty;
     public string UpstreamModelId { get; private set; } = string.Empty;
@@ -95,6 +97,8 @@ public sealed class CallRecord : AggregateRoot
     }
 
     public void SetDevice(string? deviceId) => DeviceId = deviceId;
+
+    public void SetReservation(Guid? reservationId) => ReservationId = reservationId;
 
     public void RecordUsage(long inputTokens, long outputTokens, long cachedInputTokens, long reasoningTokens,
         decimal estimatedCost, string currency, decimal? supplierReportedCost = null,

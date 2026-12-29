@@ -16,6 +16,7 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to map usage reservations and budget concurrency (2026-12-25).
 // Modified to persist external identity links and local password credentials (2026-12-24).
+// Modified to index call records by their usage reservation (2026-12-29).
 
 using System.Text.Json;
 using Anex.Domain;
@@ -303,6 +304,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
         {
             entity.ToTable("CallDetails");
             entity.HasIndex(e => e.TraceId);
+            entity.HasIndex(e => e.ReservationId);
             entity.HasIndex(e => new { e.OrganizationId, e.StartedAt });
             entity.HasIndex(e => new { e.EmployeeId, e.StartedAt });
             entity.HasIndex(e => new { e.WorkloadIdentityId, e.StartedAt });

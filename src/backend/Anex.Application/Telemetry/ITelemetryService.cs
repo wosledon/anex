@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to associate call records with usage reservations (2026-12-29).
 
 using Anex.Contracts.Common;
 using Anex.Contracts.Telemetry;
@@ -78,4 +79,6 @@ public sealed record CallRecordInput(
     string? IdempotencyKeyHash,
     decimal ExchangeRate = 1m,
     string? BaseCurrency = null,
-    decimal CachedSavings = 0);
+    decimal CachedSavings = 0,
+    Guid? ReservationId = null,
+    DateTimeOffset? StartedAt = null);

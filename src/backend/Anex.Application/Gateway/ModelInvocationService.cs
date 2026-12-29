@@ -14,6 +14,7 @@
 // Modified to hold the actual supplier's concurrency permit for the stream lifetime (2026-12-25).
 // Modified to account invocation costs with target currency, cached prices, and locked exchange rates (2026-12-25).
 // Modified to reserve quota and budget capacity before invocation and settle it on completion (2026-12-25).
+// Modified to commit call records and reservation settlement atomically (2026-12-29).
 
 using System.Diagnostics;
 using System.Net;
@@ -241,6 +242,9 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                         {
                             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                             timeout.CancelAfter(reliability.TotalTimeout);
+                            await PersistInvocationIntentAsync(request, model, target, organizationId, started,
+                                inputTokens, outputTokens, targetIndex, attempt, reservation?.Id ?? Guid.Empty,
+                                reportCurrency);
                             response = await transport.SendAsync(new UpstreamRequest(target.Endpoint, PathFor(request.Protocol),
                                 target.EnterpriseCredential, target.PersonalSupplier, target.Protocol, request.Body,
                                 target.UpstreamModelId, request.TraceId, request.RequestHeaders), timeout.Token);
@@ -292,7 +296,12 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                                                 currency: target.Currency, exchangeRate: RateToBase(target, started),
                                                 baseCurrency: reportCurrency, cachedSavings: cachedSavings),
                                                 reservation?.Id ?? Guid.Empty,
-                                                new UsageSettlement(1, usage.InputTokens, usage.OutputTokens, cost, target.Currency), ct);
+                                                new UsageSettlement(1, usage.InputTokens, usage.OutputTokens, cost, target.Currency));
+                                            if (record.IsFailure)
+                                            {
+                                                return Result<StreamingUsage>.Failure(record.Error!);
+                                            }
+
                                             reservationFinalized = true;
                                             return record.Map(_ => usage);
                                         }
@@ -315,14 +324,18 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                             var cachedSavings = CalculateCachedSavings(target, actualUsage.CachedInputTokens);
                             var supplierCost = NormalizeSupplierCost(ExtractSupplierCost(bytes), target.Currency, started);
                             var billableCost = supplierCost ?? actualCost;
-                            await RecordCallAndSettleAsync(CallInput(request, model, target, organizationId, started,
+                            var recorded = await RecordCallAndSettleAsync(CallInput(request, model, target, organizationId, started,
                                 timer.ElapsedMilliseconds, 200, true, actualUsage, actualCost, null, null, targetIndex, attempt,
                                 cancellationToken: cancellationToken, supplierReportedCost: supplierCost,
                                 currency: target.Currency, exchangeRate: RateToBase(target, started),
                                 baseCurrency: reportCurrency, cachedSavings: cachedSavings),
                                 reservation?.Id ?? Guid.Empty,
-                                new UsageSettlement(1, actualUsage.InputTokens, actualUsage.OutputTokens, billableCost, target.Currency),
-                                cancellationToken);
+                                new UsageSettlement(1, actualUsage.InputTokens, actualUsage.OutputTokens, billableCost, target.Currency));
+                            if (recorded.IsFailure)
+                            {
+                                return Result<ModelInvocationOutcome>.Failure(recorded.Error!);
+                            }
+
                             reservationFinalized = true;
                             if (idempotencyKey is not null)
                             {
@@ -416,27 +429,74 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         }
     }
 
-    private async Task<Result<CallDetail>> RecordCallAndSettleAsync(CallRecordInput input, Guid reservationId,
-        UsageSettlement settlement, CancellationToken cancellationToken)
+    private async Task PersistInvocationIntentAsync(ModelInvocationRequest request, ModelDefinition model,
+        InvocationTarget target, Guid organizationId, DateTimeOffset started, long inputTokens, long outputTokens,
+        int targetIndex, int attempt, Guid reservationId, string reportCurrency)
     {
-        var record = await telemetry.RecordCallAsync(input);
-        if (!record.IsSuccess)
+        if (reservationId == Guid.Empty)
         {
+            return;
+        }
+
+        var estimatedCost = EstimateTargetCost(target, inputTokens, outputTokens);
+        var intent = CallInput(request, model, target, organizationId, started, 0, 502, false,
+            new StreamingUsage(inputTokens, outputTokens), estimatedCost, "invocation_incomplete", "recovery",
+            targetIndex, attempt, currency: target.Currency, exchangeRate: RateToBase(target, started),
+            baseCurrency: reportCurrency);
+        var result = await costs.MarkUsageSettlementPendingAsync(reservationId, intent,
+            new UsageSettlement(1, inputTokens, outputTokens, estimatedCost, target.Currency), CancellationToken.None,
+            clock.UtcNow + reliability.TotalTimeout + TimeSpan.FromMinutes(1));
+        if (result.IsFailure)
+        {
+            throw new ApplicationException(503, "settlement-intent-failed",
+                "The invocation could not be started because its settlement intent could not be persisted.");
+        }
+    }
+
+    private async Task<Result<CallDetail>> RecordCallAndSettleAsync(CallRecordInput input, Guid reservationId,
+        UsageSettlement settlement)
+    {
+        var linkedInput = input with { ReservationId = reservationId == Guid.Empty ? null : reservationId };
+        // Once an upstream response exists, settlement must survive caller cancellation.
+        var persistenceToken = CancellationToken.None;
+        if (reservationId != Guid.Empty)
+        {
+            // The atomic attempt below still runs if this recovery write fails.
+            await costs.MarkUsageSettlementPendingAsync(reservationId, linkedInput, settlement, persistenceToken,
+                clock.UtcNow + reliability.TotalTimeout + TimeSpan.FromMinutes(1));
+        }
+
+        var result = await unitOfWork.InTransactionAsync(async () =>
+        {
+            var record = await telemetry.RecordCallAsync(linkedInput);
+            if (record.IsFailure)
+            {
+                return record;
+            }
+
             if (reservationId != Guid.Empty)
             {
-                await costs.ReleaseUsageAsync(reservationId, CancellationToken.None);
+                var settled = await costs.SettleUsageAsync(reservationId, settlement, persistenceToken);
+                if (settled.IsFailure)
+                {
+                    return Result<CallDetail>.Failure(settled.Error!);
+                }
             }
 
             return record;
-        }
+        }, persistenceToken);
 
-        if (reservationId != Guid.Empty)
+        if (result.IsFailure && !RequiresDurableSettlement(input, settlement) && reservationId != Guid.Empty)
         {
-            await costs.SettleUsageAsync(reservationId, settlement, cancellationToken);
+            await costs.ReleaseUsageAsync(reservationId, CancellationToken.None);
         }
 
-        return record;
+        return result;
     }
+
+    private static bool RequiresDurableSettlement(CallRecordInput input, UsageSettlement settlement) =>
+        input.Success || input.InputTokens > 0 || input.OutputTokens > 0 || input.CachedInputTokens > 0 ||
+        input.ReasoningTokens > 0 || settlement.Cost > 0;
 
     public Task<Result<StreamingUsage>> CompleteStreamingAsync(ModelInvocationOutcome outcome, StreamingUsage usage,
         bool completed, bool cancelled, bool timedOut = false, CancellationToken cancellationToken = default) =>
@@ -586,7 +646,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 false, usage, 0, code, category, failoverCount, retryCount,
                 cancelled: cancelled, timedOut: timedOut, cancellationToken: cancellationToken,
                 currency: target.Currency, exchangeRate: RateToBase(target, started), baseCurrency: currencies.DefaultCurrency),
-            reservationId, new UsageSettlement(1, 0, 0, 0, target.Currency), cancellationToken);
+            reservationId, new UsageSettlement(1, 0, 0, 0, target.Currency));
     }
 
     private CallRecordInput CallInput(ModelInvocationRequest request, ModelDefinition model, InvocationTarget target,
@@ -605,7 +665,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
             usage.FirstTokenLatencyMs, duration, retryCount, failoverCount, timedOut, cancelled,
             errorCode, category, request.WorkspaceId, request.AgentId, request.ResourceId, request.ResourceVersion,
             Hash(request.IdempotencyKey ?? string.Empty), exchangeRate, baseCurrency ?? currencies.DefaultCurrency,
-            cachedSavings);
+            cachedSavings, StartedAt: started);
     }
 
     private static ModelInvocationOutcome ErrorOutcome(ModelInvocationRequest request, string model, int status,

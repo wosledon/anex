@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to cover identity provider scope and default selection (2026-12-25).
 // Modified to test rollback when telemetry outbox publication fails (2026-12-25).
+// Modified to verify successful calls retain reservations when telemetry persistence fails (2026-12-29).
 // Modified to test transient supplier health recovery (2026-12-25).
 // Modified to cover configured personal-route cost selection and failover (2026-12-25).
 // Modified to cover streaming concurrency permit lifetime (2026-12-25).
@@ -236,6 +237,39 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.False(unitOfWork.Repository<UsageEvent>().Query().Any(item => item.EventId == eventId));
         Assert.False(unitOfWork.Repository<Anex.Domain.Configuration.OutboxEvent>().Query()
             .Any(item => item.EventType == "telemetry.batch-accepted"));
+    }
+
+    [Fact]
+    public async Task SuccessfulInvocationKeepsReservationWhenTelemetryPersistenceFails()
+    {
+        using var factory = new GatewayFactory { FailTelemetryOutbox = true };
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+
+        using var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        });
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var traceId = response.Headers.GetValues("X-Trace-Id").Single();
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        Assert.False(unitOfWork.Repository<CallRecord>().Query().Any(item => item.TraceId == traceId));
+        var reservation = Assert.Single(unitOfWork.Repository<Anex.Domain.Cost.UsageReservation>().Query()
+            .Where(item => item.Status == Anex.Domain.Cost.UsageReservation.ReservedStatus));
+        Assert.NotEqual(Guid.Empty, reservation.Id);
+        Assert.True(reservation.HasPendingSettlement);
+        Assert.False(string.IsNullOrWhiteSpace(reservation.PendingCallJson));
+        Assert.False(string.IsNullOrWhiteSpace(reservation.PendingSettlementJson));
+        var now = DateTimeOffset.UtcNow;
+        var budget = unitOfWork.Repository<Anex.Domain.Cost.Budget>().Query()
+            .Single(item => item.OrganizationId == reservation.OrganizationId && item.PeriodStart <= now &&
+                item.PeriodEnd > now);
+        Assert.True(budget.ReservedAmount > 0);
     }
 
     [Fact]

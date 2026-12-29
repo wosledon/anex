@@ -16,7 +16,7 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229072320_PreserveFractionalQuotaLimitsPostgres";
+    public override string LastMigrationId => "20261229073749_PersistPendingUsageSettlementPostgres";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -820,6 +820,12 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<Guid>("OrganizationId")
                     .HasColumnType("uuid");
+
+                b.Property<string>("PendingCallJson")
+                    .HasColumnType("jsonb");
+
+                b.Property<string>("PendingSettlementJson")
+                    .HasColumnType("jsonb");
 
                 b.Property<DateTimeOffset>("RateAt")
                     .HasColumnType("timestamp with time zone");
@@ -2797,6 +2803,9 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("ReasoningTokens")
                     .HasColumnType("bigint");
 
+                b.Property<Guid?>("ReservationId")
+                    .HasColumnType("uuid");
+
                 b.Property<string>("ResourceId")
                     .HasColumnType("text");
 
@@ -2848,6 +2857,8 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text");
 
                 b.HasKey("Id");
+
+                b.HasIndex("ReservationId");
 
                 b.HasIndex("TraceId");
 

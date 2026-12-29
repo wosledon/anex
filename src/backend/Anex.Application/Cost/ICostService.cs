@@ -11,7 +11,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to expose atomic usage reservations and settlement (2026-12-25).
+// Modified to expose durable pending settlement recovery (2026-12-29).
 
+using Anex.Application.Telemetry;
 using Anex.Contracts.Common;
 using Anex.Contracts.Cost;
 using Anex.Core.Primitives;
@@ -44,6 +46,8 @@ public interface ICostService
         string estimatedCurrency = "CNY");
     Task<Result<UsageReservationLease>> ReserveUsageAsync(string modelCode, long inputTokens, long outputTokens,
         decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default);
+    Task<Result> MarkUsageSettlementPendingAsync(Guid reservationId, CallRecordInput call, UsageSettlement settlement,
+        CancellationToken cancellationToken = default, DateTimeOffset? expiresAt = null);
     Task<Result> SettleUsageAsync(Guid reservationId, UsageSettlement settlement, CancellationToken cancellationToken = default);
     Task<Result> ReleaseUsageAsync(Guid reservationId, CancellationToken cancellationToken = default);
     Task<Result<int>> ReleaseExpiredReservationsAsync(CancellationToken cancellationToken = default);

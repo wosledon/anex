@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to commit telemetry batches and outbox events atomically (2026-12-25).
 // Modified to aggregate costs in the configured base currency with locked historical rates (2026-12-25).
+// Modified to persist reservation links for reliable expiry settlement (2026-12-29).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -361,10 +362,21 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
     public Task<Result<CallDetail>> RecordCallAsync(CallRecordInput input) =>
         ExecuteAsync(async () =>
         {
+            if (input.ReservationId is { } reservationId)
+            {
+                var existing = UnitOfWork.Repository<CallRecord>().Query()
+                    .FirstOrDefault(item => item.ReservationId == reservationId);
+                if (existing is not null)
+                {
+                    return ToCallDetail(existing, false);
+                }
+            }
+
             var call = new CallRecord(Guid.NewGuid(), input.TraceId, input.Protocol, input.ModelCode,
-                input.StatusCode, Clock.UtcNow.AddMilliseconds(-input.DurationMs), Clock.UtcNow);
+                input.StatusCode, input.StartedAt ?? Clock.UtcNow.AddMilliseconds(-input.DurationMs), Clock.UtcNow);
             call.SetIdentity(input.EmployeeId, input.WorkloadIdentityId, input.SessionId, input.OrganizationId);
             call.SetDevice(Permissions.Current.DeviceId);
+            call.SetReservation(input.ReservationId);
             call.SetRoute(input.SupplierId ?? Guid.Empty, input.SupplierName, input.UpstreamModelId, input.RouteDecisionJson);
             call.RecordUsage(input.InputTokens, input.OutputTokens, input.CachedInputTokens, input.ReasoningTokens,
                 input.EstimatedCost, input.Currency, input.SupplierReportedCost, input.ExchangeRate,

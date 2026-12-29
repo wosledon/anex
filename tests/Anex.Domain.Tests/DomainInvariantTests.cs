@@ -13,6 +13,7 @@
 // Modified to cover converted route selection and locked call cost fields (2026-12-25).
 // Modified to cover cached personal prices and reservation state transitions (2026-12-25).
 // Modified to cover fractional monetary and whole-number quota limits (2026-12-29).
+// Modified to cover pending reservation lease extension (2026-12-29).
 
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -330,6 +331,22 @@ public sealed class DomainInvariantTests
         settled.Settle(now.AddSeconds(1));
         settled.Release(now.AddSeconds(2));
         Assert.Equal(UsageReservation.SettledStatus, settled.Status);
+    }
+
+    [Fact]
+    public void PendingReservationLeaseOnlyExtendsForward()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var reservation = new UsageReservation(Guid.NewGuid(), Guid.NewGuid(), "trace", now, now.AddMinutes(5), now, "[]");
+        reservation.MarkPendingSettlement("{}", "{}");
+
+        reservation.Extend(now.AddMinutes(10));
+        reservation.Extend(now.AddMinutes(2));
+
+        Assert.Equal(now.AddMinutes(10), reservation.ExpiresAt);
+        Assert.True(reservation.HasPendingSettlement);
+        reservation.Settle(now.AddMinutes(11));
+        Assert.False(reservation.HasPendingSettlement);
     }
 
     [Fact]

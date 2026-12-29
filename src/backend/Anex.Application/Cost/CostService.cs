@@ -15,11 +15,15 @@
 // Modified to use explicit currencies for amount quotas and budgets (2026-12-25).
 // Modified to reserve quota and budget usage atomically and settle or release it (2026-12-25).
 // Modified to preserve fractional monetary quota limits (2026-12-29).
+// Modified to prevent budget currency changes while reservations are active (2026-12-29).
+// Modified to recover pending call records and settlements after persistence failures (2026-12-29).
 
 using System.Text.Json;
 using Anex.Application.Common;
+using Anex.Application.Telemetry;
 using Anex.Contracts.Common;
 using Anex.Contracts.Cost;
+using Anex.Contracts.Telemetry;
 using Anex.Core.Primitives;
 using Anex.Domain;
 using Anex.Domain.Cost;
@@ -41,7 +45,7 @@ namespace Anex.Application.Cost;
 
 public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
     IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
-    ICurrencyConverter converter)
+    ICurrencyConverter converter, ITelemetryService? telemetry = null)
     : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), ICostService
 {
     public Task<Result<CostSummary>> GetCostSummaryAsync(DateTimeOffset? from, DateTimeOffset? to, string? organizationId) =>
@@ -137,6 +141,12 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             Permissions.Current.RequireOrganization(budget.OrganizationId!.Value);
             var budgetCurrency = CurrencyConverter.Normalize(request.TotalBudget.Currency)
                 ?? throw new ApplicationException(400, "invalid-currency", "A three-letter ISO currency code is required.");
+            if (budget.ReservedAmount != 0 && !string.Equals(budget.Currency, budgetCurrency, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ApplicationException(409, "budget-currency-reserved",
+                    "The budget currency cannot be changed while usage reservations are active.");
+            }
+
             var convertedUsed = string.Equals(budget.Currency, budgetCurrency, StringComparison.OrdinalIgnoreCase)
                 ? (decimal?)null
                 : ConvertOrThrow(budget.UsedAmount, budget.Currency, budgetCurrency, Clock.UtcNow);
@@ -373,6 +383,27 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             return new UsageReservationLease(reservation.Id, true, expiresAt);
         }, cancellationToken);
 
+    public Task<Result> MarkUsageSettlementPendingAsync(Guid reservationId, CallRecordInput call,
+        UsageSettlement settlement, CancellationToken cancellationToken = default, DateTimeOffset? expiresAt = null) =>
+        ExecuteWithRetryAsync(async () =>
+        {
+            var reservation = UnitOfWork.Repository<UsageReservation>().Query()
+                .FirstOrDefault(item => item.Id == reservationId);
+            if (reservation is null || !reservation.IsReserved)
+            {
+                return;
+            }
+
+            reservation.MarkPendingSettlement(JsonSerializer.Serialize(call with { ReservationId = reservationId }),
+                JsonSerializer.Serialize(settlement));
+            if (expiresAt is { } extendedExpiry)
+            {
+                reservation.Extend(extendedExpiry);
+            }
+
+            await UnitOfWork.SaveChangesAsync(cancellationToken);
+        }, cancellationToken);
+
     public Task<Result> SettleUsageAsync(Guid reservationId, UsageSettlement settlement, CancellationToken cancellationToken = default) =>
         ExecuteWithRetryAsync(async () =>
         {
@@ -394,7 +425,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         {
             var reservation = UnitOfWork.Repository<UsageReservation>().Query()
                 .FirstOrDefault(item => item.Id == reservationId);
-            if (reservation is null || !reservation.IsReserved)
+            if (reservation is null || !reservation.IsReserved || reservation.HasPendingSettlement)
             {
                 return;
             }
@@ -611,8 +642,32 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             .Where(item => item.ExpiresAt <= now).ToArray();
         foreach (var reservation in expired)
         {
+            if (reservation.HasPendingSettlement)
+            {
+                if (telemetry is null)
+                {
+                    throw new ApplicationException(503, "settlement-recovery-unavailable",
+                        "Pending settlement recovery is not available.");
+                }
+
+                var pendingCall = JsonSerializer.Deserialize<CallRecordInput>(reservation.PendingCallJson!)
+                                  ?? throw new ApplicationException(409, "invalid-pending-call", "The pending call metadata is invalid.");
+                var pendingSettlement = JsonSerializer.Deserialize<UsageSettlement>(reservation.PendingSettlementJson!)
+                                        ?? throw new ApplicationException(409, "invalid-pending-settlement", "The pending settlement is invalid.");
+                var recorded = await telemetry.RecordCallAsync(pendingCall with { ReservationId = reservation.Id });
+                if (recorded.IsFailure)
+                {
+                    throw new ApplicationException(503, "settlement-recovery-failed",
+                        "The pending call could not be persisted; the reservation remains active.");
+                }
+
+                ApplySettlement(reservation, pendingSettlement);
+                reservation.Settle(now);
+                continue;
+            }
+
             var call = UnitOfWork.Repository<CallRecord>().Query()
-                .Where(item => item.TraceId == reservation.TraceId)
+                .Where(item => item.ReservationId == reservation.Id)
                 .OrderByDescending(item => item.StartedAt).FirstOrDefault();
             if (call is not null)
             {
@@ -627,7 +682,6 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             }
         }
 
-        await Task.CompletedTask;
         return expired.Length;
     }
 
