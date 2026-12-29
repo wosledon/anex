@@ -17,6 +17,7 @@
 // Modified to preserve verified device approval authentication context (2026-12-25).
 // Modified to resolve admin-managed identity providers from persistence (2026-12-25).
 // Modified to throttle last-activity writes during session validation (2026-12-29).
+// Modified to scope sign-in failure metrics and exclude non-login authentication failures (2026-12-29).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -89,7 +90,8 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
                 credential?.RecordFailure(Clock.UtcNow);
                 await UnitOfWork.SaveChangesAsync();
                 await AuditWriter.WriteAsync("auth.password.failure", "Identity", "local-password",
-                    "Failure", TraceContext.TraceId, category: "Authentication");
+                    "Failure", TraceContext.TraceId, category: "Authentication",
+                    organizationId: credential?.User?.OrganizationId);
                 throw new ApplicationException(401, "invalid-credentials", "The username or password is incorrect.");
             }
 
@@ -650,7 +652,10 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             }
 
             var sessions = query.ToArray();
-            var failedLogins = UnitOfWork.Repository<AuditLog>().Query().Count(a => a.Category == "Authentication" && a.Result == "Failure");
+            var organizationScope = context.OrganizationScope.Select(id => id.ToString()).ToHashSet();
+            var failedLogins = UnitOfWork.Repository<AuditLog>().Query().Count(a =>
+                a.Action == "auth.password.failure" && a.Result == "Failure" &&
+                (context.IsPlatformAdmin || (a.OrganizationId != null && organizationScope.Contains(a.OrganizationId))));
             return Task.FromResult(new DeviceSecurityMetrics(sessions.Sum(s => s.RefreshCount), sessions.Sum(s => s.ReplayCount),
                 sessions.Count(s => s.Status == EntityStatus.Disabled), failedLogins, sessions.Length > 0 ? 1m : 0m));
         }, Anex.Domain.Permissions.SessionRead);

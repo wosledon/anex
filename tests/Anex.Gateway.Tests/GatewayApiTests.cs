@@ -25,6 +25,7 @@
 
 // Modified for organization and user CRUD tests (2026-12-23).
 // Modified to cover multi-provider linking and local-password authentication (2026-12-24).
+// Modified to verify scoped sign-in failure metrics exclude other authentication failures (2026-12-29).
 // Modified to cover admin-managed identity provider configuration and discovery (2026-12-25).
 using System.Net;
 using System.Net.Http.Json;
@@ -205,6 +206,16 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         using var wrongPassword = await client.PostAsJsonAsync("/api/v1/auth/password",
             new PasswordLoginRequest("employee@anex.invalid", "incorrect-password"));
         Assert.Equal(HttpStatusCode.Unauthorized, wrongPassword.StatusCode);
+
+        await scope.ServiceProvider.GetRequiredService<IAuditWriter>().WriteAsync("auth.token.rotate", "Session",
+            Guid.NewGuid().ToString(), "Failure", "unrelated-auth-failure", category: "Authentication");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", admin.AccessToken);
+        var metrics = await client.GetFromJsonAsync<DeviceSecurityMetrics>("/api/v1/admin/devices/metrics",
+            ContractJson.DefaultOptions);
+        Assert.Equal(1, metrics!.FailedLoginCount);
+        var failure = unitOfWork.Repository<Anex.Domain.Security.AuditLog>().Query()
+            .Single(log => log.Action == "auth.password.failure");
+        Assert.Equal(employee.OrganizationId.ToString(), failure.OrganizationId);
     }
 
     [Fact]

@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to report clipboard failures and support insecure-context fallback (2026-12-29).
 
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -16,6 +17,7 @@ import { AppButton } from '../../components/ui/AppButton'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { tokens } from '../../theme/tokens'
 import { useI18n } from '../i18n'
+import { copyTextToClipboard } from '../clipboard'
 
 export function CodeBlock({ code, language = 'bash' }: { code: string; language?: string }) {
   const { showSnackbar } = useSnackbar()
@@ -39,8 +41,12 @@ export function CodeBlock({ code, language = 'bash' }: { code: string; language?
         variant="outlined"
         sx={{ position: 'absolute', right: 8, top: 8 }}
         onClick={() => {
-          void navigator.clipboard.writeText(code)
-          showSnackbar(t('Copied to clipboard.'))
+          void copyTextToClipboard(code).then((copied) => {
+            showSnackbar(
+              copied ? t('Copied to clipboard.') : t('Unable to copy. Select the text and copy it manually.'),
+              copied ? 'success' : 'error',
+            )
+          })
         }}
       >
         {t('Copy')}

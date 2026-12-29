@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to localize setup guidance and handle clipboard failures (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -26,6 +27,7 @@ import { Panel } from '../../shared/components/Panel'
 import { CodeBlock } from '../../shared/components/CodeBlock'
 import { AppButton } from '../../components/ui/AppButton'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import { copyTextToClipboard } from '../../shared/clipboard'
 
 export function HelpPage() {
   const { t } = useI18n()
@@ -156,19 +158,23 @@ export function HelpPage() {
                 >
                   <Typography variant="caption">{index + 1}</Typography>
                 </Box>
-                <Typography variant="body2">{step}</Typography>
+                <Typography variant="body2">{t(step)}</Typography>
               </Stack>
             ))}
           </Stack>
         </Panel>
         <Panel title={t('Commands and configuration')} bodySx={{ p: 2.5 }}>
-          <CodeBlock code={guide.code} />
+          <CodeBlock code={t(guide.code)} />
           <AppButton
             size="small"
             sx={{ mt: 2 }}
             onClick={() => {
-              void navigator.clipboard.writeText(guide.code)
-              showSnackbar(t('Setup instructions copied.'))
+              void copyTextToClipboard(t(guide.code)).then((copied) => {
+                showSnackbar(
+                  copied ? t('Setup instructions copied.') : t('Unable to copy. Select the text and copy it manually.'),
+                  copied ? 'success' : 'error',
+                )
+              })
             }}
           >
             {t('Copy instructions')}
@@ -188,11 +194,11 @@ export function HelpPage() {
               aria-controls={`faq-${question.replaceAll(' ', '-')}`}
               id={`faq-${question.replaceAll(' ', '-')}`}
             >
-              <Typography variant="h4">{question}</Typography>
+              <Typography variant="h4">{t(question)}</Typography>
             </AccordionSummary>
             <AccordionDetails>
               <Typography variant="body2" color="text.secondary">
-                {answer}
+                {t(answer)}
               </Typography>
             </AccordionDetails>
           </Accordion>
