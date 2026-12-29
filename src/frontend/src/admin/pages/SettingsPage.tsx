@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to expose admin-managed authentication providers (2026-12-25).
+// Modified to keep settings tabs reachable on narrow screens (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -148,6 +149,8 @@ export function SettingsPage() {
       <Tabs
         value={tab}
         onChange={(_event, value) => setTab(value)}
+        variant="scrollable"
+        allowScrollButtonsMobile
         aria-label={t('System settings sections')}
         sx={{ mb: 2.5 }}
       >

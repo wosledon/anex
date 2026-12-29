@@ -16,6 +16,7 @@
 // Modified for organization and user CRUD and dialog coverage (2026-12-23).
 // Modified to cover admin-managed identity providers (2026-12-25).
 // Modified to cover delayed observability settings loading (2026-12-29).
+// Modified to verify narrow-screen tab-group reachability (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -491,6 +492,43 @@ test('user management creates, edits, disables and deletes users', async ({ page
   await deleteDialog.getByRole('button', { name: 'Delete user' }).click()
   await expect(page.getByText('User deleted.').first()).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'Ada Byron' })).toHaveCount(0)
+})
+
+test('tab groups remain reachable at the narrow mobile breakpoint', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await loginAs(page, 'admin')
+  const cases = [
+    ['/admin/calls', 'Model usage'],
+    ['/admin/developer-portal', 'My workload calls'],
+    ['/admin/settings', 'Authentication providers'],
+  ] as const
+  for (const [path, name] of cases) {
+    await page.goto(path)
+    const tab = page.getByRole('tab', { name, exact: true })
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect
+      .poll(async () => {
+        const box = await tab.boundingBox()
+        return box ? box.x >= 0 && box.x + box.width <= 320 : false
+      })
+      .toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  }
+})
+
+test('mobile form fields and labels provide touch-sized targets', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await loginAs(page, 'admin')
+  await page.goto('/admin/settings')
+  const fieldHeight = await page.getByLabel('Internal gateway address').evaluate((element) =>
+    element.closest('.MuiInputBase-root')?.getBoundingClientRect().height ?? 0,
+  )
+  const switchHeight = await page.getByRole('checkbox', { name: 'Debug mode' }).evaluate((element) =>
+    element.closest('label')?.getBoundingClientRect().height ?? 0,
+  )
+  expect(fieldHeight).toBeGreaterThanOrEqual(44)
+  expect(switchHeight).toBeGreaterThanOrEqual(44)
 })
 
 test('edit dialogs are wide on desktop and fit mobile viewports', async ({ page }) => {

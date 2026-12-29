@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified to verify scoped realtime invalidation (2026-12-29).
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, waitFor } from '@testing-library/react'
@@ -92,7 +93,9 @@ describe('realtime query invalidation', () => {
   it('registers backend event names and invalidates scoped query keys', async () => {
     vi.stubEnv('VITE_API_MODE', 'live')
     vi.stubEnv('VITE_SIGNALR_URL', 'http://api.test/api/v1/realtime/dashboard')
-    const { invalidate } = renderRealtime()
+    const { client, invalidate } = renderRealtime()
+    const rangedOverviewKey = queryKeys.admin('overview', '7d')
+    client.setQueryData(rangedOverviewKey, {})
     await waitFor(() => expect(hub.connection.start).toHaveBeenCalled())
     expect(hub.builder.withUrl).toHaveBeenCalledWith('http://api.test/api/v1/realtime/dashboard', {
       withCredentials: true,
@@ -108,13 +111,22 @@ describe('realtime query invalidation', () => {
     token.value = 'access-token'
 
     hub.handlers.get('dashboardMetricsUpdated')?.()
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'overview'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'employee', 'overview'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['anex'] })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['anex', 'employee'] })
+    await waitFor(() => expect(client.getQueryState(rangedOverviewKey)?.isInvalidated).toBe(true))
     hub.handlers.get('alertTriggered')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'alerts'] })
     hub.handlers.get('routeUpdated')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'routing'] })
     hub.handlers.get('usageEventReceived')?.()
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'employee'] })
+    for (const resource of ['overview', 'usage', 'approval-events', 'costs', 'quotas', 'workspace']) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.employee(resource) })
+    }
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.employee('devices') })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.employee('suppliers') })
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: queryKeys.employee('api-keys') })
     hub.handlers.get('configReleaseCompleted')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'config-releases'] })
     hub.handlers.get('sessionRevoked')?.()

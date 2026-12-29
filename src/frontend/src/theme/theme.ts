@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to keep interactive targets touch-sized on narrow screens (2026-12-29).
+// Modified to extend touch sizing to form fields and labeled controls (2026-12-29).
 
 import { createTheme } from '@mui/material/styles'
 import { tokens } from './tokens'
@@ -244,6 +245,7 @@ const theme = createTheme({
           '& .MuiOutlinedInput-root': {
             borderRadius: tokens.radius.small + 2,
             backgroundColor: tokens.color.groundSoft,
+            '@media (max-width: 899.95px)': { minHeight: tokens.buttonHeightLarge },
             '& fieldset': { borderColor: tokens.color.line },
             '&:hover fieldset': { borderColor: tokens.color.lineStrong },
             '&.Mui-focused fieldset': {
@@ -272,8 +274,19 @@ const theme = createTheme({
           height: tokens.controlHeight,
           minHeight: tokens.controlHeight,
           borderRadius: tokens.radius.small + 2,
+          '@media (max-width: 899.95px)': {
+            height: tokens.buttonHeightLarge,
+            minHeight: tokens.buttonHeightLarge,
+          },
         },
         icon: { color: tokens.color.inkMuted },
+      },
+    },
+    MuiFormControlLabel: {
+      styleOverrides: {
+        root: {
+          '@media (max-width: 899.95px)': { minHeight: tokens.buttonHeightLarge },
+        },
       },
     },
     MuiSwitch: {

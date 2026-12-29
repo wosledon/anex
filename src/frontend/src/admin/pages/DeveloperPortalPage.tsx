@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to keep developer tabs reachable on narrow screens (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -105,6 +106,8 @@ export function DeveloperPortalPage() {
       <Tabs
         value={tab}
         onChange={(_event, value) => setTab(value)}
+        variant="scrollable"
+        allowScrollButtonsMobile
         aria-label={t('Developer portal sections')}
         sx={{ mb: 2.5 }}
       >
