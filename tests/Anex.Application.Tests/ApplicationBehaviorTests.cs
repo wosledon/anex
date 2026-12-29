@@ -17,6 +17,7 @@
 // Modified to cover usage reservation settlement, release, and expiry recovery (2026-12-25).
 // Modified to cover personal supplier updates preserving offer identity and stopping routes (2026-12-25).
 // Modified to cover admin identity provider management (2026-12-25).
+// Modified to cover fractional monetary quota limits (2026-12-29).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -367,6 +368,34 @@ public sealed class ApplicationBehaviorTests
         Assert.Equal("quota-exceeded", amount.Value.Reason);
         var custom = await costs.CheckUsageAsync("model", 1, 1, 0m);
         Assert.False(custom.Value.Allowed);
+    }
+
+    [Fact]
+    public async Task AmountQuotaPreservesFractionalLimits()
+    {
+        var fixture = new Fixture();
+        var organizationId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        fixture.Permissions.Current = new PermissionContext(employeeId, organizationId, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.QuotaManage, Anex.Domain.Permissions.ModelInvoke], [organizationId]);
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+
+        var created = await service.CreateQuotaAsync(new Anex.Contracts.Cost.CreateQuotaRequest("fractional", "employee", employeeId.ToString(),
+            organizationId.ToString(), Anex.Contracts.Cost.QuotaDimension.Money, 0.75m, "CNY",
+            Anex.Contracts.Cost.QuotaPeriod.Daily, null, null, Anex.Contracts.Cost.OverQuotaPolicy.Deny));
+
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        Assert.Equal(0.75m, created.Value.Limit);
+        var storedQuota = fixture.UnitOfWork.Repository<Quota>().Query().Single();
+        Assert.Equal(0.75m, storedQuota.Limit);
+        var withinLimit = await service.CheckUsageAsync("model", 1, 1, 0.5m);
+        Assert.True(withinLimit.Value.Allowed);
+        var exceeded = await service.CheckUsageAsync("model", 1, 1, 0.8m);
+        Assert.Equal("quota-exceeded", exceeded.Value.Reason);
+        Assert.False(exceeded.Value.Allowed);
     }
 
     [Fact]

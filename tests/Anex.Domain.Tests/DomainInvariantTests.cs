@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to cover converted route selection and locked call cost fields (2026-12-25).
 // Modified to cover cached personal prices and reservation state transitions (2026-12-25).
+// Modified to cover fractional monetary and whole-number quota limits (2026-12-29).
 
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -165,6 +166,18 @@ public sealed class DomainInvariantTests
         Assert.False(quota.CanProceed(10, 1));
         quota.ConfigureRates(0, 0, 0, 0, OverQuotaPolicy.NotifyAndAllow, true);
         Assert.True(quota.CanProceed(10, 1));
+    }
+
+    [Fact]
+    public void AmountQuotasAllowFractionsWhileCountQuotasRequireWholeNumbers()
+    {
+        var amount = new Quota(Guid.NewGuid(), "amount", QuotaDimension.Amount, QuotaPeriod.Day, 0.75m,
+            null, null, null, null, "CNY");
+        Assert.Equal(0.75m, amount.Limit);
+        Assert.False(amount.CanProceed(0.5m, 0.3m));
+
+        Assert.Throws<ArgumentException>(() => new Quota(Guid.NewGuid(), "requests", QuotaDimension.Requests,
+            QuotaPeriod.Day, 1.5m, null, null, null, null));
     }
 
     [Fact]

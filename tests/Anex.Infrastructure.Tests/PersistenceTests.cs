@@ -13,6 +13,7 @@
 // Modified to verify supplier-scoped model codes (2026-12-22).
 // Modified to verify multi-currency costing migration columns and backfills (2026-12-25).
 // Modified to verify usage reservation schema and budget concurrency migrations (2026-12-25).
+// Modified to verify fractional monetary quota persistence and migrations (2026-12-29).
 
 using Anex.Application.Common;
 using Anex.Application.Cost;
@@ -151,6 +152,36 @@ public sealed class PersistenceTests
     }
 
     [Fact]
+    public async Task SqliteMigrationRoundTripsFractionalAmountQuotaLimits()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.GetService<IMigrator>().MigrateAsync("20261225072706_AddIdentityProviderManagementSqlite");
+            var existing = new Quota(Guid.NewGuid(), "existing", QuotaDimension.Amount, QuotaPeriod.Day, 10m,
+                null, null, null, null, "CNY");
+            context.Quotas.Add(existing);
+            await context.SaveChangesAsync();
+
+            await context.Database.MigrateAsync();
+            var fractional = new Quota(Guid.NewGuid(), "fractional", QuotaDimension.Amount, QuotaPeriod.Day, 0.75m,
+                null, null, null, null, "CNY");
+            context.Quotas.Add(fractional);
+            await context.SaveChangesAsync();
+
+            context.ChangeTracker.Clear();
+            Assert.Equal(10m, (await context.Quotas.SingleAsync(item => item.Id == existing.Id)).Limit);
+            Assert.Equal(0.75m, (await context.Quotas.SingleAsync(item => item.Id == fractional.Id)).Limit);
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
     public async Task TimestampsDecimalsAndDomainOutboxRoundTrip()
     {
         var path = NewDatabasePath();
@@ -253,6 +284,7 @@ public sealed class PersistenceTests
         Assert.Contains("UPDATE \"Quotas\" SET \"Currency\"", script);
         Assert.Contains("CREATE TABLE \"UsageReservations\"", script);
         Assert.Contains("ReservedAmount", script);
+        Assert.Contains("ALTER TABLE \"Quotas\" ALTER COLUMN \"Limit\" TYPE numeric", script);
         Assert.Contains("TR_Budgets_RowVersion", script);
     }
 

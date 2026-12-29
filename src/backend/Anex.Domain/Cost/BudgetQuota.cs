@@ -13,6 +13,7 @@
 // Modified to retain converted budget usage when the budget currency changes (2026-12-25).
 // Modified to carry an explicit currency for amount quotas (2026-12-25).
 // Modified to support atomic budget reservations with optimistic concurrency (2026-12-25).
+// Modified to preserve fractional monetary quota limits (2026-12-29).
 
 using Anex.Domain.Catalog;
 
@@ -115,13 +116,13 @@ public sealed class Budget : AggregateRoot
 
 public sealed class Quota : AggregateRoot
 {
-    public Quota(Guid id, string name, QuotaDimension dimension, QuotaPeriod period, long limit,
+    public Quota(Guid id, string name, QuotaDimension dimension, QuotaPeriod period, decimal limit,
         Guid? organizationId, Guid? employeeId, Guid? workloadIdentityId, Guid? modelId, string? currency = null) : base(id)
     {
         Name = name;
         Dimension = dimension;
         Period = period;
-        Limit = limit < 0 ? throw new ArgumentOutOfRangeException(nameof(limit)) : limit;
+        Limit = ValidateLimit(dimension, limit);
         OrganizationId = organizationId;
         EmployeeId = employeeId;
         WorkloadIdentityId = workloadIdentityId;
@@ -141,7 +142,7 @@ public sealed class Quota : AggregateRoot
     public string Name { get; private set; } = string.Empty;
     public QuotaDimension Dimension { get; private set; }
     public QuotaPeriod Period { get; private set; }
-    public long Limit { get; private set; }
+    public decimal Limit { get; private set; }
     public Guid? OrganizationId { get; private set; }
     public Guid? EmployeeId { get; private set; }
     public Guid? WorkloadIdentityId { get; private set; }
@@ -173,11 +174,11 @@ public sealed class Quota : AggregateRoot
         CustomPeriodEnd = end;
     }
 
-    public void UpdateDefinition(string name, long limit, QuotaPeriod period, OverQuotaPolicy policy,
+    public void UpdateDefinition(string name, decimal limit, QuotaPeriod period, OverQuotaPolicy policy,
         bool notifyAndAllowExplicitlyConfigured)
     {
         Name = name;
-        Limit = limit < 0 ? throw new ArgumentOutOfRangeException(nameof(limit)) : limit;
+        Limit = ValidateLimit(Dimension, limit);
         Period = period;
         OverQuotaPolicy = policy;
         NotifyAndAllowExplicitlyConfigured = notifyAndAllowExplicitlyConfigured;
@@ -194,12 +195,27 @@ public sealed class Quota : AggregateRoot
         NotifyAndAllowExplicitlyConfigured = notifyAndAllowExplicitlyConfigured;
     }
 
-    public bool IsExceeded(long used, long additional = 0) =>
+    public bool IsExceeded(decimal used, decimal additional = 0) =>
         Limit > 0 && used + additional > Limit;
 
-    public bool CanProceed(long used, long additional) =>
+    public bool CanProceed(decimal used, decimal additional) =>
         !IsExceeded(used, additional) ||
         (OverQuotaPolicy == OverQuotaPolicy.NotifyAndAllow && NotifyAndAllowExplicitlyConfigured);
+
+    private static decimal ValidateLimit(QuotaDimension dimension, decimal limit)
+    {
+        if (limit < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit));
+        }
+
+        if (dimension != QuotaDimension.Amount && limit != decimal.Truncate(limit))
+        {
+            throw new ArgumentException("Request and token quotas must use whole-number limits.", nameof(limit));
+        }
+
+        return limit;
+    }
 }
 
 public sealed class QuotaUsage

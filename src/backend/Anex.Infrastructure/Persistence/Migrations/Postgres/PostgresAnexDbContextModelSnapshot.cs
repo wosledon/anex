@@ -16,7 +16,7 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225072710_AddIdentityProviderManagementPostgres";
+    public override string LastMigrationId => "20261229072320_PreserveFractionalQuotaLimitsPostgres";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -673,8 +673,8 @@ partial class PostgresAnexDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid?>("EmployeeId")
                     .HasColumnType("uuid");
 
-                b.Property<long>("Limit")
-                    .HasColumnType("bigint");
+                b.Property<decimal>("Limit")
+                    .HasColumnType("numeric");
 
                 b.Property<Guid?>("ModelId")
                     .HasColumnType("uuid");

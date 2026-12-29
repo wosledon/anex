@@ -14,6 +14,7 @@
 // Modified to convert costs into the configured base currency with locked historical rates (2026-12-25).
 // Modified to use explicit currencies for amount quotas and budgets (2026-12-25).
 // Modified to reserve quota and budget usage atomically and settle or release it (2026-12-25).
+// Modified to preserve fractional monetary quota limits (2026-12-29).
 
 using System.Text.Json;
 using Anex.Application.Common;
@@ -177,7 +178,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
                   ?? throw new ApplicationException(400, "invalid-currency", "A three-letter ISO currency code is required.")
                 : null;
             var quota = new Quota(Guid.NewGuid(), request.Name, dimension,
-                DtoMapping.ToDomain(request.Period), (long)request.Limit, organizationId,
+                DtoMapping.ToDomain(request.Period), request.Limit, organizationId,
                 request.SubjectType.Equals("employee", StringComparison.OrdinalIgnoreCase) ? subjectId : null,
                 request.SubjectType.Equals("workload", StringComparison.OrdinalIgnoreCase) ? subjectId : null,
                 request.SubjectType.Equals("model", StringComparison.OrdinalIgnoreCase) ? subjectId : null,
@@ -202,7 +203,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
 
             var used = UsageFor(quota);
             quota.SetCustomPeriod(request.CustomPeriodStart, request.CustomPeriodEnd);
-            quota.UpdateDefinition(request.Name, (long)request.Limit, DtoMapping.ToDomain(request.Period),
+            quota.UpdateDefinition(request.Name, request.Limit, DtoMapping.ToDomain(request.Period),
                 DtoMapping.ToDomain(request.OverQuotaPolicy),
                 request.OverQuotaPolicy == Contracts.Cost.OverQuotaPolicy.NotifyThenAllow);
             await UnitOfWork.SaveChangesAsync();
@@ -539,7 +540,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         quotaQuery = context.WorkloadIdentityId is { } workloadId
             ? quotaQuery.Where(q => q.WorkloadIdentityId == workloadId || q.OrganizationId == organizationId || q.ModelId == model.Id)
             : quotaQuery.Where(q => q.EmployeeId == context.SubjectId || q.OrganizationId == organizationId || q.ModelId == model.Id);
-        foreach (var quota in quotaQuery.Where(q => q.Limit > 0).ToArray())
+        foreach (var quota in quotaQuery.ToArray().Where(q => q.Limit > 0))
         {
             decimal required = quota.Dimension switch
             {
