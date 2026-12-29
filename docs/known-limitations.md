@@ -72,8 +72,8 @@ Gateway 已实现：
 
 ### 前端加载与响应式
 
-- 管理端和员工端已按路由懒加载，图表、DataGrid 等页面依赖不再全部进入登录首屏；当前生产构建仍有约 804 KB 的主 JavaScript chunk（约 250 KB gzip）和约 365 KB 的 DataGrid chunk，Vite 会保留 chunk-size 提示，需通过实际页面性能分析继续拆分。
-- 已用 Chromium 检查 320、390、768 和 1440 宽度的关键页面、移动抽屉、弹窗和键盘跳转；这不是所有浏览器、真实低端设备或辅助技术的完整认证。
+- 管理端和员工端已按路由懒加载，图表、DataGrid 等页面依赖不再全部进入登录首屏；当前主入口约 134 KB，React vendor 约 257 KB，DataGrid 约 365 KB，初始 JavaScript 总量约 0.81 MB，已不再出现 chunk-size 告警，仍需通过实际页面性能分析继续优化。
+- 已用 Chromium 检查 320、390、768 和 1440 宽度的关键页面、移动抽屉、弹窗、键盘跳转、窄屏标签和表单触控尺寸；这不是所有浏览器、真实低端设备或辅助技术的完整认证。
 
 ## 3. 安全与数据限制
 
@@ -115,8 +115,8 @@ Gateway 已实现：
 2026-12-29 交互与可靠性优化快照：
 
 - .NET 警告即错误构建、格式检查和 236 个测试通过。
-- 前端 lint、typecheck、172 个 Vitest 测试和生产构建通过；36 个 Chromium Playwright 测试通过，包含遥测设置延迟加载回归。
-- 生产构建仍保留上述主包和 DataGrid chunk-size 提示，未通过提高告警阈值隐藏。
+- 前端 lint、typecheck、173 个 Vitest 测试和生产构建通过；38 个 Chromium Playwright 测试通过，包含遥测设置延迟加载、窄屏标签和触控目标回归。
+- 该轮记录的 chunk-size 提示已通过 React vendor 拆分消除，未通过提高告警阈值隐藏。
 
 Playwright 当前配置启动前端开发服务器，并使用受控 mock/fixture 数据。真实 IdP、Gateway、数据库或上游模型的端到端路径仍应由部署环境补充验证。安全扫描不替代人工威胁建模、渗透测试或企业合规审计。
 

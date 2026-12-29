@@ -10,6 +10,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified to invalidate only query families affected by each realtime event (2026-12-29).
 
 import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -21,14 +22,21 @@ import { getAccessToken, refreshAccessToken } from './api/client'
 type RealtimeContextValue = { connected: boolean; simulated: boolean }
 const RealtimeContext = createContext<RealtimeContextValue>({ connected: false, simulated: false })
 
-const topicKeys: Record<string, QueryKey> = {
-  metrics: ['anex'],
-  alerts: ['anex', 'admin', 'alerts'],
-  routing: ['anex', 'admin', 'routing'],
-  usage: ['anex', 'employee'],
-  config: ['anex', 'admin', 'config-releases'],
-  session: queryKeys.session,
-  personalRoutes: queryKeys.employee('routes'),
+const topicKeys: Record<string, QueryKey[]> = {
+  metrics: [['anex', 'admin', 'overview'], ['anex', 'employee', 'overview']],
+  alerts: [['anex', 'admin', 'alerts']],
+  routing: [['anex', 'admin', 'routing']],
+  usage: [
+    queryKeys.employee('overview'),
+    queryKeys.employee('usage'),
+    queryKeys.employee('approval-events'),
+    queryKeys.employee('costs'),
+    queryKeys.employee('quotas'),
+    queryKeys.employee('workspace'),
+  ],
+  config: [['anex', 'admin', 'config-releases']],
+  session: [queryKeys.session],
+  personalRoutes: [queryKeys.employee('routes')],
 }
 
 export function RealtimeProvider({ children }: { children: ReactNode }) {
@@ -54,8 +62,10 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       .build()
     connectionRef.current = connection
     const invalidate = (topic: string) => {
-      const key = topicKeys[topic]
-      if (key) void queryClient.invalidateQueries({ queryKey: key })
+      const keys = topicKeys[topic]
+      if (keys) {
+        for (const key of keys) void queryClient.invalidateQueries({ queryKey: key })
+      }
     }
     connection.on('dashboardMetricsUpdated', () => invalidate('metrics'))
     connection.on('alertTriggered', () => invalidate('alerts'))

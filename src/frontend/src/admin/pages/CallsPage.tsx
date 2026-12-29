@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to keep analysis tabs reachable on narrow screens (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -170,7 +171,13 @@ export function CallsPage() {
         ]}
       />
       <Box sx={{ mt: 2.5, mb: 2 }}>
-        <Tabs value={tab} onChange={(_event, value) => setTab(value)} aria-label={t('Call analysis views')}>
+        <Tabs
+          value={tab}
+          onChange={(_event, value) => setTab(value)}
+          variant="scrollable"
+          allowScrollButtonsMobile
+          aria-label={t('Call analysis views')}
+        >
           <Tab label={t('Request details')} value="details" />
           <Tab label={t('Failure analysis')} value="failures" />
           <Tab label={t('Slow requests')} value="slow" />

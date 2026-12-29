@@ -13,8 +13,9 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to keep parent and child navigation items at equal width (2026-12-23).
 // Modified to synchronize navigation state and improve mobile keyboard access (2026-12-29).
+// Modified to keep the browser document title aligned with the active route (2026-12-29).
 
-import { Suspense, useId, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import AppBar from '@mui/material/AppBar'
 import Box from '@mui/material/Box'
@@ -319,6 +320,13 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
   const current = findNavigationItem(navigation, location.pathname)
   const root = variant === 'admin' ? '/admin' : '/employee'
   const home = user?.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin'
+
+  useEffect(() => {
+    document.title = `${t(current?.label ?? (variant === 'admin' ? 'Administration' : 'My workspace'))} · Anex`
+    return () => {
+      document.title = 'Anex · Enterprise AI gateway'
+    }
+  }, [current?.label, t, variant])
 
   return (
     <Box

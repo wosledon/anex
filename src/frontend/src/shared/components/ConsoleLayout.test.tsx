@@ -71,6 +71,15 @@ describe('ConsoleLayout navigation', () => {
     expect(document.getElementById(parent.getAttribute('aria-controls')!)).toBeInTheDocument()
   })
 
+  it('updates the document title with the active route', async () => {
+    renderLayout()
+    await waitFor(() => expect(document.title).toBe('Overview · Anex'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to users' }))
+
+    await waitFor(() => expect(document.title).toBe('Users · Anex'))
+  })
+
   it('exposes and closes the mobile navigation drawer', async () => {
     renderLayout()
     const openButton = screen.getByLabelText('Open navigation')
