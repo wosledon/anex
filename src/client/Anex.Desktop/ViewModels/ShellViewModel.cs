@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to roll back a newly started connector when ZCode configuration fails (2026-12-29).
 
 using Anex.Client.Core.Api;
 using Anex.Client.Core.Authentication;
@@ -192,15 +193,33 @@ public sealed partial class ShellViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ConfigureZCodeAsync() => await RunAsync(async () =>
     {
-        if (!_connector.Status.IsRunning)
+        var startedConnector = false;
+        var configurationCompleted = false;
+        try
         {
-            await _connector.StartAsync();
-        }
+            if (!_connector.Status.IsRunning)
+            {
+                await _connector.StartAsync();
+                startedConnector = true;
+            }
 
-        var result = await _clientConfiguration.ConfigureZCodeAsync(SelectedModel);
-        ConfigurationInstructions = result.Instructions;
-        await RefreshStatusAsync();
-        _notifications.Show("ZCode", "ZCode now uses the Anex loopback connector.", DesktopNotificationLevel.Information);
+            var result = await _clientConfiguration.ConfigureZCodeAsync(SelectedModel);
+            configurationCompleted = true;
+            ConfigurationInstructions = result.Instructions;
+            await RefreshStatusAsync();
+            _notifications.Show("ZCode", "ZCode now uses the Anex loopback connector.", DesktopNotificationLevel.Information);
+        }
+        catch
+        {
+            if (startedConnector && !configurationCompleted)
+            {
+                await _connector.StopAsync();
+                IsConnectorRunning = _connector.Status.IsRunning;
+                ConnectorAddress = _connector.Status.Address?.ToString() ?? "Stopped";
+            }
+
+            throw;
+        }
     });
 
     [RelayCommand]
