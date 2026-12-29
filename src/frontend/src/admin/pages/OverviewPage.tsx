@@ -11,6 +11,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to center the upstream distribution chart and balance its panel layout (2026-12-23).
+// Modified to use singular service-health copy for a single unhealthy service (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -211,7 +212,13 @@ export function OverviewPage() {
   const serviceHealthPanel = (
     <Panel
       title={t('Service health')}
-      description={unhealthyServices ? t('{count} services need attention', { count: unhealthyServices }) : t('All healthy')}
+      description={
+        unhealthyServices === 1
+          ? t('{count} service needs attention', { count: unhealthyServices })
+          : unhealthyServices
+            ? t('{count} services need attention', { count: unhealthyServices })
+            : t('All healthy')
+      }
       sx={{ height: '100%' }}
       actions={<AppButton component={Link} to="/admin/diagnostics" size="small" endIcon={<ArrowOutwardIcon />}>{t('Open diagnostics')}</AppButton>}
     >

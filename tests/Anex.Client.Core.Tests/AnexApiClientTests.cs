@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover current-session resolution through the device-list API (2026-12-29).
 
 using System.Net;
 using Anex.Client.Core.Api;
@@ -43,6 +44,41 @@ public sealed class AnexApiClientTests
         Assert.Equal(new[] { "expired-token", "fresh-token" }, authorization);
         Assert.Equal(1, tokens.InvalidateCount);
         Assert.True(result is not null);
+    }
+
+    [Fact]
+    public async Task CurrentSessionIsResolvedFromTheDeviceListEndpoint()
+    {
+        var tokens = new FakeTokenService();
+        string? requestedPath = null;
+        using var handler = new StubHttpMessageHandler
+        {
+            Handler = (request, _) =>
+            {
+                requestedPath = request.RequestUri!.PathAndQuery;
+                return Task.FromResult(TestUtilities.Json(HttpStatusCode.OK, new
+                {
+                    items = new[]
+                    {
+                        new
+                        {
+                            device = new { id = "device-1" },
+                            session = new { id = "session-current", isCurrent = true }
+                        }
+                    },
+                    page = 1,
+                    pageSize = 100,
+                    totalCount = 1
+                }));
+            }
+        };
+        using var httpClient = new HttpClient(handler);
+        var client = new AnexApiClient(httpClient, TestUtilities.Options(), tokens);
+
+        var current = await client.GetCurrentSessionAsync();
+
+        Assert.Equal("session-current", current!.Session.Id);
+        Assert.Equal("/api/v1/me/devices?page=1&pageSize=100", requestedPath);
     }
 
     [Fact]

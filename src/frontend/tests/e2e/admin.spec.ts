@@ -15,6 +15,7 @@
 // Modified to verify configured-only catalog entries (2026-12-23).
 // Modified for organization and user CRUD and dialog coverage (2026-12-23).
 // Modified to cover admin-managed identity providers (2026-12-25).
+// Modified to cover delayed observability settings loading (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -322,6 +323,30 @@ test('diagnostics persist the external telemetry selection', async ({ page }) =>
   await page.getByLabel('OTLP endpoint').fill('https://collector.example:4317')
   await page.getByRole('button', { name: 'Save telemetry settings' }).click()
   await expect(page.getByText('Observability settings saved.')).toBeVisible()
+})
+
+test('diagnostics waits for settings before enabling telemetry edits', async ({ page }) => {
+  await loginAs(page, 'admin')
+  let releaseSettings!: () => void
+  const settingsGate = new Promise<void>((resolve) => {
+    releaseSettings = resolve
+  })
+  await page.route('**/api/v1/admin/settings', async (route) => {
+    await settingsGate
+    await route.fallback()
+  })
+  try {
+    await page.goto('/admin/diagnostics')
+    const telemetry = page.getByRole('checkbox', { name: 'Enable external OpenTelemetry export' })
+    await expect(telemetry).toBeDisabled()
+    await expect(page.getByLabel('OTLP endpoint')).toBeDisabled()
+    releaseSettings()
+    await expect(telemetry).toBeEnabled()
+    await telemetry.check()
+    await expect(page.getByLabel('OTLP endpoint')).toBeEnabled()
+  } finally {
+    releaseSettings()
+  }
 })
 
 test('developer portal tester follows the selected native protocol', async ({ page }) => {

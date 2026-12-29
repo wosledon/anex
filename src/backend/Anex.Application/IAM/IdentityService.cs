@@ -14,6 +14,7 @@
 
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to apply and scope organization sync conflict decisions (2026-12-25).
+// Modified to scope conflict lists and replace persisted role permissions (2026-12-29).
 using System.Text;
 using Anex.Application.Common;
 using Anex.Contracts.Common;
@@ -315,7 +316,11 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
         ExecuteAsync(() =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.OrganizationRead);
-            return PageAsync(UnitOfWork.Repository<SyncConflictEntity>().Query().OrderByDescending(c => c.Id).ToArray()
+            var visibleOrganizationIds = VisibleOrganizationIdsAsync().GetAwaiter().GetResult()
+                .Select(id => id.ToString()).ToArray();
+            return PageAsync(UnitOfWork.Repository<SyncConflictEntity>().Query()
+                .Where(c => Permissions.Current.IsPlatformAdmin || visibleOrganizationIds.Contains(c.EntityId))
+                .OrderByDescending(c => c.Id).ToArray()
                 .Select(c => new Anex.Contracts.Identity.OrganizationSyncConflict(c.Id.ToString(), c.EntityType, c.EntityId, c.SourceValue,
                     c.LocalValue, Enum.Parse<OrganizationConflictResolution>(c.Resolution), c.ResolvedAt)).AsQueryable(), page, pageSize);
         }, Anex.Domain.Permissions.OrganizationRead);
@@ -579,18 +584,24 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
     public Task<Result<RoleSummary>> CreateRoleAsync(CreateRoleRequest request) =>
         ExecuteAsync(async () =>
         {
+            if (string.IsNullOrWhiteSpace(request.Name))
+            {
+                throw new ApplicationException(400, "role-name-required", "The role name is required.");
+            }
+
+            var roleName = request.Name.Trim();
             if (request.Permissions.Any(permission => !Anex.Domain.Permissions.All.Contains(permission)))
             {
                 throw new ApplicationException(400, "invalid-permission", "The role contains an unknown permission.");
             }
 
-            if (!Permissions.Current.IsPlatformAdmin && request.Name.Equals("PlatformAdmin", StringComparison.OrdinalIgnoreCase))
+            if (!Permissions.Current.IsPlatformAdmin && roleName.Equals("PlatformAdmin", StringComparison.OrdinalIgnoreCase))
             {
                 throw new ApplicationException(403, "platform-admin-reserved", "Only platform administrators can create the PlatformAdmin role.");
             }
 
             EnsureDelegablePermissions(request.Permissions, false);
-            var role = new Role(Guid.NewGuid(), request.Name, request.Description ?? string.Empty, false);
+            var role = new Role(Guid.NewGuid(), roleName, request.Description ?? string.Empty, false);
             foreach (var permission in request.Permissions.Distinct())
             {
                 role.Permissions.Add(new RolePermission { RoleId = role.Id, Permission = permission });
@@ -605,10 +616,20 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
     public Task<Result<RoleSummary>> UpdateRoleAsync(string id, UpdateRoleRequest request) =>
         ExecuteAsync(async () =>
         {
-            var role = await UnitOfWork.Repository<Role>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            var role = UnitOfWork.Repository<Role>().Query(r => r.Permissions)
+                .SingleOrDefault(r => r.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             if (role.IsSystem)
             {
                 throw new ApplicationException(409, "system-role", "Built-in roles cannot be modified.");
+            }
+            if (string.IsNullOrWhiteSpace(request.Name))
+            {
+                throw new ApplicationException(400, "role-name-required", "The role name is required.");
+            }
+            var roleName = request.Name.Trim();
+            if (!Permissions.Current.IsPlatformAdmin && roleName.Equals("PlatformAdmin", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ApplicationException(403, "platform-admin-reserved", "Only platform administrators can use the PlatformAdmin role name.");
             }
 
             if (request.Permissions.Any(permission => !Anex.Domain.Permissions.All.Contains(permission)))
@@ -617,6 +638,7 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             }
 
             EnsureDelegablePermissions(request.Permissions, false);
+            role.Update(roleName, request.Description ?? string.Empty);
             role.Permissions.Clear();
             foreach (var permission in request.Permissions.Distinct())
             {
@@ -624,8 +646,8 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             }
 
             await UnitOfWork.SaveChangesAsync();
-            await AuditAsync("role.update", "Role", id, Serialize(request.Permissions));
-            return new RoleSummary(role.Id.ToString(), role.Name, request.Description ?? string.Empty, false, request.Permissions);
+            await AuditAsync("role.update", "Role", id, Serialize(new { request.Name, request.Description, request.Permissions }));
+            return new RoleSummary(role.Id.ToString(), role.Name, role.Description, false, request.Permissions);
         }, Anex.Domain.Permissions.PermissionManage);
 
     public Task<Result<PermissionSetResponse>> GetMyPermissionsAsync() =>

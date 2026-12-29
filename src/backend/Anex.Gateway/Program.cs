@@ -13,11 +13,13 @@
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to register the external identity provider client (2026-12-24).
+// Modified to partition authentication and model rate limits by caller (2026-12-29).
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using System.Threading.RateLimiting;
 using Anex.Application.Common;
 using Anex.Application.Iam;
 using Anex.Contracts.Common;
@@ -200,17 +202,27 @@ builder.Services.AddRateLimiter(options =>
             "The request rate limit was exceeded.", httpContext.Request.Path, "rate_limit_exceeded");
         await httpContext.Response.WriteAsync(JsonSerializer.Serialize(problem, ContractJson.DefaultOptions), cancellationToken);
     };
-    options.AddFixedWindowLimiter("auth", limiter =>
+    options.AddPolicy("auth", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            $"{context.Connection.RemoteIpAddress}:{context.Request.Path}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+    options.AddPolicy("model", context =>
     {
-        limiter.PermitLimit = 60;
-        limiter.Window = TimeSpan.FromMinutes(1);
-        limiter.QueueLimit = 0;
-    });
-    options.AddFixedWindowLimiter("model", limiter =>
-    {
-        limiter.PermitLimit = 120;
-        limiter.Window = TimeSpan.FromMinutes(1);
-        limiter.QueueLimit = 0;
+        var identity = context.User.FindFirst("workload_id")?.Value ?? context.User.FindFirst("sub")?.Value;
+        var partitionKey = string.IsNullOrWhiteSpace(identity)
+            ? $"ip:{context.Connection.RemoteIpAddress}"
+            : $"identity:{identity}";
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 120,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        });
     });
 });
 builder.Services.AddControllers(options =>

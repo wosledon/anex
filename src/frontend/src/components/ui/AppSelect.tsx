@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to provide touch-sized select options on narrow screens (2026-12-29).
 
 import { forwardRef, type ReactNode } from 'react'
 import TextField, { type TextFieldProps } from '@mui/material/TextField'
@@ -53,12 +54,12 @@ export const AppSelect = forwardRef<HTMLDivElement, AppSelectProps>(function App
       helperText={typeof props.helperText === 'string' ? t(props.helperText) : props.helperText}
     >
       {placeholder ? (
-        <MenuItem value="" disabled dense sx={{ minHeight: tokens.controlHeightSmall }}>
+        <MenuItem value="" disabled dense sx={{ minHeight: { xs: tokens.buttonHeightLarge, md: tokens.controlHeightSmall } }}>
           {typeof placeholder === 'string' ? t(placeholder) : placeholder}
         </MenuItem>
       ) : null}
       {options.map((option) => (
-        <MenuItem key={option.value} value={option.value} disabled={option.disabled} dense sx={{ minHeight: tokens.controlHeightSmall }}>
+        <MenuItem key={option.value} value={option.value} disabled={option.disabled} dense sx={{ minHeight: { xs: tokens.buttonHeightLarge, md: tokens.controlHeightSmall } }}>
           {typeof option.label === 'string' ? t(option.label) : option.label}
         </MenuItem>
       ))}

@@ -12,8 +12,9 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to keep parent and child navigation items at equal width (2026-12-23).
+// Modified to synchronize navigation state and improve mobile keyboard access (2026-12-29).
 
-import { useState, type ReactNode } from 'react'
+import { Suspense, useId, useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import AppBar from '@mui/material/AppBar'
 import Box from '@mui/material/Box'
@@ -33,6 +34,7 @@ import MenuItem from '@mui/material/MenuItem'
 import Divider from '@mui/material/Divider'
 import Tooltip from '@mui/material/Tooltip'
 import MenuIcon from '@mui/icons-material/Menu'
+import CloseIcon from '@mui/icons-material/Close'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined'
@@ -43,15 +45,21 @@ import { canAny } from '../permissions'
 import { adminNavigation, employeeNavigation, findNavigationItem, type NavItem } from '../navigation'
 import { useRealtime } from '../realtime'
 import { AppButton } from '../../components/ui/AppButton'
+import { LoadingState } from '../../components/ui/StatePanels'
 import { tokens } from '../../theme/tokens'
 import { useI18n } from '../i18n'
 
 const drawerWidth = tokens.layout.drawerWidth
 
-function Brand({ variant }: { variant: 'admin' | 'employee' }) {
+function Brand({ variant, reserveCloseSpace = false }: { variant: 'admin' | 'employee'; reserveCloseSpace?: boolean }) {
   const { t } = useI18n()
   return (
-    <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: 2.5, py: 2.25 }}>
+    <Stack
+      direction="row"
+      spacing={1.5}
+      alignItems="center"
+      sx={{ px: 2.5, pr: reserveCloseSpace ? 7 : 2.5, py: 2.25 }}
+    >
       <Box
         sx={{
           width: 32,
@@ -100,11 +108,16 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
   const { user } = useAuth()
   const { t } = useI18n()
   const location = useLocation()
-  const [open, setOpen] = useState(item.children?.some((child) => location.pathname === child.path) ?? false)
-  if (item.permission && !canAny(user, Array.isArray(item.permission) ? item.permission : [item.permission])) return null
-  const active = item.end
-    ? location.pathname === item.path
-    : location.pathname === item.path || Boolean(item.children?.some((child) => location.pathname === child.path))
+  const childrenId = useId()
+  const hasActiveChild = item.children?.some((child) => location.pathname === child.path) ?? false
+  const [openState, setOpenState] = useState({ active: hasActiveChild, open: hasActiveChild })
+  if (openState.active !== hasActiveChild) {
+    setOpenState({ active: hasActiveChild, open: hasActiveChild || openState.open })
+  }
+  const { open } = openState
+  if (item.permission && !canAny(user, Array.isArray(item.permission) ? item.permission : [item.permission]))
+    return null
+  const active = item.end ? location.pathname === item.path : location.pathname === item.path || hasActiveChild
   const activeSurface = active && !item.children?.length
   const Icon = item.icon
   const content = (
@@ -152,11 +165,12 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
           ? { component: 'button' as const, type: 'button' as const }
           : { component: Link, to: item.path })}
         onClick={() => {
-          if (item.children) setOpen((value) => !value)
+          if (item.children) setOpenState((current) => ({ ...current, open: !current.open }))
           else onNavigate?.()
         }}
         aria-current={!item.children && active ? 'page' : undefined}
         aria-expanded={item.children ? open : undefined}
+        aria-controls={item.children ? childrenId : undefined}
         sx={{
           mx: 1,
           width: 'calc(100% - 16px)',
@@ -182,7 +196,7 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
         {content}
       </ListItemButton>
       {item.children ? (
-        <Collapse in={open} unmountOnExit>
+        <Collapse id={childrenId} in={open} unmountOnExit>
           <List component="div" disablePadding>
             {item.children.map((child) => (
               <NavigationItem key={child.path} item={child} depth={depth + 1} onNavigate={onNavigate} />
@@ -207,14 +221,31 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
         color: 'text.primary',
       }}
     >
-      <Box
-        component={Link}
-        to="/"
-        sx={{ display: 'block', minHeight: 48, color: 'inherit', textDecoration: 'none' }}
-        aria-label={t('Anex home')}
-        onClick={onNavigate}
-      >
-        <Brand variant={variant} />
+      <Box sx={{ position: 'relative', flexShrink: 0 }}>
+        <Box
+          component={Link}
+          to="/"
+          sx={{
+            display: 'block',
+            minHeight: 48,
+            color: 'inherit',
+            textDecoration: 'none',
+          }}
+          aria-label={t('Anex home')}
+          onClick={onNavigate}
+        >
+          <Brand variant={variant} reserveCloseSpace={Boolean(onNavigate)} />
+        </Box>
+        {onNavigate ? (
+          <IconButton
+            aria-label={t('Close navigation')}
+            onClick={onNavigate}
+            size="large"
+            sx={{ position: 'absolute', right: 8, top: 8 }}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        ) : null}
       </Box>
       <Divider sx={{ borderColor: 'divider' }} />
       <List
@@ -275,9 +306,14 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
   const { user, logout } = useAuth()
   const { connected, simulated } = useRealtime()
   const { locale, setLocale, t } = useI18n()
-  const [mobileOpen, setMobileOpen] = useState(false)
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const location = useLocation()
+  const [mobileNavigation, setMobileNavigation] = useState({ open: false, pathname: location.pathname })
+  if (mobileNavigation.pathname !== location.pathname) {
+    setMobileNavigation({ open: false, pathname: location.pathname })
+  }
+  const mobileOpen = mobileNavigation.open && mobileNavigation.pathname === location.pathname
+  const closeMobileNavigation = () => setMobileNavigation({ open: false, pathname: location.pathname })
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const fullBleed = location.pathname === '/admin/routing' || location.pathname.startsWith('/admin/routing/')
   const navigation = variant === 'admin' ? adminNavigation : employeeNavigation
   const current = findNavigationItem(navigation, location.pathname)
@@ -307,6 +343,9 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           color: 'primary.contrastText',
           fontWeight: 500,
           textDecoration: 'none',
+          display: 'inline-flex',
+          alignItems: 'center',
+          minHeight: { xs: tokens.buttonHeightLarge, md: 'auto' },
           transform: 'translateY(-150%)',
           '&:focus': { transform: 'translateY(0)' },
         }}
@@ -332,14 +371,15 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
       </Box>
       <Drawer
         open={mobileOpen}
-        onClose={() => setMobileOpen(false)}
+        onClose={closeMobileNavigation}
         ModalProps={{ keepMounted: true }}
+        PaperProps={{ id: 'mobile-navigation' }}
         sx={{
           display: { xs: 'block', md: 'none' },
           '& .MuiDrawer-paper': { width: drawerWidth, border: 0, bgcolor: 'background.default' },
         }}
       >
-        <SidebarContent variant={variant} onNavigate={() => setMobileOpen(false)} />
+        <SidebarContent variant={variant} onNavigate={closeMobileNavigation} />
       </Drawer>
       <Box
         sx={{
@@ -374,8 +414,14 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             <IconButton
               edge="start"
               aria-label={t('Open navigation')}
-              onClick={() => setMobileOpen(true)}
-              sx={{ display: { md: 'none' } }}
+              aria-expanded={mobileOpen}
+              aria-controls="mobile-navigation"
+              onClick={() => setMobileNavigation({ open: true, pathname: location.pathname })}
+              sx={{
+                display: { md: 'none' },
+                width: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
+                height: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
+              }}
             >
               <MenuIcon />
             </IconButton>
@@ -388,6 +434,9 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                   color: 'text.secondary',
                   textDecoration: 'none',
                   whiteSpace: 'nowrap',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  minHeight: { xs: tokens.buttonHeightLarge, md: 'auto' },
                   fontFamily: tokens.font.mono,
                   fontSize: 11,
                 }}
@@ -430,6 +479,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
               variant="text"
               onClick={() => setLocale(locale === 'en' ? 'zh-CN' : 'en')}
               aria-label={t(locale === 'en' ? 'Switch to 简体中文' : 'Switch to English')}
+              sx={{ minHeight: { xs: tokens.buttonHeightLarge, md: tokens.controlHeightSmall }, minWidth: { xs: tokens.buttonHeightLarge } }}
             >
               {locale === 'en' ? '中文' : 'EN'}
             </AppButton>
@@ -438,6 +488,10 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                 component={Link}
                 to={variant === 'admin' ? '/admin/alerts' : '/employee/usage'}
                 aria-label={t('Notifications')}
+                sx={{
+                  width: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
+                  height: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
+                }}
               >
                 <NotificationsNoneOutlinedIcon fontSize="small" />
               </IconButton>
@@ -452,6 +506,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
               sx={{
                 whiteSpace: 'nowrap',
                 maxWidth: { xs: 140, sm: 220 },
+                minHeight: { xs: tokens.buttonHeightLarge, md: tokens.controlHeightSmall },
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
@@ -536,7 +591,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             flexDirection: 'column',
           }}
         >
-          {children ?? <Outlet />}
+          <Suspense fallback={<LoadingState />}>{children ?? <Outlet />}</Suspense>
         </Box>
       </Box>
     </Box>

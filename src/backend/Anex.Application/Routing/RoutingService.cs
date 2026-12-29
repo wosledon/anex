@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified to compare route candidates in the configured base currency with locked rates (2026-12-25).
+// Modified to resolve enterprise routes for an explicitly selected model identity (2026-12-29).
 
 using Anex.Application.Common;
 using Anex.Application.Cost;
@@ -289,11 +290,17 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
         });
 
     public Task<Result<RoutingDomain.RouteDecision>> ResolveEnterpriseRouteAsync(string modelCode, Guid organizationId,
-        IReadOnlyDictionary<string, string> tags, long inputTokens, long outputTokens, string traceId, string? sessionId) =>
+        IReadOnlyDictionary<string, string> tags, long inputTokens, long outputTokens, string traceId, string? sessionId,
+        Guid? modelId = null) =>
         ExecuteAsync(async () =>
         {
-            var model = UnitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
-                .FirstOrDefault(m => m.Code == modelCode && m.Status == EntityStatus.Enabled)
+            var modelQuery = UnitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
+                .Where(m => m.Code == modelCode && m.Status == EntityStatus.Enabled);
+            if (modelId is { } requestedModelId)
+            {
+                modelQuery = modelQuery.Where(m => m.Id == requestedModelId);
+            }
+            var model = modelQuery.FirstOrDefault()
                 ?? throw new ApplicationException(404, "model-not-found", "The requested model is unavailable.");
             var route = UnitOfWork.Repository<RoutingDomain.RouteDefinition>().Query(r => r.Nodes, r => r.Edges)
                 .Where(r => r.Active && r.Nodes.Any(n => n.Kind == RoutingDomain.RouteNodeKind.ExposedModel &&

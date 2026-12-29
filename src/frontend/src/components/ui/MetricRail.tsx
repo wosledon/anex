@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to keep currency metrics legible on narrow screens (2026-12-29).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -102,13 +103,13 @@ export function MetricRail({
               sx={{
                 m: 0,
                 mt: dense ? 0.5 : 1,
-                fontSize: dense ? 21 : { xs: 28, md: 34 },
+                fontSize: dense ? 21 : { xs: 'clamp(20px, 6vw, 28px)', md: 34 },
                 lineHeight: 1.02,
                 fontWeight: 500,
                 letterSpacing: '-0.04em',
                 color: toneColor ?? 'text.primary',
                 fontVariantNumeric: 'tabular-nums',
-                overflowWrap: 'anywhere',
+                whiteSpace: 'nowrap',
               }}
             >
               {metric.value}

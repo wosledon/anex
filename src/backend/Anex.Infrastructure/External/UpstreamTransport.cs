@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to preserve configured upstream query strings when joining paths (2026-12-29).
 
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -204,7 +205,12 @@ public sealed class UpstreamTransport(PinnedUpstreamClient upstream, ISecretProt
             path = path[3..];
         }
 
-        return new Uri(endpoint.GetLeftPart(UriPartial.Authority) + basePath + path);
+        var builder = new UriBuilder(endpoint)
+        {
+            Path = basePath + path,
+            Fragment = string.Empty
+        };
+        return builder.Uri;
     }
 }
 

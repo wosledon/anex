@@ -13,6 +13,7 @@
 // Modified to commit telemetry batches and outbox events atomically (2026-12-25).
 // Modified to aggregate costs in the configured base currency with locked historical rates (2026-12-25).
 // Modified to persist reservation links for reliable expiry settlement (2026-12-29).
+// Modified to page call records in the database before mapping DTOs (2026-12-29).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -160,7 +161,7 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
                 query = query.Where(c => c.Success == status.Equals("success", StringComparison.OrdinalIgnoreCase));
             }
 
-            return PageAsync(query.OrderByDescending(c => c.StartedAt).ToArray().Select(c => ToCallDetail(c, true)).AsQueryable(), page, pageSize);
+            return PageAsync(query.OrderByDescending(c => c.StartedAt), page, pageSize, c => ToCallDetail(c, true));
         });
 
     public Task<Result<PagedResponse<CallDetail>>> GetCallsAsync(string? organizationId, string? model,
@@ -225,7 +226,7 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
                 query = query.Where(c => securityTraces.Contains(c.TraceId));
             }
 
-            return PageAsync(query.OrderByDescending(c => c.StartedAt).ToArray().Select(c => ToCallDetail(c, false)).AsQueryable(), page, pageSize);
+            return PageAsync(query.OrderByDescending(c => c.StartedAt), page, pageSize, c => ToCallDetail(c, false));
         }, Anex.Domain.Permissions.CallRead);
 
     public Task<Result<CallAnalyticsSummary>> GetAnalyticsAsync(DateTimeOffset? from, DateTimeOffset? to, string? organizationId) =>

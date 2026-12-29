@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified to cover singular service-health status copy (2026-12-29).
 
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -179,7 +180,7 @@ describe('OverviewPage', () => {
     expect(screen.getByText('Northstar')).toBeInTheDocument()
     expect(screen.getByText('70%')).toBeInTheDocument()
     expect(screen.getByText('Latency above threshold')).toBeInTheDocument()
-    expect(screen.getByText(/services need attention/)).toBeInTheDocument()
+    expect(screen.getByText('1 service needs attention')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Engineering Active employees' })).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Code CLI traffic share' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Start with your first model request' })).not.toBeInTheDocument()

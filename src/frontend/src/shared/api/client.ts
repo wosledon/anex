@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to preserve explicit request content types and form encoding (2026-12-29).
 
 import { mockRequest } from './mock-data'
 import { adaptLiveResponse } from './live-adapter'
@@ -69,7 +70,14 @@ export async function refreshAccessToken() {
 async function requestRaw<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
-  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+  if (
+    init.body &&
+    !(init.body instanceof FormData) &&
+    !(init.body instanceof URLSearchParams) &&
+    !headers.has('Content-Type')
+  ) {
+    headers.set('Content-Type', 'application/json')
+  }
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
 
   let response = await fetch(`${apiBase}${path}`, { ...init, headers, credentials: 'include' })

@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to allow an explicit model identity during enterprise route resolution (2026-12-29).
 
 using Anex.Contracts.Common;
 using Anex.Contracts.Routing;
@@ -36,5 +37,6 @@ public interface IRoutingService
     Task<Result<PersonalRouteSummary>> UpdatePersonalRouteAsync(string id, UpdatePersonalRouteRequest request);
     Task<Result<DeleteResponse>> DeletePersonalRouteAsync(string id);
     Task<Result<Anex.Domain.Routing.RouteDecision>> ResolveEnterpriseRouteAsync(string modelCode, Guid organizationId,
-        IReadOnlyDictionary<string, string> tags, long inputTokens, long outputTokens, string traceId, string? sessionId);
+        IReadOnlyDictionary<string, string> tags, long inputTokens, long outputTokens, string traceId, string? sessionId,
+        Guid? modelId = null);
 }

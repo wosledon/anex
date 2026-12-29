@@ -21,6 +21,7 @@
 // Modified to cover cached pricing, currency conversion, and calibrated supplier costs (2026-12-25).
 // Modified to verify streaming holds usage reservations until completion (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to verify persisted role permission removal and nested streaming settlement (2026-12-29).
 
 // Modified for organization and user CRUD tests (2026-12-23).
 // Modified to cover multi-provider linking and local-password authentication (2026-12-24).
@@ -39,6 +40,7 @@ using Anex.Contracts.Common;
 using Anex.Contracts.Identity;
 using Anex.Contracts.Telemetry;
 using Anex.Core.Primitives;
+using Anex.Domain.Catalog;
 using Anex.Domain.Iam;
 using Anex.Domain.Telemetry;
 using Anex.Infrastructure.Jobs;
@@ -120,6 +122,26 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         employeeClient.DefaultRequestHeaders.Authorization = new("Bearer", employee.AccessToken);
         using var forbidden = await employeeClient.GetAsync("/api/v1/admin/identity-providers");
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+    }
+
+    [Fact]
+    public async Task AuthenticationRateLimitsArePartitionedByCaller()
+    {
+        using var client = _factory.CreateClient();
+        async Task<HttpStatusCode> GetProvidersAsync(string address)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/providers");
+            request.Headers.Add("X-Forwarded-For", address);
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        for (var index = 0; index < 60; index++)
+        {
+            Assert.Equal(HttpStatusCode.OK, await GetProvidersAsync("203.0.113.10"));
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, await GetProvidersAsync("203.0.113.10"));
+        Assert.Equal(HttpStatusCode.OK, await GetProvidersAsync("203.0.113.11"));
     }
 
     [Fact]
@@ -558,6 +580,29 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
     }
 
     [Fact]
+    public async Task OrganizationSyncTimeoutMarksTheRunAsFailed()
+    {
+        using var factory = new GatewayFactory();
+        using var scope = factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var run = new OrganizationSyncRun(Guid.NewGuid(), "HrApi", "Manual", DateTimeOffset.UtcNow);
+        await unitOfWork.Repository<OrganizationSyncRun>().AddAsync(run);
+        await unitOfWork.SaveChangesAsync();
+        using var http = new HttpClient(new TimeoutResponseHandler());
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["OrganizationSync:Endpoint"] = "https://hr.example/sync" }).Build();
+        var job = new Anex.Infrastructure.Jobs.OrganizationSyncJob(unitOfWork, new FixedHttpClientFactory(http), configuration,
+            scope.ServiceProvider.GetRequiredService<IApplicationClock>(), scope.ServiceProvider.GetRequiredService<IAuditWriter>());
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() => job.ExecuteAsync(run.Id));
+
+        var failed = await unitOfWork.Repository<OrganizationSyncRun>().FindAsync(run.Id);
+        Assert.Equal("Failed", failed!.Status);
+        Assert.Equal("sync-failed", failed.ErrorCode);
+        Assert.NotNull(failed.CompletedAt);
+    }
+
+    [Fact]
     public async Task OrganizationSyncPreservesConflictsUntilAnAuthorizedDecision()
     {
         using var factory = new GatewayFactory();
@@ -731,6 +776,82 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         request.Headers.Authorization = new("Bearer", login.AccessToken);
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task UpdatingARoleRemovesPersistedPermissions()
+    {
+        using var client = _factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using var create = await client.PostAsJsonAsync("/api/v1/admin/permissions/roles",
+            new CreateRoleRequest("Temporary custom role", null,
+                [Anex.Domain.Permissions.UserRead, Anex.Domain.Permissions.SessionRead]));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var role = await create.Content.ReadFromJsonAsync<RoleSummary>(ContractJson.DefaultOptions);
+        Assert.NotNull(role);
+
+        using var update = await client.PutAsJsonAsync($"/api/v1/admin/permissions/roles/{role!.Id}",
+            new UpdateRoleRequest("Updated custom role", "Updated description", [Anex.Domain.Permissions.UserRead]));
+        Assert.True(update.StatusCode == HttpStatusCode.OK, await update.Content.ReadAsStringAsync());
+        var updated = await update.Content.ReadFromJsonAsync<RoleSummary>(ContractJson.DefaultOptions);
+        Assert.Equal("Updated custom role", updated!.Name);
+        Assert.Equal("Updated description", updated.Description);
+        using var scope = _factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var roleId = Guid.Parse(role.Id);
+        Assert.Equal([Anex.Domain.Permissions.UserRead],
+            unitOfWork.Repository<RolePermission>().Query().Where(permission => permission.RoleId == roleId)
+                .Select(permission => permission.Permission).ToArray());
+        using var clear = await client.PutAsJsonAsync($"/api/v1/admin/permissions/roles/{role.Id}",
+            new UpdateRoleRequest("Updated custom role", "Updated description", []));
+        Assert.True(clear.StatusCode == HttpStatusCode.OK, await clear.Content.ReadAsStringAsync());
+        Assert.False(unitOfWork.Repository<RolePermission>().Query().Any(permission => permission.RoleId == roleId));
+    }
+
+    [Theory]
+    [InlineData("/v1/responses", "company-responses")]
+    [InlineData("/v1/messages", "company-anthropic")]
+    public async Task NativeStreamingUsageIsSettledFromNestedProtocolEvents(string path, string model)
+    {
+        using var client = _factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        object payload = path == "/v1/messages"
+            ? new { model, max_tokens = 10, messages = new[] { new { role = "user", content = "hello" } }, stream = true }
+            : new { model, input = "hello", stream = true };
+        using var response = await client.PostAsJsonAsync(path, payload);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await response.Content.ReadAsStringAsync();
+        var traceId = response.Headers.GetValues("X-Trace-Id").Single();
+        using var scope = _factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var call = unitOfWork.Repository<CallRecord>().Query().Single(record => record.TraceId == traceId);
+        Assert.Equal(12, call.InputTokens);
+        Assert.Equal(4, call.OutputTokens);
+    }
+
+    [Fact]
+    public async Task DuplicateModelCodesResolveTheRequestedProtocolAndRoute()
+    {
+        using var client = _factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var anthropic = unitOfWork.Repository<ModelDefinition>().Query().Single(model => model.Code == "company-anthropic");
+            var responses = unitOfWork.Repository<ModelDefinition>().Query().Single(model => model.Code == "company-responses");
+            anthropic.Rename("shared-model", anthropic.DisplayName, anthropic.Version, DateTimeOffset.UtcNow);
+            responses.Rename("shared-model", responses.DisplayName, responses.Version, DateTimeOffset.UtcNow);
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        using var response = await client.PostAsJsonAsync("/v1/responses", new { model = "shared-model", input = "hello" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var transport = (FakeUpstreamTransport)_factory.Services.GetRequiredService<IUpstreamTransport>();
+        Assert.Contains("mock-responses", transport.RequestedModels);
     }
 
     [Fact]
@@ -1219,6 +1340,12 @@ internal sealed class FixedResponseHandler(string payload) : HttpMessageHandler
         {
             Content = new StringContent(payload, Encoding.UTF8, "application/json")
         });
+}
+
+internal sealed class TimeoutResponseHandler : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        throw new TaskCanceledException("The organization source timed out.");
 }
 
 internal sealed class FixedHttpClientFactory(HttpClient client) : IHttpClientFactory

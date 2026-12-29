@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to resolve the current session from the existing device-list API (2026-12-29).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -120,8 +121,30 @@ public sealed class AnexApiClient : IAnexApiClient
     public async Task<T?> PostAsync<T>(string path, object? body = null, CancellationToken cancellationToken = default) =>
         (await SendAsync<T>(HttpMethod.Post, path, body, cancellationToken)).Value;
 
-    public Task<DeviceSessionResponse?> GetCurrentSessionAsync(CancellationToken cancellationToken = default) =>
-        GetAsync<DeviceSessionResponse>("/api/v1/me/devices/current", cancellationToken);
+    public async Task<DeviceSessionResponse?> GetCurrentSessionAsync(CancellationToken cancellationToken = default)
+    {
+        const int pageSize = 100;
+        for (var page = 1; ; page++)
+        {
+            var sessions = await GetAsync<PagedResponse<DeviceSessionResponse>>(
+                $"/api/v1/me/devices?page={page}&pageSize={pageSize}", cancellationToken);
+            if (sessions is null)
+            {
+                return null;
+            }
+
+            var current = sessions.Items.FirstOrDefault(item => item.Session.IsCurrent);
+            if (current is not null)
+            {
+                return current;
+            }
+
+            if (sessions.Items.Count == 0 || !sessions.HasNext)
+            {
+                return null;
+            }
+        }
+    }
 
     public async Task ReportWorkspaceAsync(ContextHeartbeatPayload payload, CancellationToken cancellationToken = default) =>
         await PostAsync<JsonElement>("/v1/context/heartbeat", payload, cancellationToken);

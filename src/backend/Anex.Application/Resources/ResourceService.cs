@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to enforce organization scope for asset reads and moves (2026-12-29).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -238,7 +239,11 @@ public sealed class ResourceService(IUnitOfWork unitOfWork, IPermissionContextAc
         {
             Permissions.Current.Require(Anex.Domain.Permissions.ResourceRead);
             var asset = await UnitOfWork.Repository<AssetRecord>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
-            EnsureResourceScope(asset.OrganizationId);
+            if (!Permissions.Current.IsPlatformAdmin && !Permissions.Current.OrganizationScope.Contains(asset.OrganizationId) &&
+                asset.OwnerUserId != Permissions.Current.SubjectId)
+            {
+                throw new UnauthorizedAccessException();
+            }
             var permissions = System.Text.Json.JsonSerializer.Deserialize<ResourceAuthorization[]>(asset.ContentPermissionsJson) ?? [];
             return new AssetDetail(ToAssetSummary(asset), asset.Description, asset.ContentHash, [asset.ObservationId.ToString()],
                 permissions, asset.CreatedAt, asset.UpdatedAt);
@@ -274,8 +279,10 @@ public sealed class ResourceService(IUnitOfWork unitOfWork, IPermissionContextAc
         {
             var asset = await UnitOfWork.Repository<AssetRecord>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
             Permissions.Current.RequireOrganization(asset.OrganizationId);
+            var targetOrganizationId = ParseId(request.OrgNodeId);
+            Permissions.Current.RequireOrganization(targetOrganizationId);
             asset.UpdateGovernance(request.Name, asset.Description, ParseNullableId(request.OwnerEmployeeId) ?? asset.OwnerUserId,
-                ParseId(request.OrgNodeId), request.SharingScope.ToString(), Serialize(request.ContentPermissions), Clock.UtcNow);
+                targetOrganizationId, request.SharingScope.ToString(), Serialize(request.ContentPermissions), Clock.UtcNow);
             asset.SetLifecycle(request.Status switch
             {
                 AssetLifecycleStatus.Active => AssetLifecycle.Enabled,
@@ -361,14 +368,6 @@ public sealed class ResourceService(IUnitOfWork unitOfWork, IPermissionContextAc
     private void EnsureResourceScope(ResourceDefinition resource)
     {
         if (!Permissions.Current.IsPlatformAdmin && !Permissions.Current.OrganizationScope.Contains(resource.OrganizationId) && resource.OwnerUserId != Permissions.Current.SubjectId)
-        {
-            throw new UnauthorizedAccessException();
-        }
-    }
-
-    private static void EnsureResourceScope(Guid organizationId)
-    {
-        if (organizationId == Guid.Empty)
         {
             throw new UnauthorizedAccessException();
         }

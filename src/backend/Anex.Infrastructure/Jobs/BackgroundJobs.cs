@@ -15,6 +15,7 @@
 // Modified to keep personal routes enabled during transient supplier health failures (2026-12-25).
 // Modified to preserve unresolved organization sync conflicts (2026-12-25).
 // Modified to release expired usage reservations before quota cleanup (2026-12-25).
+// Modified to complete organization sync runs after timeouts and cancellation (2026-12-29).
 
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -209,9 +210,16 @@ public sealed class OrganizationSyncJob(IUnitOfWork unitOfWork, IHttpClientFacto
             await auditWriter.WriteAsync("organization.sync.complete", "OrganizationSyncRun", run.Id.ToString(), "Success",
                 Guid.NewGuid().ToString(), category: "Management");
         }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException)
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TimeoutException ||
+            (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             run.Fail(clock.UtcNow, "sync-failed", "The organization synchronization failed.");
+            await unitOfWork.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            run.Fail(clock.UtcNow, "sync-cancelled", "The organization synchronization was cancelled.");
             await unitOfWork.SaveChangesAsync(CancellationToken.None);
             throw;
         }

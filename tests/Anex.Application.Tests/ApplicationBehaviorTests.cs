@@ -19,6 +19,7 @@
 // Modified to cover admin identity provider management (2026-12-25).
 // Modified to cover fractional monetary quota limits (2026-12-29).
 // Modified to cover reservation-scoped settlement and budget currency safety (2026-12-29).
+// Modified to cover organization boundaries, quota subjects, and outbound address safety (2026-12-29).
 
 using System.Linq.Expressions;
 using System.Security.Cryptography;
@@ -26,6 +27,7 @@ using System.Text;
 using System.Text.Json;
 using Anex.Application.Catalog;
 using Anex.Application.Common;
+using Anex.Application.Configuration;
 using Anex.Application.Cost;
 using Anex.Application.Iam;
 using Anex.Application.Resources;
@@ -214,6 +216,17 @@ public sealed class ApplicationBehaviorTests
         Assert.True(escalation.IsFailure);
         Assert.Equal("permission-delegation", escalation.Error!.Code);
 
+        var whitespaceReserved = await service.CreateRoleAsync(new CreateRoleRequest(" PlatformAdmin ", null,
+            [Anex.Domain.Permissions.UserRead]));
+        Assert.True(whitespaceReserved.IsFailure);
+        Assert.Equal("platform-admin-reserved", whitespaceReserved.Error!.Code);
+        var customRole = new Role(Guid.NewGuid(), "Custom", "Custom", false);
+        await fixture.UnitOfWork.Repository<Role>().AddAsync(customRole);
+        var reservedUpdate = await service.UpdateRoleAsync(customRole.Id.ToString(),
+            new UpdateRoleRequest(" PlatformAdmin ", null, [Anex.Domain.Permissions.UserRead]));
+        Assert.True(reservedUpdate.IsFailure);
+        Assert.Equal("platform-admin-reserved", reservedUpdate.Error!.Code);
+
         var self = new User(Guid.NewGuid(), "self", "Self", "self@example.invalid", organization.Id);
         await fixture.UnitOfWork.Repository<User>().AddAsync(self);
         fixture.Permissions.Current = fixture.Permissions.Current with { SubjectId = self.Id };
@@ -382,6 +395,7 @@ public sealed class ApplicationBehaviorTests
         var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
             Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
         await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        await fixture.UnitOfWork.Repository<User>().AddAsync(new User(employeeId, "fractional", "Fractional", "fractional@anex.invalid", organizationId));
         var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
 
         var created = await service.CreateQuotaAsync(new Anex.Contracts.Cost.CreateQuotaRequest("fractional", "employee", employeeId.ToString(),
@@ -822,12 +836,127 @@ public sealed class ApplicationBehaviorTests
     }
 
     [Fact]
+    public async Task AssetDetailsAndMovesEnforceOrganizationScope()
+    {
+        var fixture = new Fixture();
+        var organizationA = Guid.NewGuid();
+        var organizationB = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var otherOwnerId = Guid.NewGuid();
+        var foreignAsset = new Anex.Domain.Resources.AssetRecord(Guid.NewGuid(), "Foreign", ResourceKind.Prompt,
+            Guid.NewGuid(), "foreign-resource", "1", otherOwnerId, organizationB, "Private");
+        var movableAsset = new Anex.Domain.Resources.AssetRecord(Guid.NewGuid(), "Movable", ResourceKind.Prompt,
+            Guid.NewGuid(), "movable-resource", "1", managerId, organizationA, "Private");
+        await fixture.UnitOfWork.Repository<Anex.Domain.Resources.AssetRecord>().AddAsync(foreignAsset);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Resources.AssetRecord>().AddAsync(movableAsset);
+        fixture.Permissions.Current = new PermissionContext(managerId, organizationA, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.ResourceRead, Anex.Domain.Permissions.AssetManage], [organizationA]);
+        var service = fixture.GetService<ResourceService>(s => s.AddScoped<IResourceService, ResourceService>());
+
+        var read = await service.GetAssetAsync(foreignAsset.Id.ToString());
+        Assert.True(read.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, read.Error!.Kind);
+        var move = await service.UpdateAssetAsync(movableAsset.Id.ToString(), new Anex.Contracts.Resources.UpdateAssetRequest(
+            "Movable", managerId.ToString(), organizationB.ToString(), Anex.Contracts.Resources.AssetSharingScope.Private,
+            Anex.Contracts.Resources.AssetLifecycleStatus.Active, []));
+        Assert.True(move.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, move.Error!.Kind);
+        Assert.Equal(organizationA, movableAsset.OrganizationId);
+    }
+
+    [Fact]
+    public async Task OrganizationSyncConflictListsAreScopedToVisibleOrganizations()
+    {
+        var fixture = new Fixture();
+        var visible = new Organization(Guid.NewGuid(), "Visible", "VISIBLE", null, 0);
+        var hidden = new Organization(Guid.NewGuid(), "Hidden", "HIDDEN", null, 1);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(visible);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(hidden);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().AddAsync(
+            new Anex.Domain.Iam.OrganizationSyncConflict(Guid.NewGuid(), "Organization", visible.Id.ToString(), "HR visible", "Local visible"));
+        await fixture.UnitOfWork.Repository<Anex.Domain.Iam.OrganizationSyncConflict>().AddAsync(
+            new Anex.Domain.Iam.OrganizationSyncConflict(Guid.NewGuid(), "Organization", hidden.Id.ToString(), "HR hidden", "Local hidden"));
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), visible.Id, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.OrganizationRead], [visible.Id]);
+        var service = fixture.GetService<IdentityService>(s => s.AddScoped<IIdentityService, IdentityService>());
+
+        var result = await service.GetSyncConflictsAsync(1, 50);
+
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        var conflict = Assert.Single(result.Value.Items);
+        Assert.Equal(visible.Id.ToString(), conflict.EntityId);
+        Assert.DoesNotContain("HR hidden", result.Value.Items.Select(item => item.SourceValue));
+    }
+
+    [Fact]
+    public async Task ReadOnlyConfigurationUsersCannotPersistValidation()
+    {
+        var fixture = new Fixture();
+        var config = new Anex.Domain.Configuration.ConfigVersion(Guid.NewGuid(), 1, "{}", "reader", RunMode.Normal, fixture.Clock.UtcNow);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Configuration.ConfigVersion>().AddAsync(config);
+        fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), Guid.NewGuid(), DataScopeKind.Self,
+            [Anex.Domain.Permissions.ConfigRead], []);
+        var service = fixture.GetService<ConfigurationService>(s => s.AddScoped<IConfigurationService, ConfigurationService>());
+
+        var result = await service.ValidateVersionAsync(config.Id.ToString());
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(ResultErrorKind.Forbidden, result.Error!.Kind);
+        Assert.Equal(ConfigStatus.Draft, config.Status);
+    }
+
+    [Fact]
+    public async Task QuotaCreationAndEvaluationRespectOrganizationAndSubjectBoundaries()
+    {
+        var fixture = new Fixture();
+        var organizationA = Guid.NewGuid();
+        var organizationB = Guid.NewGuid();
+        var employeeA = Guid.NewGuid();
+        var employeeB = Guid.NewGuid();
+        await fixture.UnitOfWork.Repository<User>().AddAsync(new User(employeeA, "employee-a", "Employee A", "a@anex.invalid", organizationA));
+        await fixture.UnitOfWork.Repository<User>().AddAsync(new User(employeeB, "employee-b", "Employee B", "b@anex.invalid", organizationB));
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 8192, 1024);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var quota = new Quota(Guid.NewGuid(), "organization-a-model", QuotaDimension.Requests, QuotaPeriod.Day, 1,
+            organizationA, null, null, model.Id);
+        await fixture.UnitOfWork.Repository<Quota>().AddAsync(quota);
+        var call = new CallRecord(Guid.NewGuid(), "organization-a-call", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "model", 200, fixture.Clock.UtcNow, fixture.Clock.UtcNow);
+        call.SetIdentity(employeeA, null, null, organizationA);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(call);
+        fixture.Permissions.Current = new PermissionContext(employeeB, organizationB, DataScopeKind.Self,
+            [Anex.Domain.Permissions.ModelInvoke], []);
+        var service = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
+
+        var allowed = await service.CheckUsageAsync("model", 1, 1, 0m);
+        Assert.True(allowed.Value.Allowed);
+        fixture.Permissions.Current = new PermissionContext(employeeA, organizationA, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.QuotaManage], [organizationA]);
+        var global = await service.CreateQuotaAsync(new Anex.Contracts.Cost.CreateQuotaRequest("global", "employee",
+            employeeB.ToString(), null, Anex.Contracts.Cost.QuotaDimension.Requests, 1, null,
+            Anex.Contracts.Cost.QuotaPeriod.Daily, null, null, Anex.Contracts.Cost.OverQuotaPolicy.Deny));
+        var crossOrganization = await service.CreateQuotaAsync(new Anex.Contracts.Cost.CreateQuotaRequest("cross", "employee",
+            employeeB.ToString(), organizationA.ToString(), Anex.Contracts.Cost.QuotaDimension.Requests, 1, null,
+            Anex.Contracts.Cost.QuotaPeriod.Daily, null, null, Anex.Contracts.Cost.OverQuotaPolicy.Deny));
+        Assert.True(global.IsFailure);
+        Assert.True(crossOrganization.IsFailure);
+    }
+
+    [Fact]
     public void OutboundEndpointsBlockUnsafeAddressesAndCsvNeutralizesFormulas()
     {
         Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://127.0.0.1/v1", false));
         Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://10.0.0.1/v1", true));
         Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://169.254.169.254/v1", true));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://0.0.0.0/v1", true));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://[::]/v1", true));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://[2001:db8::1]/v1", true));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://224.0.0.1/v1", true));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://255.255.255.255/v1", true));
+        Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://100.64.0.1/v1", true));
         Assert.Equal("http://127.0.0.1/v1", OutboundEndpointValidator.Validate("http://127.0.0.1/v1", true).ToString());
+        Assert.Equal("http://[2606:4700:4700::1111]/v1", OutboundEndpointValidator.Validate("http://[2606:4700:4700::1111]/v1", true).ToString());
         Assert.Equal("\"'=1+1\"", CsvEncoder.Encode("=1+1"));
         Assert.Equal("\"'+safe\"", CsvEncoder.Encode("+safe"));
         Assert.Equal("\"'-safe\"", CsvEncoder.Encode("-safe"));
@@ -879,6 +1008,7 @@ public sealed class ApplicationBehaviorTests
             services.AddSingleton<IOutboundEndpointPolicy, DevelopmentEndpointPolicy>();
             services.AddSingleton<IModelsDevCatalog, FakeModelsDev>();
             services.AddSingleton<IOutboxWriter, FakeOutbox>();
+            services.AddSingleton<IDatabaseStatus, FixedDatabaseStatus>();
             services.AddSingleton<IResourceUsageCollector, FakeResourceUsageCollector>();
             services.AddScoped<ITelemetryService, TelemetryService>();
             services.AddSingleton<IExternalIdentityClient, FakeExternalIdentityClient>();
@@ -972,6 +1102,11 @@ public sealed class ApplicationBehaviorTests
     private sealed class DevelopmentEndpointPolicy : IOutboundEndpointPolicy
     {
         public bool AllowLoopback => true;
+    }
+
+    private sealed class FixedDatabaseStatus : IDatabaseStatus
+    {
+        public string ProviderName => "Test";
     }
 
     private sealed class FixedCostPolicy : ICostPolicy
