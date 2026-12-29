@@ -36,7 +36,7 @@ test('employee overview remains usable on a narrow screen', async ({ page }) => 
 
 test('employee model center filters authorized models without exposing upstream mappings', async ({ page }) => {
   await loginAs(page, 'employee')
-  await page.getByRole('link', { name: 'Model center' }).click()
+  await page.getByRole('link', { name: 'Model center', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Model center' })).toBeVisible()
   await page.getByLabel('Model, capability or use case').fill('code')
   await expect(page.getByRole('heading', { name: 'Atlas Code 70B' })).toBeVisible()
@@ -74,7 +74,7 @@ test('employee adds a write-only personal supplier credential', async ({ page })
   await dialog.getByLabel('Supplier name').fill('Private review pool')
   await dialog.getByLabel('Endpoint').fill('https://private.example/v1')
   await dialog.getByLabel('Supplier credential').fill('write-only-secret')
-  await dialog.getByLabel('Provided models').fill('review-model')
+  await dialog.getByLabel('Model ID').fill('review-model')
   await dialog.getByRole('checkbox', { name: /I confirm the supplier data-use/ }).check()
   await dialog.getByRole('button', { name: 'Save supplier' }).click()
   await expect(page.getByText('Personal supplier created.')).toBeVisible()

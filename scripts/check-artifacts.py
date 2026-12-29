@@ -9,6 +9,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+# Modified to avoid false positives on minified property access (2026-12-25).
 
 import argparse
 import json
@@ -42,7 +43,7 @@ PRIVATE_KEY_PATTERN = re.compile(
 )
 JWT_PATTERN = re.compile(rb"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 CREDENTIAL_PATTERN = re.compile(
-    rb"(?i)(?:password|pwd|client[_-]?secret|api[_-]?key)\s*[=:]\s*[\"']?([^\s\"',;]{8,})"
+    rb"(?i)(?:password|pwd|client[_-]?secret|api[_-]?key)\s*[=:]\s*(?:[\"']([^\"'\r\n]{8,})[\"']|([A-Za-z0-9_\-/+]{8,}))"
 )
 TEXT_SUFFIXES = {
     ".config",
@@ -84,7 +85,7 @@ def scan_file(path: Path, errors: list[str]) -> None:
 
     if path.suffix.lower() in TEXT_SUFFIXES:
         for match in CREDENTIAL_PATTERN.finditer(data):
-            value = match.group(1).lower()
+            value = (match.group(1) or match.group(2) or b"").lower()
             if value.startswith((b"${", b"<", b"replace", b"change-me", b"your-")):
                 continue
             errors.append(f"{path}: possible inline credential detected")

@@ -10,6 +10,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to lock exchange rates and normalized billable cost on call records (2026-12-25).
+// Modified to associate call records with usage reservations (2026-12-29).
 
 using Anex.Domain.Catalog;
 
@@ -32,6 +34,7 @@ public sealed class CallRecord : AggregateRoot
     private CallRecord() : base(Guid.NewGuid()) { }
 
     public string TraceId { get; private set; } = string.Empty;
+    public Guid? ReservationId { get; private set; }
     public ModelProtocol Protocol { get; private set; }
     public string ModelCode { get; private set; } = string.Empty;
     public string UpstreamModelId { get; private set; } = string.Empty;
@@ -56,6 +59,10 @@ public sealed class CallRecord : AggregateRoot
     public decimal EstimatedCost { get; private set; }
     public string Currency { get; private set; } = "CNY";
     public decimal? SupplierReportedCost { get; private set; }
+    public string BaseCurrency { get; private set; } = "CNY";
+    public decimal ExchangeRate { get; private set; } = 1m;
+    public decimal NormalizedCost { get; private set; }
+    public decimal NormalizedCachedSavings { get; private set; }
     public long FirstTokenLatencyMs { get; private set; }
     public long DurationMs { get; private set; }
     public bool TimedOut { get; private set; }
@@ -91,8 +98,11 @@ public sealed class CallRecord : AggregateRoot
 
     public void SetDevice(string? deviceId) => DeviceId = deviceId;
 
+    public void SetReservation(Guid? reservationId) => ReservationId = reservationId;
+
     public void RecordUsage(long inputTokens, long outputTokens, long cachedInputTokens, long reasoningTokens,
-        decimal estimatedCost, string currency, decimal? supplierReportedCost = null)
+        decimal estimatedCost, string currency, decimal? supplierReportedCost = null,
+        decimal exchangeRate = 1m, string? baseCurrency = null, decimal cachedSavings = 0)
     {
         InputTokens = Math.Max(0, inputTokens);
         OutputTokens = Math.Max(0, outputTokens);
@@ -100,8 +110,24 @@ public sealed class CallRecord : AggregateRoot
         ReasoningTokens = Math.Max(0, reasoningTokens);
         EstimatedCost = Math.Max(0, estimatedCost);
         new Money(EstimatedCost, currency).Validate();
-        Currency = currency;
+        if (supplierReportedCost < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(supplierReportedCost), "Supplier-reported costs cannot be negative.");
+        }
+
+        if (exchangeRate <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(exchangeRate), "Exchange rates must be positive.");
+        }
+
+        var normalizedBase = string.IsNullOrWhiteSpace(baseCurrency) ? currency : baseCurrency;
+        new Money(0, normalizedBase).Validate();
+        Currency = currency.Trim().ToUpperInvariant();
+        BaseCurrency = normalizedBase.Trim().ToUpperInvariant();
+        ExchangeRate = exchangeRate;
         SupplierReportedCost = supplierReportedCost;
+        NormalizedCost = (SupplierReportedCost ?? EstimatedCost) * exchangeRate;
+        NormalizedCachedSavings = Math.Max(0, cachedSavings) * exchangeRate;
     }
 
     public void SetFailure(string? errorCode, string? category, int retryCount, int failoverCount,

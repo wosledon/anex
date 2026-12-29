@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to send personal supplier model pricing including cached input prices (2026-12-25).
 
 import type { components } from '../api-schema'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
@@ -244,10 +245,23 @@ export function personalSupplierRequest(
     authenticationMethod: enumString<Schema['SupplierAuthenticationMethod']>('apiKeyHeader'),
     region: values.region || null,
     secret: values.credential || null,
-    models: values.models.map((modelId) => ({
-      modelId,
-      displayName: modelId,
-      price: null as Schema['PersonalSupplierModel']['price'],
+    models: values.models.map((model) => ({
+      modelId: model.modelId,
+      displayName: model.modelId,
+      price:
+        model.inputPrice === null || model.outputPrice === null
+          ? null
+          : {
+              id: '',
+              modelId: model.modelId,
+              inputPerMillionTokens: model.inputPrice,
+              outputPerMillionTokens: model.outputPrice,
+              cachedInputPerMillionTokens: model.cachedInputPrice,
+              currency: model.currency,
+              effectiveFrom: new Date().toISOString(),
+              effectiveTo: null,
+              exchangeRateToDefaultCurrency: null,
+            },
     })),
     dataPolicyAccepted: values.dataPolicyAccepted,
   }

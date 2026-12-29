@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to configure personal supplier model pricing including cached input prices (2026-12-25).
 
 import { z } from 'zod'
 
@@ -24,8 +25,29 @@ export const supplierSchema = z.object({
   credential: z.union([z.string().min(8, 'Enter at least 8 characters.'), z.literal('')]).optional(),
 })
 
+export const personalSupplierModelSchema = z
+  .object({
+    modelId: z.string().trim().min(1, 'Enter a model ID.'),
+    inputPrice: z.number().nonnegative().nullable(),
+    outputPrice: z.number().nonnegative().nullable(),
+    cachedInputPrice: z.number().nonnegative().nullable(),
+    currency: z.enum(['CNY', 'USD', 'EUR']),
+  })
+  .superRefine((model, context) => {
+    if ((model.inputPrice === null) !== (model.outputPrice === null)) {
+      context.addIssue({ code: 'custom', path: ['outputPrice'], message: 'Enter both input and output prices.' })
+    }
+    if (model.cachedInputPrice !== null && model.inputPrice === null) {
+      context.addIssue({
+        code: 'custom',
+        path: ['cachedInputPrice'],
+        message: 'Enter input and output prices before a cached price.',
+      })
+    }
+  })
+
 export const personalSupplierSchema = supplierSchema.extend({
-  models: z.array(z.string().trim().min(1)).min(1, 'Add at least one model.'),
+  models: z.array(personalSupplierModelSchema).min(1, 'Add at least one model.'),
   dataPolicyAccepted: z.boolean().refine((value) => value, 'Confirm the data-use policy before enabling.'),
   enabled: z.boolean(),
 })

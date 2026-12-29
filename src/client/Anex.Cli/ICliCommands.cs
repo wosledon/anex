@@ -8,12 +8,13 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to allow selecting a sign-in provider (2026-12-25).
 
 namespace Anex.Cli;
 
 public interface ICliCommands
 {
-    Task<int> LoginAsync(bool deviceFlow, bool noBrowser, CancellationToken cancellationToken);
+    Task<int> LoginAsync(bool deviceFlow, bool noBrowser, CancellationToken cancellationToken, string? providerId = null);
 
     Task<int> LogoutAsync(CancellationToken cancellationToken);
 

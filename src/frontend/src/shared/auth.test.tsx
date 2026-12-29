@@ -8,10 +8,13 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover interactive device authorization (2026-12-25).
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider, beginAuthorization, useAuth } from './auth'
+import { DeviceApprovalPage } from './components/DeviceApprovalPage'
 import { demoAdmin } from './permissions'
 import { apiRequest, refreshAccessToken, setAccessToken } from './api/client'
 
@@ -42,7 +45,7 @@ function CallbackProbe() {
 }
 
 function AuthorizeProbe() {
-  return <button onClick={() => void beginAuthorization()}>authorize</button>
+  return <button onClick={() => void beginAuthorization(undefined, '/auth/device?user_code=code-123')}>authorize</button>
 }
 
 describe('live session startup', () => {
@@ -171,6 +174,7 @@ describe('live session startup', () => {
       codeVerifier: 'verifier-1',
       expiresAt: '2026-12-20T01:00:00Z',
     })
+
     render(
       <AuthProvider>
         <AuthorizeProbe />
@@ -186,7 +190,25 @@ describe('live session startup', () => {
       responseType: 'code',
     })
     expect(sessionStorage.getItem('anex.pkce_verifier')).toBe('verifier-1')
+    expect(sessionStorage.getItem('anex.auth_return_to')).toBe('/auth/device?user_code=code-123')
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
+  })
+
+  it('requires explicit confirmation of the device code', async () => {
+    vi.mocked(apiRequest).mockResolvedValue({})
+    render(
+      <MemoryRouter initialEntries={['/auth/device?user_code=code-123']}>
+        <DeviceApprovalPage />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('textbox', { name: /Device code/ })).toHaveValue('code-123')
+    expect(apiRequest).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Authorize device' }))
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/v1/auth/device/approve', {
+      method: 'POST',
+      body: JSON.stringify({ userCode: 'code-123' }),
+    }))
+    expect(await screen.findByText('Device authorized. You can return to your application.')).toBeInTheDocument()
   })
 
   it('completes the web callback with the configured client id and PKCE verifier', async () => {

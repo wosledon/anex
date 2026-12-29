@@ -12,6 +12,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to map admin-managed identity providers (2026-12-25).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -19,6 +20,7 @@ import type {
   CallView,
   EmployeeModelView,
   EmployeeOverviewView,
+  IdentityProviderView,
   OrganizationDetailView,
   OrganizationView,
   PersonalRouteView,
@@ -1187,4 +1189,72 @@ describe('live API adapters', () => {
     expect(result).not.toHaveProperty('companyRoutes')
     expect(result).not.toHaveProperty('upstreamSuppliers')
   })
+  it('maps admin identity provider metadata without exposing client secrets', async () => {
+    const result = await adaptLiveResponse<QueryPage<IdentityProviderView>>(
+      '/api/v1/admin/identity-providers',
+      {
+        items: [
+          {
+            id: 'corp-sso',
+            displayName: 'Corporate SSO',
+            kind: 'Oidc',
+            clientId: 'anex-web',
+            secretConfigured: true,
+            authority: 'https://idp.example',
+            scopes: 'openid profile email',
+            enabled: true,
+            sortOrder: 0,
+            tenantRestriction: 'tenant-1',
+            subjectClaim: 'sub',
+            emailClaim: 'email',
+            displayNameClaim: 'name',
+            createdAt: '2026-12-20T00:00:00Z',
+            updatedAt: '2026-12-21T00:00:00Z',
+          },
+          {
+            id: 'feishu',
+            displayName: 'Feishu',
+            kind: 'Feishu',
+            clientId: 'app-id',
+            secretConfigured: false,
+            authority: null,
+            scopes: null,
+            enabled: false,
+            sortOrder: 1,
+            tenantRestriction: null,
+            subjectClaim: null,
+            emailClaim: null,
+            displayNameClaim: null,
+            createdAt: '2026-12-20T00:00:00Z',
+            updatedAt: '2026-12-20T00:00:00Z',
+          },
+        ],
+        totalCount: 2,
+      },
+      request,
+    )
+    expect(result.total).toBe(2)
+    expect(result.items[0]).toMatchObject({
+      id: 'corp-sso',
+      secretConfigured: true,
+      enabled: true,
+      authority: 'https://idp.example',
+      tenantRestriction: 'tenant-1',
+      subjectClaim: 'sub',
+      emailClaim: 'email',
+      displayNameClaim: 'name',
+    })
+    expect(result.items[1]).toMatchObject({
+      id: 'feishu',
+      secretConfigured: false,
+      enabled: false,
+      authority: null,
+      scopes: null,
+      tenantRestriction: null,
+      subjectClaim: null,
+      emailClaim: null,
+      displayNameClaim: null,
+    })
+  })
+
 })

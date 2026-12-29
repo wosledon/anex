@@ -12,6 +12,8 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to map personal supplier model pricing and cached input prices (2026-12-25).
+// Modified to map admin-managed identity providers (2026-12-25).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -28,6 +30,7 @@ import type {
   DiagnosticView,
   EmployeeModelView,
   EmployeeOverviewView,
+  IdentityProviderView,
   ModelView,
   OrganizationDetailView,
   OrganizationView,
@@ -194,7 +197,16 @@ type PersonalSupplierWire = {
 type PersonalSupplierDetailWire = {
   supplier: PersonalSupplierWire
   endpoint?: string | null
-  models: { modelId: string; displayName: string }[]
+  models: {
+    modelId: string
+    displayName: string
+    price?: {
+      inputPerMillionTokens: number | string
+      outputPerMillionTokens: number | string
+      cachedInputPerMillionTokens?: number | string | null
+      currency?: string | null
+    } | null
+  }[]
 }
 type QuotaWire = Omit<Pick<Schema['CreateQuotaRequest'], 'name' | 'subjectType' | 'subjectId'>, never> & {
   id: string
@@ -1215,6 +1227,22 @@ async function adaptPersonalSuppliers(payload: unknown, request: RawRequest) {
       credentialStatus: supplier.credentialConfigured ? 'configured' : 'not-configured',
       health: health(supplier.healthy),
       models: supplier.modelIds.length ? supplier.modelIds : (detail?.models.map((model) => model.modelId) ?? []),
+      modelPricing: (detail?.models ?? []).flatMap((model) =>
+        model.price
+          ? [
+              {
+                modelId: model.modelId,
+                inputPrice: numeric(model.price.inputPerMillionTokens),
+                outputPrice: numeric(model.price.outputPerMillionTokens),
+                cachedInputPrice:
+                  model.price.cachedInputPerMillionTokens == null
+                    ? null
+                    : numeric(model.price.cachedInputPerMillionTokens),
+                currency: text(model.price.currency, 'CNY'),
+              },
+            ]
+          : [],
+      ),
       status: entityStatus(supplier.status) === 'active' ? 'active' : 'stopped',
       dataPolicyAccepted: !supplier.isEnterpriseDefault,
     }
@@ -1811,6 +1839,30 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
     }
     case '/api/v1/admin/settings':
       adapted = mapSettings(payload)
+      break
+    case '/api/v1/admin/identity-providers':
+      adapted = {
+        items: items<Record<string, unknown>>(payload).map(
+          (provider): IdentityProviderView => ({
+            id: text(provider.id),
+            displayName: text(provider.displayName),
+            kind: text(provider.kind),
+            clientId: text(provider.clientId),
+            secretConfigured: boolean(provider.secretConfigured),
+            authority: text(provider.authority) || null,
+            scopes: text(provider.scopes) || null,
+            enabled: boolean(provider.enabled),
+            sortOrder: numeric(provider.sortOrder),
+            tenantRestriction: text(provider.tenantRestriction) || null,
+            subjectClaim: text(provider.subjectClaim) || null,
+            emailClaim: text(provider.emailClaim) || null,
+            displayNameClaim: text(provider.displayNameClaim) || null,
+            createdAt: text(provider.createdAt),
+            updatedAt: text(provider.updatedAt),
+          }),
+        ),
+        total: numeric(record(payload).totalCount),
+      }
       break
     case '/api/v1/admin/config-releases':
       adapted = mapReleases(payload)

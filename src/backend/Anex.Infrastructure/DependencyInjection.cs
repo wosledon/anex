@@ -12,6 +12,8 @@
 // limitations under the License.
 // Modified to stop automatic models.dev catalog sync (2026-12-23).
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to register cost currency conversion services (2026-12-25).
+// Modified to register admin identity provider management (2026-12-25).
 
 using Anex.Application.Catalog;
 using Anex.Application.Common;
@@ -76,6 +78,8 @@ public static class DependencyInjection
         ]));
         services.AddSingleton<ITokenPolicy, TokenPolicyOptions>();
         services.AddSingleton<IAuthConfiguration, AuthConfiguration>();
+        services.AddSingleton<ICostPolicy, CostPolicyOptions>();
+        services.AddScoped<ICurrencyConverter, CurrencyConverter>();
         services.AddSingleton<IModelReliabilityPolicy, ReliabilityOptions>();
         services.AddSingleton<IOutboundEndpointPolicy, OutboundEndpointPolicy>();
         services.AddSingleton(sp => PinnedUpstreamHandler.Create(sp.GetRequiredService<IOutboundEndpointPolicy>()));
@@ -96,6 +100,7 @@ public static class DependencyInjection
 
         services.AddScoped<IIdentityService, IdentityService>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
+        services.AddScoped<IIdentityProviderService, IdentityProviderService>();
         services.AddScoped<IApiKeyService, ApiKeyService>();
         services.AddScoped<ICatalogService, CatalogService>();
         services.AddScoped<IRoutingService, RoutingService>();

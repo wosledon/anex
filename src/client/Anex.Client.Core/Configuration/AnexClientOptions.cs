@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to support an optional configured sign-in provider (2026-12-25).
 
 using Anex.Contracts.Auth;
 
@@ -20,6 +21,8 @@ public sealed record AnexClientOptions
     public Uri? Authority { get; init; }
 
     public string ClientId { get; init; } = "anex-employee";
+
+    public string? ProviderId { get; init; }
 
     public string Scope { get; init; } = string.Join(' ', AnexScopes.EmployeeDefaults);
 

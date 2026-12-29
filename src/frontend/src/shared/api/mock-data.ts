@@ -14,6 +14,7 @@
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to support admin-managed identity providers in mock mode (2026-12-25).
 
 import type { components } from '../api-schema'
 import type {
@@ -31,6 +32,7 @@ import type {
   DistributionRow,
   EmployeeModelView,
   EmployeeOverviewView,
+  IdentityProviderView,
   ModelView,
   OrganizationView,
   OverviewView,
@@ -1316,6 +1318,26 @@ const overview: OverviewView = {
   ],
 }
 
+let identityProviders: IdentityProviderView[] = [
+  {
+    id: 'company-sso',
+    displayName: 'Company SSO',
+    kind: 'Oidc',
+    clientId: 'anex-web',
+    secretConfigured: true,
+    authority: 'https://idp.corp.example',
+    scopes: 'openid profile email',
+    enabled: true,
+    sortOrder: 0,
+    tenantRestriction: 'corp-tenant',
+    subjectClaim: 'sub',
+    emailClaim: 'email',
+    displayNameClaim: 'name',
+    createdAt: iso(1, 9),
+    updatedAt: iso(20, 9),
+  },
+]
+
 const settings: SettingsView = {
   environment: 'Production',
   operatingMode: 'normal',
@@ -1460,6 +1482,71 @@ const modelsDevModels: Array<MockModelsDevModel & { supplierId: string }> = [
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
+  if (url.pathname === '/api/v1/admin/identity-providers' && method === 'GET') {
+    return { items: identityProviders, total: identityProviders.length } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/identity-providers') {
+    const request = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+    const id = String(request.id ?? '').toLowerCase()
+    if (!id) throw new Error('A provider ID is required.')
+    if (identityProviders.some((provider) => provider.id === id)) throw new Error('An identity provider with this ID already exists.')
+    const now = new Date().toISOString()
+    const provider: IdentityProviderView = {
+      id,
+      displayName: String(request.displayName ?? id),
+      kind: String(request.kind ?? 'Oidc'),
+      clientId: String(request.clientId ?? ''),
+      secretConfigured: Boolean(request.clientSecret),
+      authority: request.authority ? String(request.authority) : null,
+      scopes: request.scopes ? String(request.scopes) : null,
+      enabled: request.enabled !== false,
+      sortOrder: Number(request.sortOrder ?? identityProviders.length),
+      tenantRestriction: request.tenantRestriction ? String(request.tenantRestriction) : null,
+      subjectClaim: request.subjectClaim ? String(request.subjectClaim) : null,
+      emailClaim: request.emailClaim ? String(request.emailClaim) : null,
+      displayNameClaim: request.displayNameClaim ? String(request.displayNameClaim) : null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    identityProviders = [...identityProviders, provider]
+    return provider as T
+  }
+  if (method === 'PUT' && url.pathname === '/api/v1/admin/identity-providers/order') {
+    const request = JSON.parse(String(init.body ?? '{}')) as { providerIds?: string[] }
+    const order = request.providerIds ?? []
+    identityProviders = [...identityProviders]
+      .sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
+      .map((provider, index) => ({ ...provider, sortOrder: index }))
+    return identityProviders as T
+  }
+  if (method === 'POST' && /^\/api\/v1\/admin\/identity-providers\/[^/]+\/test$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').slice(-2)[0] ?? '')
+    return { id, reachable: true, message: 'The identity provider configuration is reachable.', checkedAt: new Date().toISOString() } as T
+  }
+  if (method === 'PUT' && /^\/api\/v1\/admin\/identity-providers\/[^/]+$/.test(url.pathname)) {
+    const id = decodeURIComponent(url.pathname.split('/').pop() ?? '')
+    const request = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+    const current = identityProviders.find((provider) => provider.id === id)
+    if (!current) throw new Error('The identity provider was not found.')
+    const updated: IdentityProviderView = {
+      ...current,
+      displayName: String(request.displayName ?? current.displayName),
+      kind: String(request.kind ?? current.kind),
+      clientId: String(request.clientId ?? current.clientId),
+      secretConfigured: current.secretConfigured || Boolean(request.clientSecret),
+      authority: request.authority ? String(request.authority) : null,
+      scopes: request.scopes ? String(request.scopes) : null,
+      enabled: request.enabled !== false,
+      sortOrder: Number(request.sortOrder ?? current.sortOrder),
+      tenantRestriction: request.tenantRestriction ? String(request.tenantRestriction) : null,
+      subjectClaim: request.subjectClaim ? String(request.subjectClaim) : null,
+      emailClaim: request.emailClaim ? String(request.emailClaim) : null,
+      displayNameClaim: request.displayNameClaim ? String(request.displayNameClaim) : null,
+      updatedAt: new Date().toISOString(),
+    }
+    identityProviders = identityProviders.map((provider) => (provider.id === id ? updated : provider))
+    return updated as T
+  }
   if (method === 'POST' && url.pathname === '/api/v1/me/api-keys') {
     const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateApiKeyRequest']
     const id = `key-${Date.now()}`

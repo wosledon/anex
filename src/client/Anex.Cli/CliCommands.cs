@@ -40,7 +40,8 @@ public sealed class CliCommands : ICliCommands
         _userCodePresenter = userCodePresenter;
     }
 
-    public async Task<int> LoginAsync(bool deviceFlow, bool noBrowser, CancellationToken cancellationToken)
+    public async Task<int> LoginAsync(bool deviceFlow, bool noBrowser, CancellationToken cancellationToken,
+        string? providerId = null)
     {
         if (deviceFlow)
         {
@@ -48,7 +49,7 @@ public sealed class CliCommands : ICliCommands
         }
         else
         {
-            await _client.Authentication.LoginAuthorizationCodeAsync(!noBrowser, cancellationToken);
+            await _client.Authentication.LoginAuthorizationCodeAsync(!noBrowser, cancellationToken, providerId);
         }
 
         _console.MarkupLine("[green]Signed in to Anex.[/]");

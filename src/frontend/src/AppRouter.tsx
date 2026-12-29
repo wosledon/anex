@@ -9,11 +9,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to route device authorization through the signed-in user (2026-12-25).
 
 import { type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { ConsoleLayout } from './shared/components/ConsoleLayout'
 import { LoginPage } from './shared/components/LoginPage'
+import { DeviceApprovalPage } from './shared/components/DeviceApprovalPage'
 import { AuthCallbackPage, ForbiddenPage, NotFoundPage } from './shared/components/AuthPages'
 import { useAuth } from './shared/auth'
 import { canAny, type Permission } from './shared/permissions'
@@ -62,7 +64,7 @@ function RequireAuth({ children }: { children?: ReactNode }) {
   const { user, ready } = useAuth()
   const location = useLocation()
   if (!ready) return null
-  return user ? (children ?? <Outlet />) : <Navigate to="/login" replace state={{ from: location.pathname }} />
+  return user ? (children ?? <Outlet />) : <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
 }
 
 function PermissionRoute({ permission, children }: { permission: Permission | Permission[]; children?: ReactNode }) {
@@ -109,6 +111,7 @@ export function AppRouter() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/auth/callback" element={<AuthCallbackPage />} />
+      <Route path="/auth/device" element={<RequireAuth><DeviceApprovalPage /></RequireAuth>} />
       <Route path="/" element={<Landing />} />
       <Route element={<AdminLayout />}>
         <Route

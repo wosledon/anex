@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to accept an optional sign-in provider (2026-12-25).
 
 using Anex.Contracts.Auth;
 
@@ -17,7 +18,8 @@ public interface IAuthenticationService
 {
     Task<UserInfoResponse> LoginAuthorizationCodeAsync(
         bool openBrowser = true,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? providerId = null);
 
     Task<UserInfoResponse> LoginDeviceAsync(
         IUserCodePresenter presenter,

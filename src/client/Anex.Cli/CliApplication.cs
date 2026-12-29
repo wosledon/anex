@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to accept a sign-in provider option (2026-12-25).
 
 using System.CommandLine;
 using Anex.Client.Core.Api;
@@ -36,10 +37,13 @@ public sealed class CliApplication
         var login = new Command("login", "Sign in with company SSO/MFA.");
         var device = new Option<bool>("--device") { Description = "Use the OAuth device-code flow." };
         var noBrowser = new Option<bool>("--no-browser") { Description = "Print the authorization URL instead of opening a browser." };
+        var provider = new Option<string>("--provider") { Description = "Identity provider ID to use when multiple providers are configured." };
         login.Add(device);
         login.Add(noBrowser);
+        login.Add(provider);
         login.SetAction(async (ParseResult result, CancellationToken cancellationToken) =>
-            await RunAsync(() => _commands.LoginAsync(result.GetValue(device), result.GetValue(noBrowser), cancellationToken)));
+            await RunAsync(() => _commands.LoginAsync(result.GetValue(device), result.GetValue(noBrowser), cancellationToken,
+                result.GetValue(provider))));
 
         var logout = new Command("logout", "Revoke the current device session and remove local credentials.");
         logout.SetAction(async (ParseResult result, CancellationToken cancellationToken) =>

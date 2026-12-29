@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to release streaming resources even when enumerator cleanup fails (2026-12-25).
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -189,21 +190,26 @@ public sealed class CompatibilityController(IModelInvocationService invocations,
         {
             try
             {
-                await enumerator.DisposeAsync();
+                try
+                {
+                    await enumerator.DisposeAsync();
+                }
+                catch (Exception exception) when ((timedOut || cancelled) &&
+                    exception is OperationCanceledException or IOException or HttpRequestException or NotSupportedException)
+                {
+                    // Stream cleanup must not mask the timeout or cancellation already sent to the client.
+                }
             }
-            catch (Exception exception) when ((timedOut || cancelled) &&
-                exception is OperationCanceledException or IOException or HttpRequestException or NotSupportedException)
+            finally
             {
-                // Stream cleanup must not mask the timeout or cancellation already sent to the client.
-            }
-
-            if (outcome.CompleteAsync is not null)
-            {
-                await invocations.CompleteStreamingAsync(outcome, usage, completed, cancelled, timedOut, CancellationToken.None);
-            }
-            else
-            {
-                outcome.Response?.Dispose();
+                if (outcome.CompleteAsync is not null)
+                {
+                    await invocations.CompleteStreamingAsync(outcome, usage, completed, cancelled, timedOut, CancellationToken.None);
+                }
+                else
+                {
+                    outcome.Response?.Dispose();
+                }
             }
         }
     }

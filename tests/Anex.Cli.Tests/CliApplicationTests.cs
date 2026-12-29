@@ -79,7 +79,8 @@ public sealed class CliApplicationTests
 
         public bool TokenPrintRequested { get; private set; }
 
-        public Task<int> LoginAsync(bool deviceFlow, bool noBrowser, CancellationToken cancellationToken)
+        public Task<int> LoginAsync(bool deviceFlow, bool noBrowser, CancellationToken cancellationToken,
+            string? providerId = null)
         {
             LastCommand = "login";
             return Task.FromResult(CliExitCodes.Success);

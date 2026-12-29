@@ -14,6 +14,7 @@
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified to verify configured-only catalog entries (2026-12-23).
 // Modified for organization and user CRUD and dialog coverage (2026-12-23).
+// Modified to cover admin-managed identity providers (2026-12-25).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -290,6 +291,28 @@ test('system settings save runtime notification and secret options', async ({ pa
   await page.getByLabel('Credential reference prefix').fill('anex://review')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByText('System settings saved.')).toBeVisible()
+})
+
+test('administrators manage identity providers without exposing secrets', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/settings')
+  await page.getByRole('tab', { name: 'Authentication providers' }).click()
+  await expect(page.getByText('Company SSO')).toBeVisible()
+  await page.getByRole('button', { name: 'Add provider' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Provider ID').fill('feishu')
+  await dialog.getByLabel('Display name', { exact: true }).fill('Feishu Login')
+  await dialog.getByLabel('Kind').click()
+  await page.getByRole('option', { name: 'Feishu' }).click()
+  await dialog.getByLabel('Client ID').fill('feishu-app-id')
+  await dialog.getByLabel('Client secret').fill('feishu-app-secret')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Identity provider saved.')).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: 'Feishu Login' })
+  await expect(row).toBeVisible()
+  await expect(page.getByText('feishu-app-secret')).toHaveCount(0)
+  await row.getByRole('button', { name: 'Test' }).click()
+  await expect(page.getByText(/reachable/)).toBeVisible()
 })
 
 test('diagnostics persist the external telemetry selection', async ({ page }) => {

@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to carry verified authentication context for device authorization (2026-12-25).
 // Modified to add scoped API key authentication (2026-12-23).
 
 namespace Anex.Domain;
@@ -114,7 +115,9 @@ public sealed record PermissionContext(
     Guid? SessionId = null,
     string? DeviceId = null,
     IReadOnlyCollection<string>? Roles = null,
-    Guid? ApiKeyId = null)
+    Guid? ApiKeyId = null,
+    DateTimeOffset? AuthenticationTime = null,
+    IReadOnlyCollection<string>? AuthenticationMethods = null)
 {
     public Guid? EmployeeId => WorkloadIdentityId is null && SubjectId != Guid.Empty ? SubjectId : null;
 

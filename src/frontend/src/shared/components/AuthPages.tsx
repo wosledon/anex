@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to return to a pending device authorization after sign-in (2026-12-25).
 
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -36,10 +37,14 @@ export function AuthCallbackPage() {
   }, [completeAuthorization, t])
 
   useEffect(() => {
-    if (user)
-      navigate(user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin', {
+    if (user) {
+      const returnTo = sessionStorage.getItem('anex.auth_return_to')
+      sessionStorage.removeItem('anex.auth_return_to')
+      const deviceReturn = returnTo === '/auth/device' || returnTo?.startsWith('/auth/device?')
+      navigate(deviceReturn ? returnTo! : user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin', {
         replace: true,
       })
+    }
   }, [user, navigate])
 
   return (

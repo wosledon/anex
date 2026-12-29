@@ -12,6 +12,7 @@
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to translate authentication provider and password sign-in copy (2026-12-24).
+// Modified to translate device authorization copy (2026-12-25).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhExtra } from './zh-extra'
@@ -38,6 +39,12 @@ export function localeTag(locale: Locale = activeLocale) {
 }
 
 const zh: Record<string, string> = {
+  'Authorize a device': '授权设备',
+  'Device authorized. You can return to your application.': '设备已授权，可以返回应用。',
+  'Check that this code matches the one shown in your application before authorizing it.': '授权前请确认此代码与应用中显示的代码一致。',
+  'Device code': '设备代码',
+  'Authorize device': '授权设备',
+  'Device authorization failed.': '设备授权失败。',
   Workbench: '工作台',
   'Governance & operations': '治理与运营',
   'Developer center': '开发者中心',

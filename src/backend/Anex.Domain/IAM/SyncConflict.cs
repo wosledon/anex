@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to refresh pending sync conflicts when source values change (2026-12-25).
 
 namespace Anex.Domain.Iam;
 
@@ -33,6 +34,12 @@ public sealed class OrganizationSyncConflict : AggregateRoot
     public string? LocalValue { get; private set; }
     public string Resolution { get; private set; } = string.Empty;
     public DateTimeOffset? ResolvedAt { get; private set; }
+
+    public void Refresh(string? sourceValue, string? localValue)
+    {
+        SourceValue = sourceValue;
+        LocalValue = localValue;
+    }
 
     public void Resolve(string resolution, DateTimeOffset now)
     {

@@ -11,8 +11,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to verify supplier-scoped model codes (2026-12-22).
+// Modified to verify multi-currency costing migration columns and backfills (2026-12-25).
+// Modified to verify usage reservation schema and budget concurrency migrations (2026-12-25).
+// Modified to verify fractional monetary quota persistence and migrations (2026-12-29).
+// Modified to verify call reservation links in both database providers (2026-12-29).
+// Modified to verify legacy call cost currency repairs (2026-12-29).
+// Modified to verify durable pending settlement columns (2026-12-29).
 
 using Anex.Application.Common;
+using Anex.Application.Cost;
+using Anex.Core.Primitives;
 using Anex.Domain;
 using Anex.Domain.Catalog;
 using Anex.Domain.Configuration;
@@ -98,6 +106,123 @@ public sealed class PersistenceTests
             while (await networkReader.ReadAsync()) networkColumns.Add(networkReader.GetString(1));
             Assert.Contains("OrgNodeIdsJson", networkColumns);
             Assert.Contains("RoleIdsJson", networkColumns);
+            await networkReader.DisposeAsync();
+            command.CommandText = "PRAGMA table_info('CallDetails');";
+            using var callReader = await command.ExecuteReaderAsync();
+            var callColumns = new List<string>();
+            while (await callReader.ReadAsync()) callColumns.Add(callReader.GetString(1));
+            await callReader.DisposeAsync();
+            Assert.Contains("BaseCurrency", callColumns);
+            Assert.Contains("ExchangeRate", callColumns);
+            Assert.Contains("NormalizedCost", callColumns);
+            Assert.Contains("NormalizedCachedSavings", callColumns);
+            Assert.Contains("ReservationId", callColumns);
+            command.CommandText = "PRAGMA table_info('Quotas');";
+            using var quotaReader = await command.ExecuteReaderAsync();
+            var quotaColumns = new List<string>();
+            while (await quotaReader.ReadAsync()) quotaColumns.Add(quotaReader.GetString(1));
+            await quotaReader.DisposeAsync();
+            Assert.Contains("Currency", quotaColumns);
+            command.CommandText = "PRAGMA table_info('PersonalModelOffers');";
+            using var offerReader = await command.ExecuteReaderAsync();
+            var offerColumns = new List<string>();
+            while (await offerReader.ReadAsync()) offerColumns.Add(offerReader.GetString(1));
+            await offerReader.DisposeAsync();
+            Assert.Contains("CachedInputPerMillion", offerColumns);
+            command.CommandText = "PRAGMA table_info('Budgets');";
+            using var budgetReader = await command.ExecuteReaderAsync();
+            var budgetColumns = new List<string>();
+            while (await budgetReader.ReadAsync()) budgetColumns.Add(budgetReader.GetString(1));
+            await budgetReader.DisposeAsync();
+            Assert.Contains("ReservedAmount", budgetColumns);
+            Assert.Contains("RowVersion", budgetColumns);
+            command.CommandText = "PRAGMA table_info('QuotaUsages');";
+            using var quotaUsageReader = await command.ExecuteReaderAsync();
+            var quotaUsageColumns = new List<string>();
+            while (await quotaUsageReader.ReadAsync()) quotaUsageColumns.Add(quotaUsageReader.GetString(1));
+            await quotaUsageReader.DisposeAsync();
+            Assert.Contains("Reserved", quotaUsageColumns);
+            command.CommandText = "PRAGMA table_info('UsageReservations');";
+            using var reservationReader = await command.ExecuteReaderAsync();
+            var reservationColumns = new List<string>();
+            while (await reservationReader.ReadAsync()) reservationColumns.Add(reservationReader.GetString(1));
+            await reservationReader.DisposeAsync();
+            Assert.Contains("PendingCallJson", reservationColumns);
+            Assert.Contains("PendingSettlementJson", reservationColumns);
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='UsageReservations';";
+            Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+            var sqliteScript = context.GetService<IMigrator>().GenerateScript(
+                "20261224021403_AddMultiProviderAuthenticationSqlite", null, MigrationsSqlGenerationOptions.Default);
+            Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\" = COALESCE(\"SupplierReportedCost\", \"EstimatedCost\"), \"BaseCurrency\" = \"Currency\"", sqliteScript);
+            Assert.Contains("UPDATE \"CallDetails\" SET \"BaseCurrency\" = \"Currency\" WHERE \"Currency\" <> 'CNY'", sqliteScript);
+            Assert.Contains("UPDATE \"Quotas\" SET \"Currency\"", sqliteScript);
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteMigrationRoundTripsFractionalAmountQuotaLimits()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.GetService<IMigrator>().MigrateAsync("20261225072706_AddIdentityProviderManagementSqlite");
+            var existing = new Quota(Guid.NewGuid(), "existing", QuotaDimension.Amount, QuotaPeriod.Day, 10m,
+                null, null, null, null, "CNY");
+            context.Quotas.Add(existing);
+            await context.SaveChangesAsync();
+
+            await context.Database.MigrateAsync();
+            var fractional = new Quota(Guid.NewGuid(), "fractional", QuotaDimension.Amount, QuotaPeriod.Day, 0.75m,
+                null, null, null, null, "CNY");
+            context.Quotas.Add(fractional);
+            await context.SaveChangesAsync();
+
+            context.ChangeTracker.Clear();
+            Assert.Equal(10m, (await context.Quotas.SingleAsync(item => item.Id == existing.Id)).Limit);
+            Assert.Equal(0.75m, (await context.Quotas.SingleAsync(item => item.Id == fractional.Id)).Limit);
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteRepairMigrationRestoresOnlyLegacyCallCostCurrencies()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.GetService<IMigrator>().MigrateAsync("20261229073026_LinkCallDetailsToUsageReservationsSqlite");
+            var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var organizationId = Guid.NewGuid();
+            var employeeId = Guid.NewGuid();
+            var legacy = new CallRecord(Guid.NewGuid(), "legacy-usd", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+            legacy.SetIdentity(employeeId, null, null, organizationId);
+            legacy.SetRoute(Guid.NewGuid(), "Supplier", "upstream", "{}");
+            legacy.RecordUsage(1, 1, 0, 0, 10m, "USD", null, 1m, "CNY");
+            var converted = new CallRecord(Guid.NewGuid(), "converted-usd", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+            converted.SetIdentity(employeeId, null, null, organizationId);
+            converted.SetRoute(Guid.NewGuid(), "Supplier", "upstream", "{}");
+            converted.RecordUsage(1, 1, 0, 0, 10m, "USD", null, 7m, "CNY");
+            context.CallRecords.AddRange(legacy, converted);
+            await context.SaveChangesAsync();
+
+            await context.Database.MigrateAsync();
+            context.ChangeTracker.Clear();
+
+            Assert.Equal("USD", (await context.CallRecords.SingleAsync(item => item.Id == legacy.Id)).BaseCurrency);
+            var storedConverted = await context.CallRecords.SingleAsync(item => item.Id == converted.Id);
+            Assert.Equal("CNY", storedConverted.BaseCurrency);
+            Assert.Equal(70m, storedConverted.NormalizedCost);
         }
         finally
         {
@@ -202,6 +327,18 @@ public sealed class PersistenceTests
         Assert.Contains("CREATE TABLE \"Files\"", script);
         Assert.Contains("CREATE TABLE \"Batches\"", script);
         Assert.Contains("StateValue", script);
+        Assert.Contains("NormalizedCost", script);
+        Assert.Contains("CachedInputPerMillion", script);
+        Assert.Contains("UPDATE \"CallDetails\" SET \"NormalizedCost\" = COALESCE(\"SupplierReportedCost\", \"EstimatedCost\"), \"BaseCurrency\" = \"Currency\"", script);
+        Assert.Contains("UPDATE \"CallDetails\" SET \"BaseCurrency\" = \"Currency\" WHERE \"Currency\" <> 'CNY'", script);
+        Assert.Contains("UPDATE \"Quotas\" SET \"Currency\"", script);
+        Assert.Contains("CREATE TABLE \"UsageReservations\"", script);
+        Assert.Contains("ReservedAmount", script);
+        Assert.Contains("ALTER TABLE \"Quotas\" ALTER COLUMN \"Limit\" TYPE numeric", script);
+        Assert.Contains("IX_CallDetails_ReservationId", script);
+        Assert.Contains("PendingCallJson", script);
+        Assert.Contains("PendingSettlementJson", script);
+        Assert.Contains("TR_Budgets_RowVersion", script);
     }
 
     [PostgresFact]
@@ -240,8 +377,8 @@ public sealed class PersistenceTests
         Assert.Equal(2L, Convert.ToInt64(await command.ExecuteScalarAsync()));
         command.CommandText = "SELECT COUNT(*) FROM pg_indexes WHERE lower(indexname)='ix_models_supplierid_code' AND indexdef LIKE '%UNIQUE%';";
         Assert.Equal(1L, Convert.ToInt64(await command.ExecuteScalarAsync()));
-        command.CommandText = "SELECT COUNT(*) FROM pg_trigger WHERE tgname IN ('TR_RefreshTokens_RowVersion','TR_AuthorizationRequests_RowVersion','TR_QuotaUsages_RowVersion');";
-        Assert.Equal(3L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+        command.CommandText = "SELECT COUNT(*) FROM pg_trigger WHERE tgname IN ('TR_RefreshTokens_RowVersion','TR_AuthorizationRequests_RowVersion','TR_QuotaUsages_RowVersion','TR_Budgets_RowVersion');";
+        Assert.Equal(4L, Convert.ToInt64(await command.ExecuteScalarAsync()));
         command.CommandText = "SELECT COUNT(*) FROM pg_inherits WHERE inhparent IN ('\"UsageEvents\"'::regclass,'\"AuditLogs\"'::regclass);";
         Assert.True(Convert.ToInt64(await command.ExecuteScalarAsync()) >= 48);
         var organization = new Organization(Guid.NewGuid(), "Postgres Org", "PG", null, 0);
@@ -262,6 +399,103 @@ public sealed class PersistenceTests
         concurrent.Used = 2;
         await context.SaveChangesAsync();
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => second.SaveChangesAsync());
+    }
+
+    [PostgresFact]
+    public async Task PostgresReservationsPreventConcurrentBudgetOverrunAndSettleAtomically()
+    {
+        await using var container = new PostgreSqlBuilder("postgres:17-alpine")
+            .WithDatabase("anex_test")
+            .WithUsername("anex")
+            .WithPassword("test-only")
+            .Build();
+        await container.StartAsync();
+        var options = new DbContextOptionsBuilder<PostgresAnexDbContext>().UseNpgsql(container.GetConnectionString()).Options;
+        var now = new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
+        Guid organizationId;
+        Guid budgetId;
+        await using (var setup = new PostgresAnexDbContext(options))
+        {
+            await setup.Database.MigrateAsync();
+            var organization = new Organization(Guid.NewGuid(), "Reservation Org", "RES", null, 0);
+            organizationId = organization.Id;
+            var supplier = new Supplier(Guid.NewGuid(), "Reservation Supplier", Anex.Domain.ModelProtocol.OpenAiCompletions,
+                new Uri("https://reservation.invalid/v1"), "BearerToken");
+            var model = new ModelDefinition(Guid.NewGuid(), "reservation-model", "Reservation Model", supplier.Id,
+                Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", ModelCapabilities.Text, 8192, 1024);
+            var budget = new Budget(Guid.NewGuid(), organization.Id, null, "Reservation budget", 15m, "CNY",
+                now.AddDays(-1), now.AddDays(1));
+            budgetId = budget.Id;
+            await setup.Organizations.AddAsync(organization);
+            await setup.Suppliers.AddAsync(supplier);
+            await setup.Models.AddAsync(model);
+            await setup.Budgets.AddAsync(budget);
+            await setup.SaveChangesAsync();
+        }
+
+        CostService Service(PostgresAnexDbContext context, string traceId)
+        {
+            var unitOfWork = new UnitOfWork(context);
+            var permissions = new FixedPermissionAccessor(new PermissionContext(Guid.NewGuid(), organizationId,
+                DataScopeKind.Organization,
+                [Anex.Domain.Permissions.PlatformAdmin, Anex.Domain.Permissions.CostRead, Anex.Domain.Permissions.CostManage],
+                []));
+            var converter = new CurrencyConverter(unitOfWork, new FixedCostPolicy());
+            return new CostService(unitOfWork, permissions, new NoopAuditWriter(), new FixedCostClock(now),
+                new FixedTraceContext(traceId), converter);
+        }
+
+        await using var firstContext = new PostgresAnexDbContext(options);
+        await using var secondContext = new PostgresAnexDbContext(options);
+        var firstService = Service(firstContext, "reservation-first");
+        var secondService = Service(secondContext, "reservation-second");
+        var reservations = await Task.WhenAll(
+            firstService.ReserveUsageAsync("reservation-model", 1, 1, 10m, "CNY", now.AddMinutes(5)),
+            secondService.ReserveUsageAsync("reservation-model", 1, 1, 10m, "CNY", now.AddMinutes(5)));
+        Assert.Single(reservations, result => result.IsSuccess);
+        var rejected = Assert.Single(reservations, result => !result.IsSuccess);
+        Assert.Equal("budget-exceeded", rejected.Error!.Code);
+
+        await using (var verify = new PostgresAnexDbContext(options))
+        {
+            var budget = await verify.Budgets.SingleAsync(item => item.Id == budgetId);
+            Assert.Equal(10m, budget.ReservedAmount);
+            Assert.Equal(1, await verify.UsageReservations.CountAsync(item => item.Status == UsageReservation.ReservedStatus));
+        }
+
+        Guid concurrencyReservationId;
+        await using (var seed = new PostgresAnexDbContext(options))
+        {
+            var reservation = new UsageReservation(Guid.NewGuid(), organizationId, "concurrency-trace",
+                now, now.AddMinutes(5), now, "[]");
+            concurrencyReservationId = reservation.Id;
+            seed.UsageReservations.Add(reservation);
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var first = new PostgresAnexDbContext(options))
+        await using (var second = new PostgresAnexDbContext(options))
+        {
+            var firstReservation = await first.UsageReservations.SingleAsync(item => item.Id == concurrencyReservationId);
+            var secondReservation = await second.UsageReservations.SingleAsync(item => item.Id == concurrencyReservationId);
+            firstReservation.Settle(now);
+            await new UnitOfWork(first).SaveChangesAsync();
+            secondReservation.Release(now);
+            await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => new UnitOfWork(second).SaveChangesAsync());
+        }
+
+        var winner = reservations[0].IsSuccess ? firstService : secondService;
+        var lease = reservations.Single(result => result.IsSuccess).Value;
+        var settled = await winner.SettleUsageAsync(lease.Id, new UsageSettlement(1, 1, 1, 7m, "CNY"));
+        Assert.True(settled.IsSuccess, settled.Error?.ToString());
+        await using (var verify = new PostgresAnexDbContext(options))
+        {
+            var budget = await verify.Budgets.SingleAsync(item => item.Id == budgetId);
+            Assert.Equal(0m, budget.ReservedAmount);
+            Assert.Equal(7m, budget.UsedAmount);
+            Assert.Equal(1, await verify.UsageReservations.CountAsync(item =>
+                item.Status == UsageReservation.SettledStatus && item.TraceId != "concurrency-trace"));
+        }
     }
 
     private static string NewDatabasePath()
@@ -290,6 +524,33 @@ public sealed class PersistenceTests
 public sealed class TestClock(DateTimeOffset now) : IApplicationClock
 {
     public DateTimeOffset UtcNow => now;
+}
+
+public sealed class FixedCostClock(DateTimeOffset now) : IApplicationClock
+{
+    public DateTimeOffset UtcNow => now;
+}
+
+public sealed class FixedCostPolicy : ICostPolicy
+{
+    public string DefaultCurrency => "CNY";
+}
+
+public sealed class FixedPermissionAccessor(PermissionContext context) : IPermissionContextAccessor
+{
+    public PermissionContext Current { get; } = context;
+}
+
+public sealed class FixedTraceContext(string traceId) : ITraceContextAccessor
+{
+    public string TraceId { get; } = traceId;
+}
+
+public sealed class NoopAuditWriter : IAuditWriter
+{
+    public Task WriteAsync(string action, string resourceType, string resourceId, string result,
+        string traceId, string metadataJson = "{}", string category = "Management",
+        Guid? organizationId = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
 
 public sealed class PostgresFactAttribute : FactAttribute
