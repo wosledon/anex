@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to terminate the launched Copilot process when its wait is canceled (2026-12-29).
 
 using System.ComponentModel;
 using System.Diagnostics;
@@ -125,9 +126,14 @@ public sealed class CliCommands : ICliCommands
             startInfo.Environment["COPILOT_PROVIDER_WIRE_API"] = "completions";
             startInfo.Environment["COPILOT_MODEL"] = model;
             startInfo.Environment["COPILOT_PROVIDER_API_KEY_COMMAND"] = "anex token --print";
-            using var process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("Unable to launch Copilot CLI.");
-            await process.WaitForExitAsync(cancellationToken);
+            using var process = CopilotProcessLifecycle.Start(startInfo);
+            var exited = await process.WaitForExitAsync(cancellationToken);
+            if (!exited)
+            {
+                _error.WriteLine("Copilot CLI was canceled.");
+                return CliExitCodes.OperationalError;
+            }
+
             return process.ExitCode == 0 ? CliExitCodes.Success : CliExitCodes.OperationalError;
         }
         catch (Win32Exception)

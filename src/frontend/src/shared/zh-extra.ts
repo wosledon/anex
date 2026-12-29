@@ -20,6 +20,7 @@
 // Modified to localize the mobile navigation close action (2026-12-29).
 // Modified to translate employee setup guidance and clipboard feedback (2026-12-29).
 // Modified to translate API key expiry validation (2026-12-29).
+// Modified to translate unsaved-change confirmation actions (2026-12-29).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -192,6 +193,12 @@ export const zhExtra: Record<string, string> = {
   Client: '客户端',
   'Client setup guides': '客户端配置指南',
   Close: '关闭',
+  'Discard unsaved changes?': '放弃未保存的更改？',
+  'Your supplier details and any entered credential will be lost. This cannot be undone.':
+    '供应商详细信息和已输入的凭据将会丢失，此操作无法撤销。',
+  'Your personal route changes will be lost. This cannot be undone.': '个人路由更改将会丢失，此操作无法撤销。',
+  'Keep editing': '继续编辑',
+  'Discard changes': '放弃更改',
   Code: '编码',
   'Code CLI': 'Code CLI',
   'Comma-separated labels, for example core,region:cn-east.': '逗号分隔的标签，例如 core,region:cn-east。',

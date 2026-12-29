@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to prevent dismissal while a confirmed action is pending (2026-12-29).
+// Modified to support context-specific cancel labels for unsaved changes (2026-12-29).
 
 import { AppDialog } from '../../components/ui/AppDialog'
 import { AppButton } from '../../components/ui/AppButton'
@@ -20,6 +21,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
   tone = 'primary',
   loading,
   onConfirm,
@@ -29,6 +31,7 @@ export function ConfirmDialog({
   title: string
   description: string
   confirmLabel?: string
+  cancelLabel?: string
   tone?: 'primary' | 'error'
   loading?: boolean
   onConfirm: () => void
@@ -46,7 +49,7 @@ export function ConfirmDialog({
       actions={
         <>
           <AppButton color="inherit" onClick={onClose} disabled={loading}>
-            {t('Cancel')}
+            {t(cancelLabel)}
           </AppButton>
           <AppButton color={tone} variant="contained" loading={loading} onClick={onConfirm}>
             {t(confirmLabel)}
