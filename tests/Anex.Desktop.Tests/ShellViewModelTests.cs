@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified to verify ZCode configuration failure rolls back connector startup (2026-12-29).
 
 using Anex.Client.Core.Api;
 using Anex.Client.Core.Authentication;
@@ -92,6 +93,71 @@ public sealed class ShellViewModelTests
     });
 
     [Fact]
+    public Task ZCodeConfigurationFailureStopsNewlyStartedConnector() => RunHeadless(async () =>
+    {
+        var tokens = new FakeTokenService();
+        tokens.SetAuthenticated();
+        var connector = new FakeConnectorHost();
+        var notifications = new FakeNotificationService();
+        var configuration = new FakeClientConfigurationService
+        {
+            ZCodeFailure = new InvalidOperationException("ZCode configuration failed.")
+        };
+        var vm = CreateViewModel(tokens, new FakeAuthenticationService(tokens), notifications: notifications,
+            connector: connector, configuration: configuration);
+        await vm.InitializeAsync();
+
+        await vm.ConfigureZCodeCommand.ExecuteAsync(null);
+
+        Assert.False(connector.Status.IsRunning);
+        Assert.False(vm.IsConnectorRunning);
+        Assert.Equal("Stopped", vm.ConnectorAddress);
+        Assert.False(configuration.ZCodeConfigured);
+        Assert.Contains(notifications.Items, item => item.Level == DesktopNotificationLevel.Error &&
+            item.Message.Contains("ZCode configuration failed.", StringComparison.Ordinal));
+    });
+
+    [Fact]
+    public Task ZCodeConfigurationFailureKeepsPreviouslyRunningConnector() => RunHeadless(async () =>
+    {
+        var tokens = new FakeTokenService();
+        tokens.SetAuthenticated();
+        var connector = new FakeConnectorHost();
+        await connector.StartAsync();
+        var configuration = new FakeClientConfigurationService
+        {
+            ZCodeFailure = new InvalidOperationException("ZCode configuration failed.")
+        };
+        var vm = CreateViewModel(tokens, new FakeAuthenticationService(tokens), connector: connector, configuration: configuration);
+        await vm.InitializeAsync();
+
+        await vm.ConfigureZCodeCommand.ExecuteAsync(null);
+
+        Assert.True(connector.Status.IsRunning);
+        Assert.True(vm.IsConnectorRunning);
+    });
+
+    [Fact]
+    public Task ZCodeStatusRefreshFailureDoesNotUndoCompletedConfiguration() => RunHeadless(async () =>
+    {
+        var tokens = new FakeTokenService();
+        tokens.SetAuthenticated();
+        var connector = new FakeConnectorHost();
+        var configuration = new FakeClientConfigurationService();
+        var vm = CreateViewModel(tokens, new FakeAuthenticationService(tokens), connector: connector, configuration: configuration);
+        await vm.InitializeAsync();
+        tokens.StatusFailure = new InvalidOperationException("Status refresh failed.");
+
+        await vm.ConfigureZCodeCommand.ExecuteAsync(null);
+
+        Assert.True(configuration.ZCodeConfigured);
+        Assert.True(connector.Status.IsRunning);
+        await Task.Delay(20);
+        Assert.True(vm.IsConnectorRunning);
+        Assert.Contains("Status refresh failed.", vm.NotificationText);
+    });
+
+    [Fact]
     public Task PersonalRoutesRemainInEmployeeWeb() => RunHeadless(async () =>
     {
         var tokens = new FakeTokenService();
@@ -165,6 +231,8 @@ public sealed class ShellViewModelTests
 
         public string AccessToken { get; set; } = "short-lived-token";
 
+        public Exception? StatusFailure { get; set; }
+
         public event EventHandler? TokenRotated;
 
         public event EventHandler? AuthenticationRequired;
@@ -205,7 +273,8 @@ public sealed class ShellViewModelTests
 
         public Task ClearAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<ClientTokenStatus> GetStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(_status);
+        public Task<ClientTokenStatus> GetStatusAsync(CancellationToken cancellationToken = default) =>
+            StatusFailure is not null ? Task.FromException<ClientTokenStatus>(StatusFailure) : Task.FromResult(_status);
     }
 
     private sealed class FakeAuthenticationService : IAuthenticationService
@@ -278,11 +347,18 @@ public sealed class ShellViewModelTests
     {
         public bool ZCodeConfigured { get; private set; }
 
+        public Exception? ZCodeFailure { get; init; }
+
         public Task<ClientConfigurationResult> ConfigureCopilotAsync(string model = "company-default", bool useLocalConnector = false, CancellationToken cancellationToken = default) =>
             Task.FromResult(new ClientConfigurationResult { Target = "Copilot", Endpoint = "https://anex.corp.example/v1", Instructions = "Copilot" });
 
         public Task<ClientConfigurationResult> ConfigureZCodeAsync(string model = "company-default", CancellationToken cancellationToken = default)
         {
+            if (ZCodeFailure is not null)
+            {
+                return Task.FromException<ClientConfigurationResult>(ZCodeFailure);
+            }
+
             ZCodeConfigured = true;
             return Task.FromResult(new ClientConfigurationResult { Target = "ZCode", Endpoint = "http://127.0.0.1:8787/v1", Instructions = "ZCode" });
         }

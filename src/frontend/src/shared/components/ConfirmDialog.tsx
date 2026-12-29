@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to prevent dismissal while a confirmed action is pending (2026-12-29).
 
 import { AppDialog } from '../../components/ui/AppDialog'
 import { AppButton } from '../../components/ui/AppButton'
@@ -38,12 +39,13 @@ export function ConfirmDialog({
     <AppDialog
       open={open}
       onClose={onClose}
+      dismissDisabled={loading}
       title={t(title)}
       description={t(description)}
       size="xs"
       actions={
         <>
-          <AppButton color="inherit" onClick={onClose}>
+          <AppButton color="inherit" onClick={onClose} disabled={loading}>
             {t('Cancel')}
           </AppButton>
           <AppButton color={tone} variant="contained" loading={loading} onClick={onConfirm}>

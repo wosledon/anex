@@ -19,6 +19,7 @@
 // Modified to translate personal supplier model pricing fields (2026-12-25).
 // Modified to localize the mobile navigation close action (2026-12-29).
 // Modified to translate employee setup guidance and clipboard feedback (2026-12-29).
+// Modified to translate API key expiry validation (2026-12-29).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -1426,12 +1427,15 @@ export const zhExtra: Record<string, string> = {
   'The secret is shown once after creation. Store it in a secret manager or environment variable.':
     '密钥仅在创建后显示一次。请将其保存在密钥管理器或环境变量中。',
   'Enter a name for the API key.': '请输入 API 密钥名称。',
+  'API key names must be 120 characters or fewer.': 'API 密钥名称不能超过 120 个字符。',
   'Select at least one scope.': '请至少选择一个授权范围。',
   'API key created. Copy the secret now.': 'API 密钥已创建，请立即复制密钥。',
   'Unable to create API key.': '无法创建 API 密钥。',
   'Key name': '密钥名称',
   'Choose only the scopes this client needs.': '仅选择此客户端需要的授权范围。',
   'Expires on': '到期日期',
+  'Choose an expiration date.': '请选择到期日期。',
+  'Choose an expiration date within the next 365 days.': '请选择未来 365 天内的到期日期。',
   'Maximum 365 days from creation.': '最长不超过创建后 365 天。',
   'API key created': 'API 密钥已创建',
   'Copy this secret now. It will not be shown again.': '请立即复制此密钥，之后将不再显示。',

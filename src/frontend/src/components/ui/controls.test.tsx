@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to verify pending confirmations cannot be dismissed accidentally (2026-12-29).
 
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -16,10 +17,12 @@ import { AppButton } from './AppButton'
 import { AppTextField } from './AppTextField'
 import { AppSelect } from './AppSelect'
 import { AppSwitch } from './AppSwitch'
+import { AppCheckboxGroup } from './AppCheckboxGroup'
 import { AppDialog } from './AppDialog'
 import { StatusChip } from './StatusChip'
 import { LocaleProvider, useI18n } from '../../shared/i18n'
 import { SnackbarProvider } from './SnackbarProvider'
+import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 
 function StatusLocaleProbe() {
   const { locale, setLocale } = useI18n()
@@ -58,6 +61,25 @@ describe('base UI controls', () => {
     render(<AppSwitch checked={false} onChange={onChange} label="Enable route" />)
     fireEvent.click(screen.getByRole('checkbox'))
     expect(onChange).toHaveBeenCalledWith(true)
+  })
+
+  it('associates checkbox group errors and supports invalid-field focus', () => {
+    render(
+      <AppCheckboxGroup
+        label="Scopes"
+        helperText="Select at least one scope."
+        error
+        value={[]}
+        onChange={vi.fn()}
+        options={[{ value: 'model:invoke', label: 'Invoke models' }]}
+      />,
+    )
+
+    const group = screen.getByRole('group', { name: 'Scopes' })
+    expect(group).toHaveAttribute('aria-invalid', 'true')
+    expect(group).toHaveAttribute('tabindex', '-1')
+    expect(group).toHaveAccessibleDescription('Select at least one scope.')
+    expect(screen.getByRole('checkbox', { name: 'Invoke models' })).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('shows loading state and disables a button', () => {
@@ -100,6 +122,28 @@ describe('base UI controls', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps confirmation dialogs open while the confirmed action is pending', () => {
+    const onClose = vi.fn()
+    render(
+      <ConfirmDialog
+        open
+        loading
+        title="Revoke API key?"
+        description="This cannot be undone."
+        confirmLabel="Revoke"
+        onConfirm={vi.fn()}
+        onClose={onClose}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape', code: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   it('localizes status chips with the selected locale', () => {

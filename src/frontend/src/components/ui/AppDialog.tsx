@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to prevent accidental dismissal during critical dialog flows (2026-12-29).
 
 import { useId, type ReactNode } from 'react'
 import Dialog, { type DialogProps } from '@mui/material/Dialog'
@@ -39,6 +40,7 @@ export type AppDialogProps = Omit<DialogProps, 'title' | 'children' | 'maxWidth'
   actions?: ReactNode
   description?: string
   size?: AppDialogSize
+  dismissDisabled?: boolean
 }
 
 export function AppDialog({
@@ -48,18 +50,24 @@ export function AppDialog({
   actions,
   onClose,
   size = 'md',
+  dismissDisabled = false,
+  disableEscapeKeyDown,
   PaperProps,
   ...props
 }: AppDialogProps) {
   const { t } = useI18n()
   const titleId = useId()
   const descriptionId = useId()
+  const handleClose: NonNullable<DialogProps['onClose']> = (event, reason) => {
+    if (!dismissDisabled) onClose?.(event, reason)
+  }
   return (
     <Dialog
       {...props}
       fullWidth
       maxWidth={false}
-      onClose={onClose}
+      disableEscapeKeyDown={dismissDisabled || disableEscapeKeyDown}
+      onClose={handleClose}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       PaperProps={{
@@ -122,7 +130,8 @@ export function AppDialog({
         ) : null}
         <IconButton
           aria-label={t('Close')}
-          onClick={() => onClose?.({}, 'escapeKeyDown')}
+          disabled={dismissDisabled}
+          onClick={(event) => handleClose(event, 'escapeKeyDown')}
           sx={{ position: 'absolute', right: { xs: 10, sm: 16 }, top: { xs: 10, sm: 14 } }}
         >
           <CloseIcon fontSize="small" />

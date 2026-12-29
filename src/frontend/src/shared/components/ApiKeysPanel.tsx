@@ -10,8 +10,13 @@
 // limitations under the License.
 
 // Modified for the responsive dialog system (2026-12-23).
-import { useState } from 'react'
+// Modified for validated keyboard-friendly key creation and protected one-time secrets (2026-12-29).
+import { useId, useState } from 'react'
+import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
+import { Controller, useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import Typography from '@mui/material/Typography'
 import { AppButton } from '../../components/ui/AppButton'
 import { AppCheckboxGroup } from '../../components/ui/AppCheckboxGroup'
@@ -46,14 +51,40 @@ const scopeOptions = [
 ]
 
 const defaultExpiry = () => new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10)
+const minimumExpiry = () => new Date().toISOString().slice(0, 10)
+// Expiry is submitted at the end of the selected UTC day, so keep the exact backend limit within 365 days.
+const maximumExpiry = () => new Date(Date.now() + 364 * 86400000).toISOString().slice(0, 10)
+
+const createKeySchema = z.object({
+  name: z
+    .string()
+    .refine((value) => value.trim().length > 0, 'Enter a name for the API key.')
+    .max(120, 'API key names must be 120 characters or fewer.'),
+  scopes: z.array(z.string()).min(1, 'Select at least one scope.'),
+  expiresOn: z
+    .string()
+    .min(1, 'Choose an expiration date.')
+    .refine((value) => value >= minimumExpiry() && value <= maximumExpiry(),
+      'Choose an expiration date within the next 365 days.'),
+})
+
+type CreateKeyForm = z.infer<typeof createKeySchema>
+
+const createKeyDefaults = (): CreateKeyForm => ({
+  name: '',
+  scopes: ['model:invoke', 'model:read'],
+  expiresOn: defaultExpiry(),
+})
 
 export function ApiKeysPanel() {
   const { t } = useI18n()
   const { showSnackbar } = useSnackbar()
+  const createFormId = useId()
+  const createForm = useForm<CreateKeyForm>({
+    resolver: zodResolver(createKeySchema),
+    defaultValues: createKeyDefaults(),
+  })
   const [createOpen, setCreateOpen] = useState(false)
-  const [name, setName] = useState('')
-  const [scopes, setScopes] = useState<string[]>(['model:invoke', 'model:read'])
-  const [expiresOn, setExpiresOn] = useState(defaultExpiry)
   const [createdSecret, setCreatedSecret] = useState<string | null>(null)
   const [createdName, setCreatedName] = useState('')
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyView | null>(null)
@@ -75,6 +106,26 @@ export function ApiKeysPanel() {
     method: 'POST',
     invalidate: [queryKeys.employee('api-keys')],
   })
+
+  const createKey = async (values: CreateKeyForm) => {
+    if (createMutation.isPending) return
+    try {
+      const response = await createMutation.mutateAsync(
+        apiKeyCreateRequest({
+          name: values.name.trim(),
+          scopes: values.scopes,
+          expiresAt: new Date(`${values.expiresOn}T23:59:59Z`).toISOString(),
+        }),
+      )
+      setCreatedName(response.apiKey.name)
+      setCreatedSecret(response.secret)
+      createForm.reset(createKeyDefaults())
+      setCreateOpen(false)
+      showSnackbar(t('API key created. Copy the secret now.'))
+    } catch (error) {
+      showSnackbar(error instanceof Error ? error.message : t('Unable to create API key.'), 'error')
+    }
+  }
 
   const columns: GridColDef<ApiKeyView>[] = [
     { field: 'name', headerName: t('Name'), flex: 1, minWidth: 150 },
@@ -165,77 +216,89 @@ export function ApiKeysPanel() {
       <AppDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+        dismissDisabled={createMutation.isPending}
         title={t('Create API key')}
         description={t('The secret is shown once after creation. Store it in a secret manager or environment variable.')}
         size="md"
         actions={
           <>
-            <AppButton color="inherit" onClick={() => setCreateOpen(false)}>
+            <AppButton color="inherit" onClick={() => setCreateOpen(false)} disabled={createMutation.isPending}>
               {t('Cancel')}
             </AppButton>
             <AppButton
+              type="submit"
+              form={createFormId}
               variant="contained"
               loading={createMutation.isPending}
-              onClick={async () => {
-                if (!name.trim()) {
-                  showSnackbar(t('Enter a name for the API key.'), 'error')
-                  return
-                }
-                if (scopes.length === 0) {
-                  showSnackbar(t('Select at least one scope.'), 'error')
-                  return
-                }
-                try {
-                  const response = await createMutation.mutateAsync(
-                    apiKeyCreateRequest({
-                      name: name.trim(),
-                      scopes,
-                      expiresAt: expiresOn ? new Date(`${expiresOn}T23:59:59Z`).toISOString() : null,
-                    }),
-                  )
-                  setCreatedName(response.apiKey.name)
-                  setCreatedSecret(response.secret)
-                  setName('')
-                  setScopes(['model:invoke', 'model:read'])
-                  setExpiresOn(defaultExpiry())
-                  setCreateOpen(false)
-                  showSnackbar(t('API key created. Copy the secret now.'))
-                } catch (error) {
-                  showSnackbar(error instanceof Error ? error.message : t('Unable to create API key.'), 'error')
-                }
-              }}
             >
               {t('Create API key')}
             </AppButton>
           </>
         }
       >
-        <Stack spacing={2.5} sx={{ pt: 1 }}>
-          <AppTextField
-            label={t('Key name')}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoFocus
-          />
-          <AppCheckboxGroup
-            label={t('Scopes')}
-            value={scopes}
-            onChange={setScopes}
-            options={scopeOptions.map((option) => ({ value: option.value, label: t(option.label) }))}
-            helperText={t('Choose only the scopes this client needs.')}
-          />
-          <AppDatePicker
-            label={t('Expires on')}
-            value={expiresOn}
-            onChange={(event) => setExpiresOn(event.target.value)}
-            helperText={t('Maximum 365 days from creation.')}
-          />
-        </Stack>
+        <Box
+          component="form"
+          id={createFormId}
+          onSubmit={createForm.handleSubmit(createKey)}
+          noValidate
+        >
+          <Stack spacing={2.5} sx={{ pt: 1 }}>
+            <Controller
+              name="name"
+              control={createForm.control}
+              render={({ field, fieldState }) => (
+                <AppTextField
+                  {...field}
+                  label={t('Key name')}
+                  error={fieldState.invalid}
+                  helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
+                  autoFocus
+                />
+              )}
+            />
+            <Controller
+              name="scopes"
+              control={createForm.control}
+              render={({ field, fieldState }) => (
+                <AppCheckboxGroup
+                  {...field}
+                  label={t('Scopes')}
+                  options={scopeOptions.map((option) => ({ value: option.value, label: t(option.label) }))}
+                  error={fieldState.invalid}
+                  helperText={
+                    fieldState.error?.message
+                      ? t(fieldState.error.message)
+                      : t('Choose only the scopes this client needs.')
+                  }
+                />
+              )}
+            />
+            <Controller
+              name="expiresOn"
+              control={createForm.control}
+              render={({ field, fieldState }) => (
+                <AppDatePicker
+                  {...field}
+                  label={t('Expires on')}
+                  required
+                  inputProps={{ min: minimumExpiry(), max: maximumExpiry() }}
+                  error={fieldState.invalid}
+                  helperText={
+                    fieldState.error?.message
+                      ? t(fieldState.error.message)
+                      : t('Maximum 365 days from creation.')
+                  }
+                />
+              )}
+            />
+          </Stack>
+        </Box>
       </AppDialog>
 
       <AppDialog
         open={createdSecret !== null}
         onClose={() => setCreatedSecret(null)}
+        dismissDisabled
         title={t('API key created')}
         description={t('Copy this secret now. It will not be shown again.')}
         size="md"
