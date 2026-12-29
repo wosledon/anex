@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to confirm before discarding unsaved personal route edits (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -31,6 +32,7 @@ import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { personalRouteSchema, type PersonalRouteFormValues } from '../../shared/forms/schemas'
+import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
 import { personalRouteRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type {
@@ -96,6 +98,8 @@ export function PersonalRoutingPage() {
   const backupSupplierId = useWatch({ control: form.control, name: 'backupSupplierId' })
   const primarySupplier = suppliers.data?.items.find((supplier) => supplier.id === primarySupplierId)
   const backupSupplier = suppliers.data?.items.find((supplier) => supplier.id === backupSupplierId)
+  const saving = save.isPending || update.isPending
+  const closeGuard = useDiscardChanges(form.formState.isDirty, () => setOpen(false))
 
   const graph = useMemo<{ nodes: DagNode[]; edges: DagEdge[] }>(() => {
     if (!selected) return { nodes: [], edges: [] }
@@ -335,7 +339,8 @@ export function PersonalRoutingPage() {
       )}
       <AppDialog
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeGuard.requestClose}
+        dismissDisabled={saving}
         title={editing ? t('Edit personal route') : t('Create personal route')}
         description={t(
           'Complete route structure: model → model routing strategy → primary supplier → optional backup supplier.',
@@ -343,12 +348,12 @@ export function PersonalRoutingPage() {
         size="lg"
         actions={
           <>
-            <AppButton color="inherit" onClick={() => setOpen(false)}>
+            <AppButton color="inherit" onClick={closeGuard.requestClose} disabled={saving}>
               {t('Cancel')}
             </AppButton>
             <AppButton
               variant="contained"
-              loading={save.isPending || update.isPending}
+              loading={saving}
               onClick={form.handleSubmit(async (values) => {
                 const model = models.data?.items.find((item) => item.code === values.modelCode)
                 if (!model) {
@@ -486,6 +491,16 @@ export function PersonalRoutingPage() {
           />
         </Stack>
       </AppDialog>
+      <ConfirmDialog
+        open={closeGuard.discardOpen}
+        onClose={closeGuard.keepEditing}
+        title={t('Discard unsaved changes?')}
+        description={t('Your personal route changes will be lost. This cannot be undone.')}
+        cancelLabel={t('Keep editing')}
+        confirmLabel={t('Discard changes')}
+        tone="error"
+        onConfirm={closeGuard.discardChanges}
+      />
       <ConfirmDialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}

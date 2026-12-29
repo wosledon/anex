@@ -13,6 +13,7 @@
 // Modified to cover narrow filter layout and mobile navigation dismissal (2026-12-29).
 // Modified to cover route focus reset, clipboard failure, and localized help (2026-12-29).
 // Modified to cover validated key creation and protected one-time secrets (2026-12-29).
+// Modified to cover unsaved supplier and personal route discard protection (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -89,6 +90,11 @@ test('employee creates a personal model → strategy → supplier route', async 
   await page.getByRole('button', { name: 'New personal route' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Route name').fill('Review workflow')
+  await page.keyboard.press('Escape')
+  const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await expect(discardDialog).toBeVisible()
+  await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByLabel('Route name')).toHaveValue('Review workflow')
   await dialog.getByRole('combobox', { name: 'Model', exact: true }).click()
   await page.getByRole('option', { name: 'Atlas Code 70B' }).click()
   await dialog.getByRole('combobox', { name: 'Primary upstream model' }).click()
@@ -112,6 +118,28 @@ test('employee adds a write-only personal supplier credential', async ({ page })
   await dialog.getByRole('button', { name: 'Save supplier' }).click()
   await expect(page.getByText('Personal supplier created.')).toBeVisible()
   await expect(page.getByText('write-only-secret')).toHaveCount(0)
+})
+
+test('employee confirms before discarding unsaved supplier credentials', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await page.getByRole('link', { name: 'Suppliers', exact: true }).click()
+  await page.getByRole('button', { name: 'Add personal supplier' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add personal supplier' })
+  await dialog.getByLabel('Supplier name').fill('Unsaved supplier')
+  await dialog.getByLabel('Endpoint').fill('https://unsaved.example/v1')
+  await dialog.getByLabel('Supplier credential').fill('unsaved-secret')
+
+  await page.keyboard.press('Escape')
+  const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await expect(discardDialog).toBeVisible()
+  await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByLabel('Supplier name')).toHaveValue('Unsaved supplier')
+  await expect(dialog.getByLabel('Supplier credential')).toHaveValue('unsaved-secret')
+
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await discardDialog.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('unsaved-secret')).toHaveCount(0)
 })
 
 test('employee creates and revokes a scoped API key', async ({ page }) => {

@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to configure personal supplier model prices and cached input prices (2026-12-25).
+// Modified to confirm before discarding unsaved supplier details or credentials (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -34,6 +35,7 @@ import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { personalSupplierSchema, type PersonalSupplierFormValues } from '../../shared/forms/schemas'
+import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
 import { personalSupplierRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type { PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
@@ -111,6 +113,8 @@ export function SuppliersPage() {
     defaultValues: emptySupplier,
   })
   const modelFields = useFieldArray({ control: form.control, name: 'models' })
+  const saving = save.isPending || update.isPending
+  const closeGuard = useDiscardChanges(form.formState.isDirty, () => setOpen(false))
   const enterprise = data?.items.find((supplier) => supplier.kind === 'enterprise-default')
   const personal = data?.items.filter((supplier) => supplier.kind === 'personal') ?? []
 
@@ -287,18 +291,19 @@ export function SuppliersPage() {
       )}
       <AppDialog
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={closeGuard.requestClose}
+        dismissDisabled={saving}
         title={editing ? t('Edit {name}', { name: editing.name }) : t('Add personal supplier')}
         description={t('Enable the supplier only after confirming its data-use, retention and compliance policy.')}
         size="lg"
         actions={
           <>
-            <AppButton color="inherit" onClick={() => setOpen(false)}>
+            <AppButton color="inherit" onClick={closeGuard.requestClose} disabled={saving}>
               {t('Cancel')}
             </AppButton>
             <AppButton
               variant="contained"
-              loading={save.isPending || update.isPending}
+              loading={saving}
               onClick={form.handleSubmit(async (values) => {
                 if (!editing && !values.credential) {
                   form.setError('credential', { message: 'Enter a credential for a new supplier.' })
@@ -512,6 +517,16 @@ export function SuppliersPage() {
           />
         </Stack>
       </AppDialog>
+      <ConfirmDialog
+        open={closeGuard.discardOpen}
+        onClose={closeGuard.keepEditing}
+        title={t('Discard unsaved changes?')}
+        description={t('Your supplier details and any entered credential will be lost. This cannot be undone.')}
+        cancelLabel={t('Keep editing')}
+        confirmLabel={t('Discard changes')}
+        tone="error"
+        onConfirm={closeGuard.discardChanges}
+      />
       <AppDialog
         open={Boolean(testing)}
         onClose={() => setTesting(null)}
