@@ -11,10 +11,12 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to route device authorization through the signed-in user (2026-12-25).
 // Modified to lazy-load route pages and reduce the initial JavaScript bundle (2026-12-29).
+// Modified to reset scroll and focus across route and layout changes (2026-12-29).
 
 import { lazy, type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { ConsoleLayout } from './shared/components/ConsoleLayout'
+import { RouteNavigationEffects } from './shared/components/RouteNavigationEffects'
 import { LoginPage } from './shared/components/LoginPage'
 import { DeviceApprovalPage } from './shared/components/DeviceApprovalPage'
 import { AuthCallbackPage, ForbiddenPage, NotFoundPage } from './shared/components/AuthPages'
@@ -287,7 +289,7 @@ function EmployeeLayout() {
   )
 }
 
-export function AppRouter() {
+function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -647,5 +649,14 @@ export function AppRouter() {
       </Route>
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
+  )
+}
+
+export function AppRouter() {
+  return (
+    <>
+      <RouteNavigationEffects />
+      <AppRoutes />
+    </>
   )
 }

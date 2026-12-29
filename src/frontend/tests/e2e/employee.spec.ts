@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified to cover narrow filter layout and mobile navigation dismissal (2026-12-29).
+// Modified to cover route focus reset, clipboard failure, and localized help (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -35,6 +36,24 @@ test('employee overview remains usable on a narrow screen', async ({ page }) => 
   await expect(page.getByRole('navigation', { name: 'Employee workspace navigation' })).toBeVisible()
   await page.getByRole('button', { name: 'Close navigation' }).click()
   await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('employee route navigation resets scroll and keyboard focus', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+
+  await page.getByRole('link', { name: 'Model center', exact: true }).click()
+
+  await expect(page.getByRole('heading', { name: 'Model center', level: 1 })).toBeVisible()
+  await expect(page.getByRole('main')).toBeFocused()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+
+  await page.getByRole('link', { name: 'Anex home' }).click()
+  await expect(page).toHaveURL(/\/employee$/)
+  await expect(page.getByRole('main')).toBeFocused()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
 })
 
 test('employee model filters remain within a narrow viewport', async ({ page }) => {
@@ -120,6 +139,42 @@ test('employee help documents the session connector credential without identity 
   await expect(page.getByText(/X-Anex-Connector-Key/)).toBeVisible()
   await expect(page.getByText(/no upstream Anex identity privileges/)).toBeVisible()
   await expect(page.getByText('anex-local')).toHaveCount(0)
+})
+
+test('employee help reports clipboard failure without a false success or page error', async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (error) => pageErrors.push(error.message))
+  await loginAs(page, 'employee')
+  await page.getByRole('link', { name: 'Connect & help' }).click()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) },
+    })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false })
+  })
+
+  await page.getByRole('button', { name: 'Copy instructions' }).click()
+
+  await expect(page.getByRole('alert')).toContainText('Unable to copy. Select the text and copy it manually.')
+  await expect(page.getByText('Setup instructions copied.')).toHaveCount(0)
+  expect(pageErrors).toEqual([])
+})
+
+test('employee help localizes setup steps and common questions', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await page.getByRole('button', { name: 'Switch to 简体中文' }).click()
+  await page.getByRole('link', { name: '接入与帮助' }).click()
+
+  await expect(page.getByRole('heading', { name: '接入与帮助', level: 1 })).toBeVisible()
+  await expect(page.getByText('安装并打开 Anex 桌面端。')).toBeVisible()
+  await expect(page.getByText('使用公司账户登录并完成 MFA。')).toBeVisible()
+  await page.getByRole('button', { name: '我需要 API 密钥吗？' }).click()
+  await expect(page.getByText(/交互式工具和 Anex CLI 不需要/)).toBeVisible()
+  await page.getByRole('tab', { name: 'IDE 插件' }).click()
+  await expect(page.getByText('安装 Anex IDE 插件。')).toBeVisible()
+  await page.getByRole('tab', { name: 'ZCode' }).click()
+  await expect(page.getByText(/每个会话随机生成的连接器凭据/)).toBeVisible()
 })
 
 test('employee usage records remain personal and filterable', async ({ page }) => {

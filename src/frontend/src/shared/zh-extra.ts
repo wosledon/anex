@@ -18,6 +18,7 @@
 // Modified for built-in role localization (2026-12-23).
 // Modified to translate personal supplier model pricing fields (2026-12-25).
 // Modified to localize the mobile navigation close action (2026-12-29).
+// Modified to translate employee setup guidance and clipboard feedback (2026-12-29).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -912,6 +913,46 @@ export const zhExtra: Record<string, string> = {
   'Personal costs exported.': '个人费用已导出。',
   'Other devices signed out.': '其他设备已退出。',
   'Setup instructions copied.': '配置说明已复制。',
+  'Install and open Anex Desktop.': '安装并打开 Anex 桌面端。',
+  'Sign in with your company account and complete MFA.': '使用公司账户登录并完成 MFA。',
+  'Review account, device and token status.': '检查账户、设备和令牌状态。',
+  'Configure Copilot CLI, ZCode or your IDE plugin.': '配置 Copilot CLI、ZCode 或 IDE 插件。',
+  'Start the local connector or run diagnostics.': '启动本地连接器或运行诊断。',
+  'Install Anex CLI.': '安装 Anex CLI。',
+  'Run anex login and complete company MFA.': '运行 anex login 并完成公司 MFA。',
+  'Run anex connect copilot.': '运行 anex connect copilot。',
+  'Keep the connector running for automatic token refresh.': '保持连接器运行，以便自动刷新令牌。',
+  'Open the desktop Agent.': '打开桌面 Agent。',
+  'Choose company login.': '选择公司登录。',
+  'Complete MFA and return to the application.': '完成 MFA 并返回应用。',
+  'Confirm the device session.': '确认设备会话。',
+  'Install the Anex IDE plugin.': '安装 Anex IDE 插件。',
+  'Open the sign-in panel.': '打开登录面板。',
+  'Complete company authentication.': '完成公司认证。',
+  'Choose an authorized company model.': '选择已授权的公司模型。',
+  'Run anex login.': '运行 anex login。',
+  'Run anex workspace init in your project.': '在项目中运行 anex workspace init。',
+  'Run anex connect zcode.': '运行 anex connect zcode。',
+  'Use http://127.0.0.1:8787/v1 with the random per-session connector credential.':
+    '使用 http://127.0.0.1:8787/v1，并提供每个会话随机生成的连接器凭据。',
+  'Send the credential in the X-Anex-Connector-Key header. It has no upstream Anex identity privileges.':
+    '通过 X-Anex-Connector-Key 请求头发送凭据。该凭据没有上游 Anex 身份权限。',
+  'Open Anex Desktop → Company sign-in → Connect a client': '打开 Anex 桌面端 → 公司登录 → 连接客户端',
+  'Company login → MFA → Return to Agent': '公司登录 → MFA → 返回 Agent',
+  'IDE → Anex → Sign in with company account': 'IDE → Anex → 使用公司账户登录',
+  'Do I need an API key?': '我需要 API 密钥吗？',
+  'Will my token expire?': '我的令牌会过期吗？',
+  'Access tokens default to 15 minutes and refresh automatically. Refresh tokens rotate on every use. If a session is revoked, sign in again.':
+    '访问令牌默认有效期为 15 分钟，并会自动刷新。刷新令牌每次使用都会轮换。如果会话被撤销，请重新登录。',
+  'Do I need to sign in again on a new device?': '更换设备后需要重新登录吗？',
+  'Yes. Each device has its own session. Review active devices and sign out any device you no longer use.':
+    '需要。每台设备都有独立会话。请检查活跃设备，并退出不再使用的设备。',
+  'What if my device is lost?': '设备丢失后怎么办？',
+  'Open Login devices on a trusted device and sign out other sessions. Contact your administrator if you cannot access your account.':
+    '在可信设备上打开“登录设备”，退出其他会话。如果无法访问账户，请联系管理员。',
+  'Does Anex decide tool approvals?': 'Anex 会决定工具审批吗？',
+  'No. Your tool owns the approval. Anex records the approval event and its integrity metadata.':
+    '不会。审批由您的工具负责。Anex 仅记录审批事件及其完整性元数据。',
   'Personal layout recalculated.': '个人布局已重新计算。',
   'Personal route updated.': '个人路由已更新。',
   'Personal route created.': '个人路由已创建。',
@@ -924,6 +965,7 @@ export const zhExtra: Record<string, string> = {
   'Workspace heartbeat sent.': '工作区心跳已发送。',
   'Sign-in could not be completed.': '无法完成登录。',
   'Copied to clipboard.': '已复制到剪贴板。',
+  'Unable to copy. Select the text and copy it manually.': '无法复制，请选择文本后手动复制。',
   'Choose an available model.': '请选择可用模型。',
   'No retry was required.': '无需重试。',
   'No failures': '无失败',
