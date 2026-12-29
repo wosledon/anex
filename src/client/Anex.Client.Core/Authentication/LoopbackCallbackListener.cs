@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to keep waiting after unrelated loopback browser requests (2026-12-29).
 
 using System.Net;
 using System.Net.Sockets;
@@ -54,74 +55,91 @@ public sealed class LoopbackCallbackListener : IDisposable
         timeoutSource.CancelAfter(timeout);
         try
         {
-            using var client = await _listener.AcceptTcpClientAsync(timeoutSource.Token);
-            await using var stream = client.GetStream();
-            var buffer = new byte[8192];
-            var length = 0;
-            while (length < buffer.Length)
+            while (true)
             {
-                var read = await stream.ReadAsync(buffer.AsMemory(length, buffer.Length - length), timeoutSource.Token);
-                if (read == 0)
+                using var client = await _listener.AcceptTcpClientAsync(timeoutSource.Token);
+                await using var stream = client.GetStream();
+                var result = await ReadCallbackAsync(stream, expectedState, timeoutSource.Token);
+                if (result is not null)
                 {
-                    break;
-                }
-
-                length += read;
-                var text = Encoding.ASCII.GetString(buffer, 0, length);
-                var headerEnd = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-                if (headerEnd >= 0)
-                {
-                    var requestLine = text[..text.IndexOf("\r\n", StringComparison.Ordinal)];
-                    var parts = requestLine.Split(' ');
-                    if (parts.Length < 2)
-                    {
-                        await WriteResponseAsync(stream, 400, "Bad Request", timeoutSource.Token);
-                        throw new AuthenticationRequiredException("The browser callback was malformed.");
-                    }
-
-                    var callbackUri = new Uri(RedirectUri, parts[1]);
-                    if (!string.Equals(callbackUri.AbsolutePath, _path, StringComparison.Ordinal))
-                    {
-                        await WriteResponseAsync(stream, 404, "Not Found", timeoutSource.Token);
-                        throw new AuthenticationRequiredException("The browser callback path did not match the login request.");
-                    }
-
-                    var query = ParseQuery(callbackUri.Query);
-                    var state = query.GetValueOrDefault("state") ?? string.Empty;
-                    if (!FixedTimeEquals(state, expectedState))
-                    {
-                        await WriteResponseAsync(stream, 400, "Invalid State", timeoutSource.Token);
-                        throw new AuthenticationRequiredException("The browser callback state did not match the login request.");
-                    }
-
-                    var error = query.GetValueOrDefault("error");
-                    var code = query.GetValueOrDefault("code");
-                    await WriteResponseAsync(
-                        stream,
-                        error is null && !string.IsNullOrEmpty(code) ? 200 : 400,
-                        error is null ? "Sign-in Complete" : "Sign-in Failed",
-                        timeoutSource.Token);
-                    if (error is not null)
-                    {
-                        throw new AuthenticationRequiredException($"The identity provider returned sign-in error '{error}'.");
-                    }
-
-                    if (string.IsNullOrEmpty(code))
-                    {
-                        throw new AuthenticationRequiredException("The identity provider did not return an authorization code.");
-                    }
-
-                    return new AuthorizationCallbackResult(code, state);
+                    return result;
                 }
             }
-
-            await WriteResponseAsync(stream, 400, "Bad Request", timeoutSource.Token);
-            throw new AuthenticationRequiredException("The browser callback was incomplete.");
         }
         catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException("The browser sign-in callback timed out.");
         }
+    }
+
+    private async Task<AuthorizationCallbackResult?> ReadCallbackAsync(
+        Stream stream,
+        string expectedState,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[8192];
+        var length = 0;
+        while (length < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(length, buffer.Length - length), cancellationToken);
+            if (read == 0)
+            {
+                break;
+            }
+
+            length += read;
+            var text = Encoding.ASCII.GetString(buffer, 0, length);
+            var headerEnd = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            if (headerEnd < 0)
+            {
+                continue;
+            }
+
+            var requestLine = text[..text.IndexOf("\r\n", StringComparison.Ordinal)];
+            var parts = requestLine.Split(' ');
+            if (parts.Length < 2)
+            {
+                await WriteResponseAsync(stream, 400, "Bad Request", cancellationToken);
+                throw new AuthenticationRequiredException("The browser callback was malformed.");
+            }
+
+            var callbackUri = new Uri(RedirectUri, parts[1]);
+            if (!string.Equals(callbackUri.AbsolutePath, _path, StringComparison.Ordinal))
+            {
+                await WriteResponseAsync(stream, 404, "Not Found", cancellationToken);
+                return null;
+            }
+
+            var query = ParseQuery(callbackUri.Query);
+            var state = query.GetValueOrDefault("state") ?? string.Empty;
+            if (!FixedTimeEquals(state, expectedState))
+            {
+                await WriteResponseAsync(stream, 400, "Invalid State", cancellationToken);
+                throw new AuthenticationRequiredException("The browser callback state did not match the login request.");
+            }
+
+            var error = query.GetValueOrDefault("error");
+            var code = query.GetValueOrDefault("code");
+            await WriteResponseAsync(
+                stream,
+                error is null && !string.IsNullOrEmpty(code) ? 200 : 400,
+                error is null ? "Sign-in Complete" : "Sign-in Failed",
+                cancellationToken);
+            if (error is not null)
+            {
+                throw new AuthenticationRequiredException($"The identity provider returned sign-in error '{error}'.");
+            }
+
+            if (string.IsNullOrEmpty(code))
+            {
+                throw new AuthenticationRequiredException("The identity provider did not return an authorization code.");
+            }
+
+            return new AuthorizationCallbackResult(code, state);
+        }
+
+        await WriteResponseAsync(stream, 400, "Bad Request", cancellationToken);
+        throw new AuthenticationRequiredException("The browser callback was incomplete.");
     }
 
     private static IReadOnlyDictionary<string, string> ParseQuery(string query)

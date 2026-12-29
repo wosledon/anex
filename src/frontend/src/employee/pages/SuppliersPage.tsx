@@ -12,6 +12,7 @@
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to configure personal supplier model prices and cached input prices (2026-12-25).
 // Modified to confirm before discarding unsaved supplier details or credentials (2026-12-29).
+// Modified to hide the editor beneath discard confirmations (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -290,7 +291,7 @@ export function SuppliersPage() {
         </Stack>
       )}
       <AppDialog
-        open={open}
+        open={open && !closeGuard.discardOpen}
         onClose={closeGuard.requestClose}
         dismissDisabled={saving}
         title={editing ? t('Edit {name}', { name: editing.name }) : t('Add personal supplier')}

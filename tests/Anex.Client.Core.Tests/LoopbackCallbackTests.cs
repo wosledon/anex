@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified to test the gateway authorization-start flow (2026-12-25).
 // Modified to test the selected sign-in provider is sent to gateway authorization (2026-12-25).
+// Modified to cover unrelated browser requests before the authorization callback (2026-12-29).
 
 using System.Net;
 using System.Net.Http.Json;
@@ -34,6 +35,22 @@ public sealed class LoopbackCallbackTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("test-code", result.Code);
         Assert.Equal("expected-state", result.State);
+    }
+
+    [Fact]
+    public async Task CallbackIgnoresUnrelatedBrowserRequestsBeforeAuthorizationResponse()
+    {
+        using var listener = new LoopbackCallbackListener(new Uri("http://127.0.0.1:0/callback"));
+        var wait = listener.WaitAsync("expected-state", TimeSpan.FromSeconds(5));
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
+
+        var unrelated = await client.GetAsync(new Uri(listener.RedirectUri, "/favicon.ico"));
+        Assert.Equal(HttpStatusCode.NotFound, unrelated.StatusCode);
+        var response = await client.GetAsync($"{listener.RedirectUri}?code=test-code&state=expected-state");
+        var result = await wait.WaitAsync(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("test-code", result.Code);
     }
 
     [Fact]

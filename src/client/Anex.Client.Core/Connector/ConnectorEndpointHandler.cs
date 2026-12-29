@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to forward chunked request bodies that do not declare a content length (2026-12-29).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -110,7 +111,7 @@ public sealed class ConnectorEndpointHandler
             var accessToken = await AuthorizeAsync(context, timeout.Token);
             using var upstreamRequest = new HttpRequestMessage(ConvertMethod(context.Request.Method), BuildUpstreamUri(context.Request))
             {
-                Content = await CreateContentAsync(context.Request, timeout.Token)
+                Content = CreateContent(context.Request)
             };
             upstreamRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             upstreamRequest.Headers.Add(AnexApiClient.TraceHeader, traceId.Value);
@@ -260,9 +261,10 @@ public sealed class ConnectorEndpointHandler
         : HttpMethods.IsDelete(method) ? HttpMethod.Delete
         : new HttpMethod(method.ToUpperInvariant());
 
-    private static async Task<HttpContent?> CreateContentAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static HttpContent? CreateContent(HttpRequest request)
     {
-        if (request.ContentLength is null || request.ContentLength == 0)
+        if (request.ContentLength == 0
+            || request.ContentLength is null && (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)))
         {
             return null;
         }
@@ -273,7 +275,7 @@ public sealed class ConnectorEndpointHandler
             content.Headers.ContentType = MediaTypeHeaderValue.Parse(request.ContentType);
         }
 
-        return await Task.FromResult(content);
+        return content;
     }
 
     private static void CopyRequestHeaders(HttpRequest request, HttpRequestMessage upstreamRequest)

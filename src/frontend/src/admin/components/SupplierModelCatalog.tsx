@@ -13,6 +13,8 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to protect unsaved catalog edits and support adding models to existing suppliers (2026-12-29).
+// Modified to hide the editor beneath discard confirmations (2026-12-29).
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -42,12 +44,14 @@ import { can } from '../../shared/permissions'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { Panel } from '../../shared/components/Panel'
+import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiMutation, useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { modelRequest, modelStatusRequest, supplierRequest } from '../../shared/api/payloads'
 import type { ModelView, QueryPage, SupplierView } from '../../shared/api/view-models'
 import { compact, money, number } from '../../shared/format'
 import { supplierModelSchema, type SupplierModelFormValues } from '../../shared/forms/schemas'
+import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
 import { useI18n } from '../../shared/i18n'
 import type { components } from '../../shared/api-schema'
 
@@ -169,6 +173,14 @@ export function SupplierModelCatalog() {
     resolver: zodResolver(supplierModelSchema),
     defaultValues: emptyCatalog,
   })
+  const saving =
+    supplierMutation.isPending || modelMutation.isPending || updateModelMutation.isPending || credentialMutation.isPending
+  const closeGuard = useDiscardChanges(
+    Boolean(dialog) &&
+      (form.formState.isDirty ||
+        (dialog?.mode === 'create' && Boolean(catalogSupplierId || catalogModelId))),
+    () => setDialog(null),
+  )
 
   const normalizedSearch = search.trim().toLowerCase()
   const modelItems = models.data?.items ?? []
@@ -310,7 +322,7 @@ export function SupplierModelCatalog() {
       inputPrice: model?.inputPrice ?? 0,
       outputPrice: model?.outputPrice ?? 0,
       currency:
-        model.currency === 'USD' || model.currency === 'EUR' || model.currency === 'CNY' ? model.currency : 'CNY',
+        model?.currency === 'USD' || model?.currency === 'EUR' || model?.currency === 'CNY' ? model.currency : 'CNY',
       status: model?.status ?? 'active',
     })
     setSelectedSupplier(null)
@@ -676,8 +688,9 @@ export function SupplierModelCatalog() {
       </Menu>
 
       <AppDialog
-        open={Boolean(dialog)}
-        onClose={() => setDialog(null)}
+        open={Boolean(dialog) && !closeGuard.discardOpen}
+        onClose={closeGuard.requestClose}
+        dismissDisabled={saving}
         title={
           dialog?.mode === 'create'
             ? t('Add supplier & model')
@@ -693,14 +706,12 @@ export function SupplierModelCatalog() {
         size="xl"
         actions={
           <>
-            <AppButton color="inherit" onClick={() => setDialog(null)}>
+            <AppButton color="inherit" onClick={closeGuard.requestClose} disabled={saving}>
               {t('Cancel')}
             </AppButton>
             <AppButton
               variant="contained"
-              loading={
-                supplierMutation.isPending || modelMutation.isPending || updateModelMutation.isPending || credentialMutation.isPending
-              }
+              loading={saving}
               disabled={dialog?.mode === 'create' && createSource === 'catalog' && !catalogModelId}
               onClick={() => void save()}
             >
@@ -1026,6 +1037,16 @@ export function SupplierModelCatalog() {
           ) : null}
         </Stack>
       </AppDialog>
+      <ConfirmDialog
+        open={closeGuard.discardOpen}
+        onClose={closeGuard.keepEditing}
+        title={t('Discard unsaved changes?')}
+        description={t('Your supplier, model and any entered credential changes will be lost. This cannot be undone.')}
+        cancelLabel={t('Keep editing')}
+        confirmLabel={t('Discard changes')}
+        tone="error"
+        onConfirm={closeGuard.discardChanges}
+      />
 
       <DetailDrawer
         open={Boolean(selectedSupplier)}
