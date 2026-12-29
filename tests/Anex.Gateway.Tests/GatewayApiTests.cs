@@ -834,10 +834,11 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
     [Fact]
     public async Task DuplicateModelCodesResolveTheRequestedProtocolAndRoute()
     {
-        using var client = _factory.CreateClient();
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
         var login = await LoginAsync(client, "dev-platform-admin");
         client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
-        using (var scope = _factory.Services.CreateScope())
+        using (var scope = factory.Services.CreateScope())
         {
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var anthropic = unitOfWork.Repository<ModelDefinition>().Query().Single(model => model.Code == "company-anthropic");
@@ -850,7 +851,7 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         using var response = await client.PostAsJsonAsync("/v1/responses", new { model = "shared-model", input = "hello" });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var transport = (FakeUpstreamTransport)_factory.Services.GetRequiredService<IUpstreamTransport>();
+        var transport = (FakeUpstreamTransport)factory.Services.GetRequiredService<IUpstreamTransport>();
         Assert.Contains("mock-responses", transport.RequestedModels);
     }
 
@@ -922,7 +923,8 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
             messages = new[] { new { role = "user", content = "hello from api key" } }
         });
         using var chatResponse = await keyClient.SendAsync(chatRequest);
-        Assert.Equal(HttpStatusCode.OK, chatResponse.StatusCode);
+        Assert.True(chatResponse.StatusCode == HttpStatusCode.OK,
+            $"{chatResponse.StatusCode}: {await chatResponse.Content.ReadAsStringAsync()}");
         Assert.True(chatResponse.Headers.Contains("X-Trace-Id"));
 
         using var adminRequest = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/users");
