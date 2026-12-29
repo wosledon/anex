@@ -9,6 +9,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to protect unsaved organization edits and pending moves (2026-12-29).
+// Modified to hide editors beneath discard confirmations (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState, type ReactNode } from 'react'
@@ -35,6 +37,7 @@ import { Panel } from '../../shared/components/Panel'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { organizationSchema, type OrganizationFormValues } from '../../shared/forms/schemas'
+import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
 import {
   organizationMoveRequest,
   organizationRequest,
@@ -152,6 +155,8 @@ export function OrganizationsPage() {
       active: true,
     },
   })
+  const saving = createMutation.isPending || updateMutation.isPending
+  const closeGuard = useDiscardChanges(organizationForm.formState.isDirty, () => setDialog(null))
 
   const organizations = useMemo(() => data?.items ?? [], [data])
   const users = usersQuery.data?.items ?? []
@@ -261,6 +266,11 @@ export function OrganizationsPage() {
     setMoveParentId('')
     setMoveSortOrder(0)
   }
+  const moveCloseGuard = useDiscardChanges(
+    moveTarget !== null &&
+      (moveParentId !== (moveTarget.parentId ?? '') || moveSortOrder !== moveTarget.sortOrder),
+    closeMove,
+  )
 
   const openMove = (organization: OrganizationView) => {
     setMoveTarget(organization)
@@ -728,8 +738,9 @@ export function OrganizationsPage() {
         </Box>
       )}
       <AppDialog
-        open={dialog !== null}
-        onClose={() => setDialog(null)}
+        open={dialog !== null && !closeGuard.discardOpen}
+        onClose={closeGuard.requestClose}
+        dismissDisabled={saving}
         title={dialog?.kind === 'edit' ? t('Edit organization') : t('Add organization')}
         description={
           dialog?.kind === 'edit'
@@ -739,12 +750,12 @@ export function OrganizationsPage() {
         size="md"
         actions={
           <>
-            <AppButton color="inherit" onClick={() => setDialog(null)}>
+            <AppButton color="inherit" onClick={closeGuard.requestClose} disabled={saving}>
               {t('Cancel')}
             </AppButton>
             <AppButton
               variant="contained"
-              loading={createMutation.isPending || updateMutation.isPending}
+              loading={saving}
               onClick={organizationForm.handleSubmit(submitOrganization)}
             >
               {dialog?.kind === 'edit' ? t('Save changes') : t('Create organization')}
@@ -889,9 +900,20 @@ export function OrganizationsPage() {
           </Box>
         </Stack>
       </AppDialog>
+      <ConfirmDialog
+        open={closeGuard.discardOpen}
+        onClose={closeGuard.keepEditing}
+        title={t('Discard unsaved changes?')}
+        description={t('Your organization changes will be lost. This cannot be undone.')}
+        cancelLabel={t('Keep editing')}
+        confirmLabel={t('Discard changes')}
+        tone="error"
+        onConfirm={closeGuard.discardChanges}
+      />
       <AppDialog
-        open={moveTarget !== null}
-        onClose={closeMove}
+        open={moveTarget !== null && !moveCloseGuard.discardOpen}
+        onClose={moveCloseGuard.requestClose}
+        dismissDisabled={moveMutation.isPending}
         title={t('Move organization')}
         description={
           moveTarget
@@ -901,7 +923,7 @@ export function OrganizationsPage() {
         size="md"
         actions={
           <>
-            <AppButton color="inherit" onClick={closeMove}>
+            <AppButton color="inherit" onClick={moveCloseGuard.requestClose} disabled={moveMutation.isPending}>
               {t('Cancel')}
             </AppButton>
             <AppButton variant="contained" loading={moveMutation.isPending} onClick={() => void submitMove()}>
@@ -932,6 +954,16 @@ export function OrganizationsPage() {
           />
         </Stack>
       </AppDialog>
+      <ConfirmDialog
+        open={moveCloseGuard.discardOpen}
+        onClose={moveCloseGuard.keepEditing}
+        title={t('Discard unsaved changes?')}
+        description={t('Your organization move changes will be lost. This cannot be undone.')}
+        cancelLabel={t('Keep editing')}
+        confirmLabel={t('Discard changes')}
+        tone="error"
+        onConfirm={moveCloseGuard.discardChanges}
+      />
       <ConfirmDialog
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}

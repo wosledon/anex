@@ -10,6 +10,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to protect unsaved identity provider edits and surface async failures (2026-12-29).
+// Modified to hide the editor beneath discard confirmations (2026-12-29).
 
 import { useState } from 'react'
 import Box from '@mui/material/Box'
@@ -24,6 +26,8 @@ import { AppTextField } from '../../components/ui/AppTextField'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/StatePanels'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { Panel } from '../../shared/components/Panel'
+import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
+import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
 import { useApiMutation, useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import type { IdentityProviderView, QueryPage } from '../../shared/api/view-models'
@@ -100,6 +104,7 @@ export function IdentityProvidersPanel() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<ProviderDraft>(emptyDraft)
+  const [initialDraft, setInitialDraft] = useState<ProviderDraft>(emptyDraft)
 
   const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<IdentityProviderView>>(
     queryKeys.admin('identity-providers'),
@@ -125,6 +130,11 @@ export function IdentityProvidersPanel() {
     method: 'PUT',
     invalidate,
   })
+  const saving = createMutation.isPending || updateMutation.isPending
+  const closeGuard = useDiscardChanges(
+    dialogOpen && JSON.stringify(draft) !== JSON.stringify(initialDraft),
+    () => setDialogOpen(false),
+  )
 
   if (isLoading) return <LoadingState label={t('Loading identity providers…')} />
   if (isError || !data) return <ErrorState onRetry={() => void refetch()} />
@@ -134,11 +144,14 @@ export function IdentityProvidersPanel() {
   const openCreate = () => {
     setEditingId(null)
     setDraft(emptyDraft)
+    setInitialDraft(emptyDraft)
     setDialogOpen(true)
   }
   const openEdit = (provider: IdentityProviderView) => {
+    const nextDraft = draftFrom(provider)
     setEditingId(provider.id)
-    setDraft(draftFrom(provider))
+    setDraft(nextDraft)
+    setInitialDraft(nextDraft)
     setDialogOpen(true)
   }
   const save = async () => {
@@ -224,7 +237,7 @@ export function IdentityProvidersPanel() {
           <AppButton size="small" variant="text" onClick={() => openEdit(row)}>
             {t('Edit')}
           </AppButton>
-          <AppButton size="small" variant="text" onClick={() => void test(row)}>
+          <AppButton size="small" variant="text" onClick={() => test(row)}>
             {t('Test')}
           </AppButton>
           <AppButton
@@ -232,7 +245,7 @@ export function IdentityProvidersPanel() {
             variant="text"
             disabled={!row.enabled}
             onClick={() =>
-              void updateMutation.mutateAsync({
+              updateMutation.mutateAsync({
                 id: row.id,
                 ...updatePayload(row, { enabled: false }),
               })
@@ -245,7 +258,7 @@ export function IdentityProvidersPanel() {
             variant="text"
             disabled={row.enabled}
             onClick={() =>
-              void updateMutation.mutateAsync({
+              updateMutation.mutateAsync({
                 id: row.id,
                 ...updatePayload(row, { enabled: true }),
               })
@@ -253,10 +266,10 @@ export function IdentityProvidersPanel() {
           >
             {t('Enable')}
           </AppButton>
-          <AppButton size="small" variant="text" onClick={() => void move(row, -1)}>
+          <AppButton size="small" variant="text" onClick={() => move(row, -1)}>
             {t('Up')}
           </AppButton>
-          <AppButton size="small" variant="text" onClick={() => void move(row, 1)}>
+          <AppButton size="small" variant="text" onClick={() => move(row, 1)}>
             {t('Down')}
           </AppButton>
         </Stack>
@@ -295,16 +308,17 @@ export function IdentityProvidersPanel() {
         )}
       </Stack>
       <AppDialog
-        open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
+        open={dialogOpen && !closeGuard.discardOpen}
+        onClose={closeGuard.requestClose}
+        dismissDisabled={saving}
         title={editingId ? 'Edit identity provider' : 'Add identity provider'}
         description="Only the platform administrator can configure identity providers. Secrets are write-only."
         actions={
           <>
-            <AppButton variant="outlined" onClick={() => setDialogOpen(false)}>
+            <AppButton variant="outlined" onClick={closeGuard.requestClose} disabled={saving}>
               {t('Cancel')}
             </AppButton>
-            <AppButton variant="contained" loading={createMutation.isPending || updateMutation.isPending} onClick={() => void save()}>
+            <AppButton variant="contained" loading={saving} onClick={() => save()}>
               {t('Save')}
             </AppButton>
           </>
@@ -394,6 +408,16 @@ export function IdentityProvidersPanel() {
           />
         </Stack>
       </AppDialog>
+      <ConfirmDialog
+        open={closeGuard.discardOpen}
+        onClose={closeGuard.keepEditing}
+        title={t('Discard unsaved changes?')}
+        description={t('Your identity provider changes and any entered client secret will be lost. This cannot be undone.')}
+        cancelLabel={t('Keep editing')}
+        confirmLabel={t('Discard changes')}
+        tone="error"
+        onConfirm={closeGuard.discardChanges}
+      />
     </Panel>
   )
 }

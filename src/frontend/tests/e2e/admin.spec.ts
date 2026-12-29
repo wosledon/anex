@@ -17,6 +17,7 @@
 // Modified to cover admin-managed identity providers (2026-12-25).
 // Modified to cover delayed observability settings loading (2026-12-29).
 // Modified to verify narrow-screen tab-group reachability (2026-12-29).
+// Modified to cover existing-supplier model creation and admin unsaved-edit protection (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -139,6 +140,27 @@ test('supplier catalog shows configured entries without bulk models.dev sync', a
   await expect(page.getByRole('button', { name: 'Sync models.dev' })).toHaveCount(0)
   await expect(page.getByText('Only configured suppliers and models appear in the catalog.')).toBeVisible()
   await expect(page.getByRole('row', { name: /^N Northstar Inference/ })).toBeVisible()
+})
+
+test('supplier catalog adds a model to an existing supplier without losing edits', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/suppliers')
+  await page.getByRole('button', { name: 'Supplier actions for Northstar Inference' }).click()
+  await page.getByRole('menuitem', { name: 'Add model' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add model' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('Logical model name').fill('Aurora Mini')
+  await dialog.getByLabel('Actual model ID').fill('aurora-mini')
+
+  await page.keyboard.press('Escape')
+  const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await expect(discardDialog).toBeVisible()
+  await expect(dialog).not.toBeVisible()
+  await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByLabel('Logical model name')).toHaveValue('Aurora Mini')
+  await dialog.getByRole('button', { name: 'Save supplier & model' }).click()
+  await expect(page.getByText('Model created.')).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'Aurora Mini' })).toBeVisible()
 })
 
 test('navigation parents expand without navigating and expose their pages as children', async ({ page }) => {
@@ -317,6 +339,27 @@ test('administrators manage identity providers without exposing secrets', async 
   await expect(page.getByText(/reachable/)).toBeVisible()
 })
 
+test('identity provider editor confirms before discarding a newly entered secret', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/settings')
+  await page.getByRole('tab', { name: 'Authentication providers' }).click()
+  await page.getByRole('button', { name: 'Add provider' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add identity provider' })
+  await dialog.getByLabel('Provider ID').fill('unsaved-provider')
+  await dialog.getByLabel('Display name', { exact: true }).fill('Unsaved provider')
+  await dialog.getByLabel('Client secret').fill('unsaved-client-secret')
+  await page.keyboard.press('Escape')
+  const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await expect(discardDialog).toBeVisible()
+  await expect(dialog).not.toBeVisible()
+  await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByLabel('Client secret')).toHaveValue('unsaved-client-secret')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await discardDialog.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('unsaved-client-secret')).toHaveCount(0)
+})
+
 test('diagnostics persist the external telemetry selection', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.goto('/admin/diagnostics')
@@ -455,6 +498,36 @@ test('organization tree creates, edits, moves and deletes nodes', async ({ page 
   await expect(page.getByRole('treeitem', { name: /AI Platform Core/ })).toHaveCount(0)
 })
 
+test('organization editor and move flow protect unsaved changes', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/organizations')
+  await page.getByRole('treeitem', { name: /Platform Engineering/ }).click()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  const editDialog = page.getByRole('dialog', { name: 'Edit organization' })
+  await editDialog.getByLabel('Organization name').fill('Unsaved organization')
+  await page.keyboard.press('Escape')
+  let discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await expect(discardDialog).toBeVisible()
+  await expect(editDialog).not.toBeVisible()
+  await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(editDialog.getByLabel('Organization name')).toHaveValue('Unsaved organization')
+  await editDialog.getByRole('button', { name: 'Cancel' }).click()
+  await discardDialog.getByRole('button', { name: 'Discard changes' }).click()
+
+  await page.getByRole('button', { name: 'Move', exact: true }).click()
+  const moveDialog = page.getByRole('dialog', { name: 'Move organization' })
+  await moveDialog.getByLabel('Sort order').fill('42')
+  await page.keyboard.press('Escape')
+  discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await expect(discardDialog).toBeVisible()
+  await expect(moveDialog).not.toBeVisible()
+  await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(moveDialog.getByLabel('Sort order')).toHaveValue('42')
+  await moveDialog.getByRole('button', { name: 'Cancel' }).click()
+  await discardDialog.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 test('user management creates, edits, disables and deletes users', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.goto('/admin/users')
@@ -492,6 +565,24 @@ test('user management creates, edits, disables and deletes users', async ({ page
   await deleteDialog.getByRole('button', { name: 'Delete user' }).click()
   await expect(page.getByText('User deleted.').first()).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'Ada Byron' })).toHaveCount(0)
+})
+
+test('user management confirms before discarding unsaved role and profile edits', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/users')
+  await page.getByRole('row').filter({ hasText: 'Lin Wei' }).getByRole('button', { name: 'Edit' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit user' })
+  await dialog.getByLabel('Display name').fill('Lin Wei Updated')
+  await page.keyboard.press('Escape')
+  const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
+  await expect(discardDialog).toBeVisible()
+  await expect(dialog).not.toBeVisible()
+  await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByLabel('Display name')).toHaveValue('Lin Wei Updated')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await discardDialog.getByRole('button', { name: 'Discard changes' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('row').filter({ hasText: 'Lin Wei' })).toBeVisible()
 })
 
 test('tab groups remain reachable at the narrow mobile breakpoint', async ({ page }) => {

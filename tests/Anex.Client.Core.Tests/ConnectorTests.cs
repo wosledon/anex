@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover chunked request forwarding without a content length (2026-12-29).
 
 using System.Net;
 using System.Text;
@@ -54,6 +55,37 @@ public sealed class ConnectorTests
         Assert.Contains("company-default", capturedBody);
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType!.MediaType);
         Assert.Contains("data: [DONE]", body);
+    }
+
+    [Fact]
+    public async Task ChunkedRequestBodyIsForwardedWithoutAContentLength()
+    {
+        var tokens = new FakeTokenService();
+        tokens.Enqueue("short-lived-token");
+        string? capturedBody = null;
+        using var upstreamHandler = new StubHttpMessageHandler
+        {
+            Handler = async (request, _) =>
+            {
+                capturedBody = await request.Content!.ReadAsStringAsync();
+                return TestUtilities.Json(HttpStatusCode.OK, new { ok = true });
+            }
+        };
+        using var upstreamClient = new HttpClient(upstreamHandler);
+        await using var connector = new LoopbackConnectorHost(upstreamClient, TestUtilities.Options(), tokens);
+        await connector.StartAsync();
+        using var client = new HttpClient();
+        var request = new HttpRequestMessage(HttpMethod.Post, new Uri(connector.Status.Address!, "/v1/chat/completions"))
+        {
+            Content = new StringContent("{\"model\":\"chunked-model\",\"messages\":[]}", Encoding.UTF8, "application/json")
+        };
+        request.Headers.TransferEncodingChunked = true;
+        request.Headers.Add(ConnectorEndpointHandler.ConnectorKeyHeader, connector.Status.ConnectorKey);
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("{\"model\":\"chunked-model\",\"messages\":[]}", capturedBody);
     }
 
     [Fact]

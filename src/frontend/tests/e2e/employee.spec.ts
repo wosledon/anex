@@ -14,6 +14,7 @@
 // Modified to cover route focus reset, clipboard failure, and localized help (2026-12-29).
 // Modified to cover validated key creation and protected one-time secrets (2026-12-29).
 // Modified to cover unsaved supplier and personal route discard protection (2026-12-29).
+// Modified to verify the underlying editor is hidden during discard confirmation (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -88,11 +89,12 @@ test('employee creates a personal model → strategy → supplier route', async 
   await expect(page.getByRole('group', { name: 'Personal route DAG' })).toBeVisible()
   expect(await page.locator('body').textContent()).not.toContain('undefined')
   await page.getByRole('button', { name: 'New personal route' }).click()
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog', { name: 'Create personal route' })
   await dialog.getByLabel('Route name').fill('Review workflow')
   await page.keyboard.press('Escape')
   const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
   await expect(discardDialog).toBeVisible()
+  await expect(dialog).not.toBeVisible()
   await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
   await expect(dialog.getByLabel('Route name')).toHaveValue('Review workflow')
   await dialog.getByRole('combobox', { name: 'Model', exact: true }).click()
@@ -132,6 +134,7 @@ test('employee confirms before discarding unsaved supplier credentials', async (
   await page.keyboard.press('Escape')
   const discardDialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' })
   await expect(discardDialog).toBeVisible()
+  await expect(dialog).not.toBeVisible()
   await discardDialog.getByRole('button', { name: 'Keep editing' }).click()
   await expect(dialog.getByLabel('Supplier name')).toHaveValue('Unsaved supplier')
   await expect(dialog.getByLabel('Supplier credential')).toHaveValue('unsaved-secret')

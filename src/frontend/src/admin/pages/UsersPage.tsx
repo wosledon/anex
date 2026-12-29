@@ -9,6 +9,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to protect unsaved user edits and pending saves (2026-12-29).
+// Modified to hide the editor beneath discard confirmations (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -38,6 +40,7 @@ import { downloadCsv, formatDate } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { userCreateRequest, userStatusRequest, userUpdateRequest } from '../../shared/api/payloads'
 import { userSchema, type UserFormValues } from '../../shared/forms/schemas'
+import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
 import type { OrganizationView, QueryPage, RoleOptionView, UserView } from '../../shared/api/view-models'
 import type { components } from '../../shared/api-schema'
 
@@ -107,6 +110,8 @@ export function UsersPage() {
       active: true,
     },
   })
+  const saving = createMutation.isPending || updateMutation.isPending
+  const closeGuard = useDiscardChanges(userForm.formState.isDirty, () => setDialog(null))
 
   const users = useMemo(() => data?.items ?? [], [data])
   const organizations = useMemo(() => organizationsQuery.data?.items ?? [], [organizationsQuery.data])
@@ -440,8 +445,9 @@ export function UsersPage() {
         ) : null}
       </DetailDrawer>
       <AppDialog
-        open={dialog !== null}
-        onClose={() => setDialog(null)}
+        open={dialog !== null && !closeGuard.discardOpen}
+        onClose={closeGuard.requestClose}
+        dismissDisabled={saving}
         title={dialog?.kind === 'edit' ? t('Edit user') : t('Create user')}
         description={
           dialog?.kind === 'edit'
@@ -451,12 +457,12 @@ export function UsersPage() {
         size="lg"
         actions={
           <>
-            <AppButton color="inherit" onClick={() => setDialog(null)}>
+            <AppButton color="inherit" onClick={closeGuard.requestClose} disabled={saving}>
               {t('Cancel')}
             </AppButton>
             <AppButton
               variant="contained"
-              loading={createMutation.isPending || updateMutation.isPending}
+              loading={saving}
               onClick={userForm.handleSubmit(submitUser)}
             >
               {dialog?.kind === 'edit' ? t('Save changes') : t('Create user')}
@@ -564,6 +570,16 @@ export function UsersPage() {
           </Box>
         </Stack>
       </AppDialog>
+      <ConfirmDialog
+        open={closeGuard.discardOpen}
+        onClose={closeGuard.keepEditing}
+        title={t('Discard unsaved changes?')}
+        description={t('Your user profile, organization and role changes will be lost. This cannot be undone.')}
+        cancelLabel={t('Keep editing')}
+        confirmLabel={t('Discard changes')}
+        tone="error"
+        onConfirm={closeGuard.discardChanges}
+      />
       <ConfirmDialog
         open={statusTarget !== null}
         onClose={() => setStatusTarget(null)}

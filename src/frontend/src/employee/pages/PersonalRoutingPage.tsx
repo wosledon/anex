@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to confirm before discarding unsaved personal route edits (2026-12-29).
+// Modified to hide the editor beneath discard confirmations (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -338,7 +339,7 @@ export function PersonalRoutingPage() {
         />
       )}
       <AppDialog
-        open={open}
+        open={open && !closeGuard.discardOpen}
         onClose={closeGuard.requestClose}
         dismissDisabled={saving}
         title={editing ? t('Edit personal route') : t('Create personal route')}

@@ -21,6 +21,7 @@
 // Modified to translate employee setup guidance and clipboard feedback (2026-12-29).
 // Modified to translate API key expiry validation (2026-12-29).
 // Modified to translate unsaved-change confirmation actions (2026-12-29).
+// Modified to translate admin configuration discard confirmations (2026-12-29).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -197,6 +198,14 @@ export const zhExtra: Record<string, string> = {
   'Your supplier details and any entered credential will be lost. This cannot be undone.':
     '供应商详细信息和已输入的凭据将会丢失，此操作无法撤销。',
   'Your personal route changes will be lost. This cannot be undone.': '个人路由更改将会丢失，此操作无法撤销。',
+  'Your user profile, organization and role changes will be lost. This cannot be undone.':
+    '用户资料、组织和角色更改将会丢失，此操作无法撤销。',
+  'Your organization changes will be lost. This cannot be undone.': '组织更改将会丢失，此操作无法撤销。',
+  'Your organization move changes will be lost. This cannot be undone.': '组织移动更改将会丢失，此操作无法撤销。',
+  'Your supplier, model and any entered credential changes will be lost. This cannot be undone.':
+    '供应商、模型以及已输入的凭据更改将会丢失，此操作无法撤销。',
+  'Your identity provider changes and any entered client secret will be lost. This cannot be undone.':
+    '身份提供方更改以及已输入的客户端密钥将会丢失，此操作无法撤销。',
   'Keep editing': '继续编辑',
   'Discard changes': '放弃更改',
   Code: '编码',
