@@ -8,8 +8,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to associate group labels, errors, and invalid-focus semantics (2026-12-29).
 
-import { forwardRef, type ReactNode } from 'react'
+import { forwardRef, useId, type ReactNode } from 'react'
 import FormControl, { type FormControlProps } from '@mui/material/FormControl'
 import FormLabel from '@mui/material/FormLabel'
 import FormGroup from '@mui/material/FormGroup'
@@ -35,15 +36,31 @@ export const AppCheckboxGroup = forwardRef<HTMLDivElement, AppCheckboxGroupProps
   ref,
 ) {
   const { t } = useI18n()
+  const labelId = useId()
+  const helperId = useId()
   return (
-    <FormControl {...props} ref={ref} error={error} fullWidth>
-      {label ? <FormLabel>{typeof label === 'string' ? t(label) : label}</FormLabel> : null}
+    <FormControl
+      {...props}
+      ref={ref}
+      error={error}
+      fullWidth
+      role="group"
+      tabIndex={-1}
+      aria-labelledby={label ? labelId : undefined}
+      aria-describedby={helperText ? helperId : undefined}
+      aria-invalid={error || undefined}
+    >
+      {label ? <FormLabel id={labelId}>{typeof label === 'string' ? t(label) : label}</FormLabel> : null}
       <FormGroup row>
         {options.map((option) => (
           <FormControlLabel
             key={option.value}
             control={
               <Checkbox
+                inputProps={{
+                  'aria-describedby': helperText ? helperId : undefined,
+                  'aria-invalid': error || undefined,
+                }}
                 checked={value.includes(option.value)}
                 onChange={(_event, checked) =>
                   onChange(checked ? [...value, option.value] : value.filter((item) => item !== option.value))
@@ -57,7 +74,7 @@ export const AppCheckboxGroup = forwardRef<HTMLDivElement, AppCheckboxGroupProps
         ))}
       </FormGroup>
       {helperText ? (
-        <FormHelperText>{typeof helperText === 'string' ? t(helperText) : helperText}</FormHelperText>
+        <FormHelperText id={helperId}>{typeof helperText === 'string' ? t(helperText) : helperText}</FormHelperText>
       ) : null}
     </FormControl>
   )

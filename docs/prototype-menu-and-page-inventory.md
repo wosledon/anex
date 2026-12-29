@@ -785,7 +785,8 @@
 
 - 列出当前账号的 API Key 名称、前缀、授权范围、状态、到期时间和上次使用时间。
 - 创建 API Key：设置名称、授权范围（`model:invoke`、`model:read`、`quota:read`、`call:read`、`workspace:report`、`telemetry:write`、`tool:report`、`mcp:report`）和到期时间（默认 90 天，最长 365 天）。
-- 创建成功后仅显示一次明文密钥，服务端只保存哈希；提供 `Authorization: Bearer <key>` 或 `X-API-Key: <key>` 使用示例。
+- 创建表单提供名称、授权范围和必填到期日期的字段级校验，支持 Enter 提交；到期时间默认 90 天且不得超过 365 天。
+- 创建成功后仅显示一次明文密钥，服务端只保存哈希；提供 `Authorization: Bearer <key>` 或 `X-API-Key: <key>` 使用示例。明文弹窗只能通过明确的“完成”操作关闭，避免误触丢失。
 - 撤销 API Key 立即生效；账号或绑定工作负载被禁用时自动撤销相关密钥。
 - API Key 不能访问管理 API，也不能用于创建或管理其他 API Key。
 

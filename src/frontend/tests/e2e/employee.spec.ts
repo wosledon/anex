@@ -12,6 +12,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified to cover narrow filter layout and mobile navigation dismissal (2026-12-29).
 // Modified to cover route focus reset, clipboard failure, and localized help (2026-12-29).
+// Modified to cover validated key creation and protected one-time secrets (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -120,15 +121,51 @@ test('employee creates and revokes a scoped API key', async ({ page }) => {
   await page.getByRole('button', { name: 'Create API key' }).click()
   const createDialog = page.getByRole('dialog')
   await createDialog.getByLabel('Key name').fill('Employee E2E key')
-  await createDialog.getByRole('button', { name: 'Create API key' }).click()
+  await createDialog.getByLabel('Key name').press('Enter')
   const secretDialog = page.getByRole('dialog', { name: 'API key created' })
   await expect(secretDialog.getByText(/anx_sk_/)).toBeVisible()
+  await expect(secretDialog.getByRole('button', { name: 'Close' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(secretDialog).toBeVisible()
+  await page.mouse.click(5, 5)
+  await expect(secretDialog).toBeVisible()
   await secretDialog.getByRole('button', { name: 'Done' }).click()
   const row = page.getByRole('row').filter({ hasText: 'Employee E2E key' })
   await expect(row).toBeVisible()
   await row.getByRole('button', { name: 'Revoke' }).click()
   await page.getByRole('dialog', { name: 'Revoke API key?' }).getByRole('button', { name: 'Revoke' }).click()
   await expect(row).toContainText('disabled')
+})
+
+test('employee API key creation validates expiry before sending the request', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await page.getByRole('link', { name: 'API keys' }).click()
+  await page.getByRole('button', { name: 'Create API key' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create API key' })
+  await dialog.getByLabel('Key name').fill('Invalid expiry key')
+  await dialog.getByLabel('Expires on').fill('2000-01-01')
+  await dialog.getByRole('button', { name: 'Create API key' }).click()
+
+  await expect(dialog.getByText('Choose an expiration date within the next 365 days.')).toBeVisible()
+  await expect(dialog.getByLabel('Expires on')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByRole('dialog', { name: 'API key created' })).toHaveCount(0)
+})
+
+test('employee API key creation focuses and describes the missing-scope error', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await page.getByRole('link', { name: 'API keys' }).click()
+  await page.getByRole('button', { name: 'Create API key' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Create API key' })
+  await dialog.getByLabel('Key name').fill('Missing scopes key')
+  await dialog.getByRole('checkbox', { name: /Invoke models/ }).uncheck()
+  await dialog.getByRole('checkbox', { name: /Read model catalog/ }).uncheck()
+  await dialog.getByRole('button', { name: 'Create API key' }).click()
+
+  const scopes = dialog.getByRole('group', { name: 'Scopes' })
+  await expect(scopes).toBeFocused()
+  await expect(scopes).toHaveAttribute('aria-invalid', 'true')
+  await expect(scopes).toHaveAccessibleDescription('Select at least one scope.')
+  await expect(page.getByRole('dialog', { name: 'API key created' })).toHaveCount(0)
 })
 
 test('employee help documents the session connector credential without identity privileges', async ({ page }) => {
