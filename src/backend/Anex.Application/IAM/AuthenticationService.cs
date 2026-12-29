@@ -16,6 +16,7 @@
 // Modified to separate external identity scopes from Anex authorization scopes (2026-12-25).
 // Modified to preserve verified device approval authentication context (2026-12-25).
 // Modified to resolve admin-managed identity providers from persistence (2026-12-25).
+// Modified to throttle last-activity writes during session validation (2026-12-29).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -843,8 +844,11 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
                 throw new ApplicationException(401, "session-inactive", "The session is no longer active.");
             }
 
-            session.Touch(Clock.UtcNow);
-            await UnitOfWork.SaveChangesAsync();
+            if (Clock.UtcNow - session.LastActivityAt >= TimeSpan.FromMinutes(5))
+            {
+                session.Touch(Clock.UtcNow);
+                await UnitOfWork.SaveChangesAsync();
+            }
             return new PermissionSetResponse(context.SubjectId.ToString(), session.OrganizationId.ToString(),
                 UnitOfWork.Repository<UserRole>().Query(r => r.Role).Where(r => r.UserId == session.UserId).Select(r => r.Role!.Name).ToArray(),
                 context.Permissions.ToArray(), [], []);

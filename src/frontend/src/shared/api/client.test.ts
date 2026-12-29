@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover authorization-code form encoding (2026-12-29).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -47,6 +48,23 @@ describe('API client', () => {
     )
     const headers = vi.mocked(fetch).mock.calls[0]?.[1]?.headers as Headers
     expect(headers.get('Authorization')).toBe('Bearer access-token')
+  })
+
+  it('preserves form encoding for authorization-code exchange', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        access_token: 'token',
+        token_type: 'Bearer',
+        expires_in: 300,
+      }),
+    )
+    const { exchangeAuthorizationCode } = await import('./client')
+    await exchangeAuthorizationCode('code', 'verifier', 'http://localhost/auth/callback')
+    const init = vi.mocked(fetch).mock.calls[0]?.[1]
+    const headers = init?.headers as Headers
+    expect(headers.get('Content-Type')).toBe('application/x-www-form-urlencoded')
+    expect(init?.body).toBeInstanceOf(URLSearchParams)
   })
 
   it('surfaces a safe localized error and Trace ID without leaking response text', async () => {

@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified to prevent narrow-screen filter columns from overflowing (2026-12-29).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -42,12 +43,12 @@ export function FilterBar({
   return (
     <Stack
       direction={{ xs: 'column', sm: 'row' }}
-      flexWrap="wrap"
+      flexWrap={{ xs: 'nowrap', sm: 'wrap' }}
       spacing={1.5}
       sx={{
         alignItems: { sm: 'center' },
         '& > .MuiFormControl-root': { flexShrink: 0 },
-        '& > .MuiFormControl-root:first-of-type': { flexGrow: 1, flexBasis: { xs: '100%', sm: 280 } },
+        '& > .MuiFormControl-root:first-of-type': { flexGrow: { xs: 0, sm: 1 }, flexBasis: { xs: '100%', sm: 280 } },
       }}
     >
       {onSearchChange ? (

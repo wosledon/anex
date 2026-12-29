@@ -17,6 +17,7 @@
 // Modified for organization and user CRUD and the responsive dialog system (2026-12-23).
 // Modified for built-in role localization (2026-12-23).
 // Modified to translate personal supplier model pricing fields (2026-12-25).
+// Modified to localize the mobile navigation close action (2026-12-29).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -39,6 +40,7 @@ export const zhExtra: Record<string, string> = {
   'Review alerts': '查看告警',
   'All healthy': '全部健康',
   '{count} services need attention': '{count} 个服务需要关注',
+  '{count} service needs attention': '{count} 个服务需要关注',
   'Approval outcomes': '审批结果',
   'Approval sources': '审批来源',
   'Active employees by organization': '各组织活跃员工',
@@ -59,6 +61,7 @@ export const zhExtra: Record<string, string> = {
   'Administration navigation': '管理端导航',
   'Employee workspace navigation': '员工工作区导航',
   'Open navigation': '打开导航',
+  'Close navigation': '关闭导航',
   'Usage & approvals': '用量与审批',
   Permissions: '权限',
   'Asset insights': '资产洞察',

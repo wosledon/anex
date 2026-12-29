@@ -15,6 +15,7 @@
 // Modified to account invocation costs with target currency, cached prices, and locked exchange rates (2026-12-25).
 // Modified to reserve quota and budget capacity before invocation and settle it on completion (2026-12-25).
 // Modified to commit call records and reservation settlement atomically (2026-12-29).
+// Modified to resolve duplicate model codes deterministically and scope concurrency quotas (2026-12-29).
 
 using System.Diagnostics;
 using System.Net;
@@ -79,18 +80,26 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 }
             }
 
-            var model = unitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
-                .FirstOrDefault(m => m.Code == modelCode && m.Status == EntityStatus.Enabled)
-                ?? throw new ApplicationException(404, "model_not_found", "The requested model is unavailable.");
-            if (model.Protocol != request.Protocol)
-            {
-                throw new ApplicationException(400, "protocol_mismatch", "The request protocol does not match the model protocol.");
-            }
-
             if (context.OrganizationId is not { } organizationId)
             {
                 throw new ApplicationException(403, "organization_required", "An organization attribution is required.");
             }
+
+            var modelCandidates = unitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
+                .Where(m => m.Code == modelCode && m.Status == EntityStatus.Enabled).ToArray();
+            var protocolCandidates = modelCandidates.Where(m => m.Protocol == request.Protocol)
+                .OrderBy(candidate => candidate.Id).ToArray();
+            if (protocolCandidates.Length == 0)
+            {
+                if (modelCandidates.Length > 0)
+                {
+                    throw new ApplicationException(400, "protocol_mismatch", "The request protocol does not match the model protocol.");
+                }
+                throw new ApplicationException(404, "model_not_found", "The requested model is unavailable.");
+            }
+
+            var model = protocolCandidates.FirstOrDefault(candidate => HasModelAccess(candidate.Id, organizationId))
+                ?? throw new ApplicationException(403, "model_access_denied", "The model is not granted to this identity.");
 
             if (context.EmployeeId is { } employeeId)
             {
@@ -101,7 +110,6 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 }
             }
 
-            EnsureModelAccess(model.Id, organizationId);
             if (request.Body.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array &&
                 tools.GetArrayLength() > 0 && !model.Supports(ModelCapabilities.ToolCalling))
             {
@@ -187,7 +195,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
             var selected = targets[0];
             var price = costedTargets.Max(item => item.BaseCost);
             var reservationResult = await costs.ReserveUsageAsync(model.Code, inputTokens, outputTokens, price,
-                reportCurrency, started + reliability.TotalTimeout + TimeSpan.FromMinutes(1), cancellationToken);
+                reportCurrency, started + reliability.TotalTimeout + TimeSpan.FromMinutes(1), cancellationToken, model.Id);
             if (!reservationResult.IsSuccess)
             {
                 if (reservationResult.Error!.Code is "quota-exceeded" or "budget-exceeded")
@@ -202,8 +210,9 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
 
             reservation = reservationResult.Value;
 
-            var concurrencyLimit = unitOfWork.Repository<Quota>().Query().Where(q => q.ConcurrencyLimit > 0 &&
-                (q.OrganizationId == organizationId || q.ModelId == model.Id)).Select(q => q.ConcurrencyLimit).FirstOrDefault();
+            var concurrencyLimit = CostService.ScopeToInvocation(unitOfWork.Repository<Quota>().Query(), context,
+                    organizationId, model.Id)
+                .Where(q => q.ConcurrencyLimit > 0).Select(q => q.ConcurrencyLimit).ToArray().DefaultIfEmpty(0).Min();
             var safeToRetry = request.IdempotencyKey is not null || request.Protocol is CatalogProtocol.Embeddings or CatalogProtocol.Rerank;
             var maxAttempts = safeToRetry ? Math.Clamp(reliability.MaxRetries, 0, 5) : 0;
             Exception? lastException = null;
@@ -562,7 +571,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         }
 
         var enterprise = await routing.ResolveEnterpriseRouteAsync(model.Code, organizationId, new Dictionary<string, string>(),
-            inputTokens, outputTokens, traceId, permissions.Current.SessionId?.ToString());
+            inputTokens, outputTokens, traceId, permissions.Current.SessionId?.ToString(), model.Id);
         if (enterprise.IsSuccess)
         {
             var decision = enterprise.Value;
@@ -617,11 +626,11 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         return true;
     }
 
-    private void EnsureModelAccess(Guid modelId, Guid organizationId)
+    private bool HasModelAccess(Guid modelId, Guid organizationId)
     {
         if (permissions.Current.IsPlatformAdmin)
         {
-            return;
+            return true;
         }
 
         var roleIds = unitOfWork.Repository<UserRole>().Query().Where(r => r.UserId == permissions.Current.SubjectId)
@@ -630,11 +639,8 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         var applicableGrants = unitOfWork.Repository<ModelGrant>().Query().Where(g => g.Enabled &&
             (g.UserId == permissions.Current.SubjectId ||
              (g.OrganizationId != null && organizationIds.Contains(g.OrganizationId.Value)) ||
-             (g.RoleId != null && roleIds.Contains(g.RoleId.Value))));
-        if (!applicableGrants.Any(g => g.ModelId == modelId) && applicableGrants.Any())
-        {
-            throw new ApplicationException(403, "model_access_denied", "The model is not granted to this identity.");
-        }
+             (g.RoleId != null && roleIds.Contains(g.RoleId.Value)))).ToArray();
+        return applicableGrants.Length == 0 || applicableGrants.Any(g => g.ModelId == modelId);
     }
 
     private async Task RecordFailureAsync(ModelInvocationRequest request, ModelDefinition model, InvocationTarget target,

@@ -13,6 +13,7 @@
 
 // Modified to revoke API keys when accounts or workloads are disabled (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to persist custom role profile updates (2026-12-29).
 
 using Anex.Domain.Catalog;
 using Anex.Domain.Routing;
@@ -136,6 +137,12 @@ public sealed class Role : AggregateRoot
     public bool IsSystem { get; private set; }
     public ICollection<RolePermission> Permissions { get; private set; } = [];
     public ICollection<UserRole> Users { get; private set; } = [];
+
+    public void Update(string name, string description)
+    {
+        Name = name.Trim();
+        Description = description;
+    }
 }
 
 public sealed class RolePermission

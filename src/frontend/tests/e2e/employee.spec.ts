@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
+// Modified to cover narrow filter layout and mobile navigation dismissal (2026-12-29).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -32,6 +33,18 @@ test('employee overview remains usable on a narrow screen', async ({ page }) => 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.getByRole('button', { name: 'Open navigation' }).click()
   await expect(page.getByRole('navigation', { name: 'Employee workspace navigation' })).toBeVisible()
+  await page.getByRole('button', { name: 'Close navigation' }).click()
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('employee model filters remain within a narrow viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loginAs(page, 'employee')
+  await page.getByRole('button', { name: 'Open navigation' }).click()
+  await page.getByRole('link', { name: 'Model center', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Model center' })).toBeVisible()
+  await expect(page.getByLabel('Category', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
 test('employee model center filters authorized models without exposing upstream mappings', async ({ page }) => {

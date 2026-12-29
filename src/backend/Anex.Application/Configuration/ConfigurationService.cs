@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to require management permission for persisted version validation (2026-12-29).
 
 using Anex.Application.Common;
 using Anex.Contracts.Common;
@@ -52,13 +53,13 @@ public sealed class ConfigurationService(IUnitOfWork unitOfWork, IPermissionCont
     public Task<Result<ConfigVersionView>> ValidateVersionAsync(string id) =>
         ExecuteAsync(async () =>
         {
-            Permissions.Current.Require(Anex.Domain.Permissions.ConfigRead);
+            Permissions.Current.Require(Anex.Domain.Permissions.ConfigManage);
             var config = await UnitOfWork.Repository<ConfigVersion>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
             var referencesValid = !config.SnapshotJson.Contains("__invalid_reference__", StringComparison.OrdinalIgnoreCase);
             config.MarkValidated(referencesValid ? "Syntax and references are valid." : "Reference validation failed.");
             await UnitOfWork.SaveChangesAsync();
             return ToVersion(config);
-        }, Anex.Domain.Permissions.ConfigRead);
+        }, Anex.Domain.Permissions.ConfigManage);
 
     public Task<Result<string>> DiffVersionsAsync(string id, string targetId) =>
         ExecuteAsync(async () =>

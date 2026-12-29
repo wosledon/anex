@@ -10,9 +10,11 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to cover preservation of upstream endpoint query parameters (2026-12-29).
 
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using Anex.Application.Common;
 using Anex.Infrastructure.External;
@@ -53,6 +55,18 @@ public sealed class PinnedUpstreamHandlerTests
         Assert.Equal(HttpStatusCode.Found, response.StatusCode);
         Assert.Single(requests);
         Assert.Contains($"Host: localhost:{port}", requests[0], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void UpstreamEndpointJoiningPreservesConfiguredQueryParameters()
+    {
+        var method = typeof(UpstreamTransport).GetMethod("BuildEndpoint", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        var endpoint = (Uri)method.Invoke(null,
+            [new Uri("https://supplier.example/v1?api-version=2024-10-01"), "/v1/chat/completions"])!;
+
+        Assert.Equal("https://supplier.example/v1/chat/completions?api-version=2024-10-01", endpoint.AbsoluteUri);
     }
 
     [Fact]

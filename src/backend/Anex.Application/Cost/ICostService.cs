@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to expose atomic usage reservations and settlement (2026-12-25).
 // Modified to expose durable pending settlement recovery (2026-12-29).
+// Modified to accept an explicit model identity for quota evaluation (2026-12-29).
 
 using Anex.Application.Telemetry;
 using Anex.Contracts.Common;
@@ -43,9 +44,10 @@ public interface ICostService
     Task<Result<CurrencyRate>> CreateCurrencyRateAsync(CurrencyRate request);
     Task<Result<CostEstimate>> EstimateAsync(string modelId, long inputTokens, long outputTokens, long cachedInputTokens);
     Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens, decimal estimatedCost,
-        string estimatedCurrency = "CNY");
+        string estimatedCurrency = "CNY", Guid? modelId = null);
     Task<Result<UsageReservationLease>> ReserveUsageAsync(string modelCode, long inputTokens, long outputTokens,
-        decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default);
+        decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default,
+        Guid? modelId = null);
     Task<Result> MarkUsageSettlementPendingAsync(Guid reservationId, CallRecordInput call, UsageSettlement settlement,
         CancellationToken cancellationToken = default, DateTimeOffset? expiresAt = null);
     Task<Result> SettleUsageAsync(Guid reservationId, UsageSettlement settlement, CancellationToken cancellationToken = default);

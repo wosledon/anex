@@ -10,8 +10,9 @@
 // limitations under the License.
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to route device authorization through the signed-in user (2026-12-25).
+// Modified to lazy-load route pages and reduce the initial JavaScript bundle (2026-12-29).
 
-import { type ReactNode } from 'react'
+import { lazy, type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { ConsoleLayout } from './shared/components/ConsoleLayout'
 import { LoginPage } from './shared/components/LoginPage'
@@ -19,46 +20,226 @@ import { DeviceApprovalPage } from './shared/components/DeviceApprovalPage'
 import { AuthCallbackPage, ForbiddenPage, NotFoundPage } from './shared/components/AuthPages'
 import { useAuth } from './shared/auth'
 import { canAny, type Permission } from './shared/permissions'
-import { OverviewPage } from './admin/pages/OverviewPage'
-import { CallsPage } from './admin/pages/CallsPage'
-import { SuppliersPage } from './admin/pages/SuppliersPage'
-import { RoutingPage } from './admin/pages/RoutingPage'
-import { OrganizationsPage } from './admin/pages/OrganizationsPage'
-import { UsersPage } from './admin/pages/UsersPage'
-import { MigrationPage } from './admin/pages/MigrationPage'
-import { SyncPage } from './admin/pages/SyncPage'
-import { PermissionsPage } from './admin/pages/PermissionsPage'
-import { WorkloadsPage } from './admin/pages/WorkloadsPage'
-import { DevicesPage as AdminDevicesPage } from './admin/pages/DevicesPage'
-import { AssetInsightsPage } from './admin/pages/AssetInsightsPage'
-import { AssetCatalogPage } from './admin/pages/AssetCatalogPage'
-import { AgentsPage, McpPage, PromptsPage, SkillsPage, ToolsPage } from './admin/pages/ResourcesPage'
-import { CostsPage as AdminCostsPage } from './admin/pages/CostsPage'
-import { BudgetsPage } from './admin/pages/BudgetsPage'
-import { QuotasPage as AdminQuotasPage } from './admin/pages/QuotasPage'
-import { RateLimitsPage } from './admin/pages/RateLimitsPage'
-import { SecurityPage } from './admin/pages/SecurityPage'
-import { RetentionPage } from './admin/pages/RetentionPage'
-import { LegalHoldPage } from './admin/pages/LegalHoldPage'
-import { CompliancePage } from './admin/pages/CompliancePage'
-import { AlertsPage } from './admin/pages/AlertsPage'
-import { AuditLogsPage } from './admin/pages/AuditLogsPage'
-import { DeveloperPortalPage } from './admin/pages/DeveloperPortalPage'
-import { SettingsPage } from './admin/pages/SettingsPage'
-import { ConfigReleasesPage } from './admin/pages/ConfigReleasesPage'
-import { DiagnosticsPage } from './admin/pages/DiagnosticsPage'
-import { EmployeeOverviewPage } from './employee/pages/EmployeeOverviewPage'
-import { WorkspacePage } from './employee/pages/WorkspacePage'
-import { ModelsPage as EmployeeModelsPage } from './employee/pages/ModelsPage'
-import { PersonalRoutingPage } from './employee/pages/PersonalRoutingPage'
-import { SuppliersPage as EmployeeSuppliersPage } from './employee/pages/SuppliersPage'
-import { UsagePage } from './employee/pages/UsagePage'
-import { ApprovalEventsPage } from './employee/pages/ApprovalEventsPage'
-import { QuotasPage as EmployeeQuotasPage } from './employee/pages/QuotasPage'
-import { CostsPage as EmployeeCostsPage } from './employee/pages/CostsPage'
-import { DevicesPage as EmployeeDevicesPage } from './employee/pages/DevicesPage'
-import { ApiKeysPage } from './employee/pages/ApiKeysPage'
-import { HelpPage } from './employee/pages/HelpPage'
+const OverviewPage = lazy(() =>
+  import('./admin/pages/OverviewPage').then((module) => ({
+    default: module.OverviewPage,
+  })),
+)
+const CallsPage = lazy(() =>
+  import('./admin/pages/CallsPage').then((module) => ({
+    default: module.CallsPage,
+  })),
+)
+const SuppliersPage = lazy(() =>
+  import('./admin/pages/SuppliersPage').then((module) => ({
+    default: module.SuppliersPage,
+  })),
+)
+const RoutingPage = lazy(() =>
+  import('./admin/pages/RoutingPage').then((module) => ({
+    default: module.RoutingPage,
+  })),
+)
+const OrganizationsPage = lazy(() =>
+  import('./admin/pages/OrganizationsPage').then((module) => ({
+    default: module.OrganizationsPage,
+  })),
+)
+const UsersPage = lazy(() =>
+  import('./admin/pages/UsersPage').then((module) => ({
+    default: module.UsersPage,
+  })),
+)
+const MigrationPage = lazy(() =>
+  import('./admin/pages/MigrationPage').then((module) => ({
+    default: module.MigrationPage,
+  })),
+)
+const SyncPage = lazy(() =>
+  import('./admin/pages/SyncPage').then((module) => ({
+    default: module.SyncPage,
+  })),
+)
+const PermissionsPage = lazy(() =>
+  import('./admin/pages/PermissionsPage').then((module) => ({
+    default: module.PermissionsPage,
+  })),
+)
+const WorkloadsPage = lazy(() =>
+  import('./admin/pages/WorkloadsPage').then((module) => ({
+    default: module.WorkloadsPage,
+  })),
+)
+const AdminDevicesPage = lazy(() =>
+  import('./admin/pages/DevicesPage').then((module) => ({
+    default: module.DevicesPage,
+  })),
+)
+const AssetInsightsPage = lazy(() =>
+  import('./admin/pages/AssetInsightsPage').then((module) => ({
+    default: module.AssetInsightsPage,
+  })),
+)
+const AssetCatalogPage = lazy(() =>
+  import('./admin/pages/AssetCatalogPage').then((module) => ({
+    default: module.AssetCatalogPage,
+  })),
+)
+const AgentsPage = lazy(() =>
+  import('./admin/pages/ResourcesPage').then((module) => ({
+    default: module.AgentsPage,
+  })),
+)
+const McpPage = lazy(() =>
+  import('./admin/pages/ResourcesPage').then((module) => ({
+    default: module.McpPage,
+  })),
+)
+const PromptsPage = lazy(() =>
+  import('./admin/pages/ResourcesPage').then((module) => ({
+    default: module.PromptsPage,
+  })),
+)
+const SkillsPage = lazy(() =>
+  import('./admin/pages/ResourcesPage').then((module) => ({
+    default: module.SkillsPage,
+  })),
+)
+const ToolsPage = lazy(() =>
+  import('./admin/pages/ResourcesPage').then((module) => ({
+    default: module.ToolsPage,
+  })),
+)
+const AdminCostsPage = lazy(() =>
+  import('./admin/pages/CostsPage').then((module) => ({
+    default: module.CostsPage,
+  })),
+)
+const BudgetsPage = lazy(() =>
+  import('./admin/pages/BudgetsPage').then((module) => ({
+    default: module.BudgetsPage,
+  })),
+)
+const AdminQuotasPage = lazy(() =>
+  import('./admin/pages/QuotasPage').then((module) => ({
+    default: module.QuotasPage,
+  })),
+)
+const RateLimitsPage = lazy(() =>
+  import('./admin/pages/RateLimitsPage').then((module) => ({
+    default: module.RateLimitsPage,
+  })),
+)
+const SecurityPage = lazy(() =>
+  import('./admin/pages/SecurityPage').then((module) => ({
+    default: module.SecurityPage,
+  })),
+)
+const RetentionPage = lazy(() =>
+  import('./admin/pages/RetentionPage').then((module) => ({
+    default: module.RetentionPage,
+  })),
+)
+const LegalHoldPage = lazy(() =>
+  import('./admin/pages/LegalHoldPage').then((module) => ({
+    default: module.LegalHoldPage,
+  })),
+)
+const CompliancePage = lazy(() =>
+  import('./admin/pages/CompliancePage').then((module) => ({
+    default: module.CompliancePage,
+  })),
+)
+const AlertsPage = lazy(() =>
+  import('./admin/pages/AlertsPage').then((module) => ({
+    default: module.AlertsPage,
+  })),
+)
+const AuditLogsPage = lazy(() =>
+  import('./admin/pages/AuditLogsPage').then((module) => ({
+    default: module.AuditLogsPage,
+  })),
+)
+const DeveloperPortalPage = lazy(() =>
+  import('./admin/pages/DeveloperPortalPage').then((module) => ({
+    default: module.DeveloperPortalPage,
+  })),
+)
+const SettingsPage = lazy(() =>
+  import('./admin/pages/SettingsPage').then((module) => ({
+    default: module.SettingsPage,
+  })),
+)
+const ConfigReleasesPage = lazy(() =>
+  import('./admin/pages/ConfigReleasesPage').then((module) => ({
+    default: module.ConfigReleasesPage,
+  })),
+)
+const DiagnosticsPage = lazy(() =>
+  import('./admin/pages/DiagnosticsPage').then((module) => ({
+    default: module.DiagnosticsPage,
+  })),
+)
+const EmployeeOverviewPage = lazy(() =>
+  import('./employee/pages/EmployeeOverviewPage').then((module) => ({
+    default: module.EmployeeOverviewPage,
+  })),
+)
+const WorkspacePage = lazy(() =>
+  import('./employee/pages/WorkspacePage').then((module) => ({
+    default: module.WorkspacePage,
+  })),
+)
+const EmployeeModelsPage = lazy(() =>
+  import('./employee/pages/ModelsPage').then((module) => ({
+    default: module.ModelsPage,
+  })),
+)
+const PersonalRoutingPage = lazy(() =>
+  import('./employee/pages/PersonalRoutingPage').then((module) => ({
+    default: module.PersonalRoutingPage,
+  })),
+)
+const EmployeeSuppliersPage = lazy(() =>
+  import('./employee/pages/SuppliersPage').then((module) => ({
+    default: module.SuppliersPage,
+  })),
+)
+const UsagePage = lazy(() =>
+  import('./employee/pages/UsagePage').then((module) => ({
+    default: module.UsagePage,
+  })),
+)
+const ApprovalEventsPage = lazy(() =>
+  import('./employee/pages/ApprovalEventsPage').then((module) => ({
+    default: module.ApprovalEventsPage,
+  })),
+)
+const EmployeeQuotasPage = lazy(() =>
+  import('./employee/pages/QuotasPage').then((module) => ({
+    default: module.QuotasPage,
+  })),
+)
+const EmployeeCostsPage = lazy(() =>
+  import('./employee/pages/CostsPage').then((module) => ({
+    default: module.CostsPage,
+  })),
+)
+const EmployeeDevicesPage = lazy(() =>
+  import('./employee/pages/DevicesPage').then((module) => ({
+    default: module.DevicesPage,
+  })),
+)
+const ApiKeysPage = lazy(() =>
+  import('./employee/pages/ApiKeysPage').then((module) => ({
+    default: module.ApiKeysPage,
+  })),
+)
+const HelpPage = lazy(() =>
+  import('./employee/pages/HelpPage').then((module) => ({
+    default: module.HelpPage,
+  })),
+)
 
 function RequireAuth({ children }: { children?: ReactNode }) {
   const { user, ready } = useAuth()

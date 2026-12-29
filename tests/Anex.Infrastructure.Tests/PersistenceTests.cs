@@ -17,9 +17,11 @@
 // Modified to verify call reservation links in both database providers (2026-12-29).
 // Modified to verify legacy call cost currency repairs (2026-12-29).
 // Modified to verify durable pending settlement columns (2026-12-29).
+// Modified to verify throttled session activity persistence (2026-12-29).
 
 using Anex.Application.Common;
 using Anex.Application.Cost;
+using Anex.Application.Iam;
 using Anex.Core.Primitives;
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -495,6 +497,43 @@ public sealed class PersistenceTests
             Assert.Equal(7m, budget.UsedAmount);
             Assert.Equal(1, await verify.UsageReservations.CountAsync(item =>
                 item.Status == UsageReservation.SettledStatus && item.TraceId != "concurrency-trace"));
+        }
+    }
+
+    [Fact]
+    public async Task SessionValidationThrottlesLastActivityWrites()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.Database.EnsureCreatedAsync();
+            var now = DateTimeOffset.UtcNow;
+            var organization = new Organization(Guid.NewGuid(), "Org", "ORG", null, 0);
+            var user = new User(Guid.NewGuid(), "session-user", "Session User", "session@example.invalid", organization.Id);
+            var device = new Device(Guid.NewGuid(), "session-device", "Cli", null, null);
+            var session = new Session(Guid.NewGuid(), user.Id, device.Id, organization.Id, "anex-cli", "model:invoke",
+                now.AddMinutes(15), now.AddDays(1));
+            session.Touch(now.AddMinutes(-6));
+            context.AddRange(organization, user, device, session);
+            await context.SaveChangesAsync();
+            var unitOfWork = new UnitOfWork(context);
+            var permissions = new FixedPermissionAccessor(new PermissionContext(user.Id, organization.Id, DataScopeKind.Self,
+                [Anex.Domain.Permissions.SessionRead], [], null, session.Id, device.Id.ToString()));
+            AuthenticationService CreateService(DateTimeOffset at) => new(unitOfWork, permissions, new NoopAuditWriter(),
+                new TestClock(at), new FixedTraceContext("session-test"), null!, null!, null!, null!, null!, null!, null!);
+
+            var first = await CreateService(now).ValidateCurrentSessionAsync();
+            Assert.True(first.IsSuccess, first.Error?.ToString());
+            var lastActivity = session.LastActivityAt;
+            var second = await CreateService(now.AddMinutes(1)).ValidateCurrentSessionAsync();
+            Assert.True(second.IsSuccess, second.Error?.ToString());
+            Assert.Equal(lastActivity, session.LastActivityAt);
+        }
+        finally
+        {
+            DeleteDatabase(path);
         }
     }
 

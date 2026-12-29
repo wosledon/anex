@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to support database pagination before DTO projection (2026-12-29).
 
 using Anex.Core.Primitives;
 using ApplicationException = Anex.Application.Common.ApplicationException;
@@ -91,5 +92,15 @@ public abstract class ApplicationServiceBase(IUnitOfWork unitOfWork, IPermission
         var count = query.Count();
         var items = query.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
         return Task.FromResult(new Anex.Contracts.Common.PagedResponse<T>(items, page, pageSize, count));
+    }
+
+    protected static Task<Anex.Contracts.Common.PagedResponse<TResult>> PageAsync<TSource, TResult>(
+        IQueryable<TSource> query, int page, int pageSize, Func<TSource, TResult> mapper)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 500);
+        var count = query.Count();
+        var items = query.Skip((page - 1) * pageSize).Take(pageSize).ToArray().Select(mapper).ToArray();
+        return Task.FromResult(new Anex.Contracts.Common.PagedResponse<TResult>(items, page, pageSize, count));
     }
 }

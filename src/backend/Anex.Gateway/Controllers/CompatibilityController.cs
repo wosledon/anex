@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to release streaming resources even when enumerator cleanup fails (2026-12-25).
+// Modified to account nested Responses and Anthropic streaming usage (2026-12-29).
 
 using System.Diagnostics;
 using System.Text.Json;
@@ -296,31 +297,26 @@ public static class NativeStreamUsage
             var input = ReadLong(root, "input_tokens", "prompt_tokens");
             var output = ReadLong(root, "output_tokens", "completion_tokens");
             var cached = ReadLong(root, "cache_read_input_tokens");
-            if (root.TryGetProperty("message", out var message))
+            var reasoning = ReadLong(root, "reasoning_tokens");
+            if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
             {
                 input = Math.Max(input, ReadLong(message, "input_tokens"));
                 cached = Math.Max(cached, ReadLong(message, "cache_read_input_tokens"));
+                if (message.TryGetProperty("usage", out var messageUsage) && messageUsage.ValueKind == JsonValueKind.Object)
+                {
+                    MergeUsage(messageUsage, protocol, ref input, ref output, ref cached, ref reasoning);
+                }
             }
 
-            if (root.TryGetProperty("usage", out var usage))
+            if (root.TryGetProperty("response", out var response) && response.ValueKind == JsonValueKind.Object &&
+                response.TryGetProperty("usage", out var responseUsage) && responseUsage.ValueKind == JsonValueKind.Object)
             {
-                input = Math.Max(input, ReadLong(usage, "input_tokens", "prompt_tokens"));
-                output = Math.Max(output, ReadLong(usage, "output_tokens", "completion_tokens"));
-                if (input == 0 && output == 0 && protocol is ModelProtocol.Embeddings or ModelProtocol.Rerank)
-                {
-                    input = ReadLong(usage, "total_tokens");
-                }
+                MergeUsage(responseUsage, protocol, ref input, ref output, ref cached, ref reasoning);
+            }
 
-                cached = Math.Max(cached, ReadLong(usage, "cache_read_input_tokens"));
-                if (usage.TryGetProperty("prompt_tokens_details", out var prompt))
-                {
-                    cached = Math.Max(cached, ReadLong(prompt, "cached_tokens"));
-                }
-
-                if (usage.TryGetProperty("input_tokens_details", out var inputDetails))
-                {
-                    cached = Math.Max(cached, ReadLong(inputDetails, "cached_tokens"));
-                }
+            if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+            {
+                MergeUsage(usage, protocol, ref input, ref output, ref cached, ref reasoning);
             }
 
             return current with
@@ -328,12 +324,42 @@ public static class NativeStreamUsage
                 InputTokens = Math.Max(current.InputTokens, input),
                 OutputTokens = Math.Max(current.OutputTokens, output),
                 CachedInputTokens = Math.Max(current.CachedInputTokens, cached),
-                ReasoningTokens = Math.Max(current.ReasoningTokens, ReadLong(root, "reasoning_tokens"))
+                ReasoningTokens = Math.Max(current.ReasoningTokens, reasoning)
             };
         }
         catch (JsonException)
         {
             return current;
+        }
+    }
+
+    private static void MergeUsage(JsonElement usage, ModelProtocol protocol, ref long input, ref long output,
+        ref long cached, ref long reasoning)
+    {
+        input = Math.Max(input, ReadLong(usage, "input_tokens", "prompt_tokens"));
+        output = Math.Max(output, ReadLong(usage, "output_tokens", "completion_tokens"));
+        if (input == 0 && output == 0 && protocol is ModelProtocol.Embeddings or ModelProtocol.Rerank)
+        {
+            input = ReadLong(usage, "total_tokens");
+        }
+
+        cached = Math.Max(cached, ReadLong(usage, "cache_read_input_tokens"));
+        reasoning = Math.Max(reasoning, ReadLong(usage, "reasoning_tokens"));
+        if (usage.TryGetProperty("prompt_tokens_details", out var prompt) && prompt.ValueKind == JsonValueKind.Object)
+        {
+            cached = Math.Max(cached, ReadLong(prompt, "cached_tokens"));
+            reasoning = Math.Max(reasoning, ReadLong(prompt, "reasoning_tokens"));
+        }
+
+        if (usage.TryGetProperty("input_tokens_details", out var inputDetails) && inputDetails.ValueKind == JsonValueKind.Object)
+        {
+            cached = Math.Max(cached, ReadLong(inputDetails, "cached_tokens"));
+            reasoning = Math.Max(reasoning, ReadLong(inputDetails, "reasoning_tokens"));
+        }
+
+        if (usage.TryGetProperty("output_tokens_details", out var outputDetails) && outputDetails.ValueKind == JsonValueKind.Object)
+        {
+            reasoning = Math.Max(reasoning, ReadLong(outputDetails, "reasoning_tokens"));
         }
     }
 

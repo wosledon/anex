@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to keep interactive targets touch-sized on narrow screens (2026-12-29).
 
 import { createTheme } from '@mui/material/styles'
 import { tokens } from './tokens'
@@ -158,6 +159,7 @@ const theme = createTheme({
           paddingInline: 16,
           boxShadow: 'none',
           touchAction: 'manipulation',
+          '@media (max-width: 899.95px)': { minHeight: tokens.buttonHeightLarge },
           transition: 'background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease',
           '@media (hover: hover) and (pointer: fine)': {
             '&:hover': { transform: 'translateY(-1px)' },
@@ -167,7 +169,12 @@ const theme = createTheme({
             boxShadow: `0 0 0 2px ${tokens.color.accent}`,
           },
         },
-        sizeSmall: { minHeight: 32, paddingInline: 12, fontSize: 13 },
+        sizeSmall: {
+          minHeight: 32,
+          paddingInline: 12,
+          fontSize: 13,
+          '@media (max-width: 899.95px)': { minHeight: tokens.buttonHeightLarge },
+        },
         sizeLarge: { minHeight: tokens.buttonHeightLarge, paddingInline: 20, fontSize: 15 },
         contained: {
           '&:hover': { boxShadow: 'none' },
@@ -204,6 +211,12 @@ const theme = createTheme({
           color: tokens.color.inkMuted,
           touchAction: 'manipulation',
           '&:hover': { color: tokens.color.ink, backgroundColor: tokens.color.accentSoft },
+        },
+        sizeSmall: {
+          '@media (max-width: 899.95px)': { width: tokens.buttonHeightLarge, height: tokens.buttonHeightLarge },
+        },
+        sizeMedium: {
+          '@media (max-width: 899.95px)': { width: tokens.buttonHeightLarge, height: tokens.buttonHeightLarge },
         },
       },
     },
@@ -384,6 +397,7 @@ const theme = createTheme({
           fontSize: 13.5,
           borderRadius: tokens.radius.small,
           marginInline: 4,
+          '@media (max-width: 899.95px)': { minHeight: tokens.buttonHeightLarge },
           '&:hover': { backgroundColor: tokens.color.accentSoft },
           '&.Mui-selected': { backgroundColor: tokens.color.accentSoft, color: tokens.color.accent },
         },
@@ -393,6 +407,7 @@ const theme = createTheme({
       styleOverrides: {
         root: {
           touchAction: 'manipulation',
+          '@media (max-width: 899.95px)': { minHeight: tokens.buttonHeightLarge },
           '&.Mui-focusVisible': { outlineOffset: -2 },
         },
       },
@@ -415,6 +430,7 @@ const theme = createTheme({
         root: {
           minHeight: 40,
           paddingInline: 16,
+          '@media (max-width: 899.95px)': { minHeight: tokens.buttonHeightLarge },
           textTransform: 'none',
           fontSize: 13.5,
           fontWeight: 500,

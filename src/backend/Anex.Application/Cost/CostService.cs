@@ -17,6 +17,7 @@
 // Modified to preserve fractional monetary quota limits (2026-12-29).
 // Modified to prevent budget currency changes while reservations are active (2026-12-29).
 // Modified to recover pending call records and settlements after persistence failures (2026-12-29).
+// Modified to scope quota subjects and model matching to the invocation organization (2026-12-29).
 
 using System.Text.Json;
 using Anex.Application.Common;
@@ -168,7 +169,8 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             Permissions.Current.Require(Anex.Domain.Permissions.QuotaRead);
             var ids = VisibleOrganizationIdsAsync().GetAwaiter().GetResult();
             return PageAsync(UnitOfWork.Repository<Quota>().Query().Where(q => Permissions.Current.IsPlatformAdmin ||
-                (q.OrganizationId != null && ids.Contains(q.OrganizationId.Value)) || q.EmployeeId == Permissions.Current.SubjectId)
+                (q.OrganizationId != null && ids.Contains(q.OrganizationId.Value)) ||
+                (q.OrganizationId == null && q.EmployeeId == Permissions.Current.SubjectId))
                 .ToArray().Select(ToQuotaDefinition).AsQueryable(), page, pageSize);
         }, Anex.Domain.Permissions.QuotaRead);
 
@@ -182,6 +184,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             }
 
             var subjectId = ParseId(request.SubjectId);
+            ValidateQuotaSubjectScope(request.SubjectType, subjectId, organizationId);
             var dimension = DtoMapping.ToDomain(request.Dimension);
             var quotaCurrency = dimension == QuotaDimension.Amount
                 ? CurrencyConverter.Normalize(request.Currency ?? converter.DefaultCurrency)
@@ -210,6 +213,10 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             {
                 Permissions.Current.RequireOrganization(org);
             }
+            ValidateQuotaSubjectScope(
+                quota.EmployeeId is not null ? "employee" : quota.WorkloadIdentityId is not null ? "workload" : "model",
+                quota.EmployeeId ?? quota.WorkloadIdentityId ?? quota.ModelId ?? Guid.Empty,
+                quota.OrganizationId);
 
             var used = UsageFor(quota);
             quota.SetCustomPeriod(request.CustomPeriodStart, request.CustomPeriodEnd);
@@ -226,7 +233,8 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         {
             Permissions.Current.Require(Anex.Domain.Permissions.QuotaRead);
             return PageAsync(UnitOfWork.Repository<Quota>().Query().Where(q => Permissions.Current.IsPlatformAdmin ||
-                (q.OrganizationId != null && Permissions.Current.OrganizationScope.Contains(q.OrganizationId.Value)) || q.EmployeeId == Permissions.Current.SubjectId)
+                (q.OrganizationId != null && Permissions.Current.OrganizationScope.Contains(q.OrganizationId.Value)) ||
+                (q.OrganizationId == null && q.EmployeeId == Permissions.Current.SubjectId))
                 .ToArray().Select(q => ToQuotaUsage(q)).AsQueryable(), page, pageSize);
         }, Anex.Domain.Permissions.QuotaRead);
 
@@ -237,11 +245,15 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
             IQueryable<Quota> query = UnitOfWork.Repository<Quota>().Query();
             if (context.WorkloadIdentityId is { } workloadId)
             {
-                query = query.Where(q => q.WorkloadIdentityId == workloadId || q.OrganizationId == context.OrganizationId);
+                query = query.Where(q =>
+                    (q.OrganizationId == context.OrganizationId && q.EmployeeId == null && q.WorkloadIdentityId == null) ||
+                    (q.WorkloadIdentityId == workloadId && (q.OrganizationId == null || q.OrganizationId == context.OrganizationId)));
             }
             else
             {
-                query = query.Where(q => q.EmployeeId == context.SubjectId || q.OrganizationId == context.OrganizationId);
+                query = query.Where(q =>
+                    (q.OrganizationId == context.OrganizationId && q.EmployeeId == null && q.WorkloadIdentityId == null) ||
+                    (q.EmployeeId == context.SubjectId && (q.OrganizationId == null || q.OrganizationId == context.OrganizationId)));
             }
 
             var quotas = query.ToArray();
@@ -327,7 +339,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         });
 
     public async Task<Result<UsageCheckResult>> CheckUsageAsync(string modelCode, long inputTokens, long outputTokens,
-        decimal estimatedCost, string estimatedCurrency = "CNY")
+        decimal estimatedCost, string estimatedCurrency = "CNY", Guid? modelId = null)
     {
         var cleanup = await ReleaseExpiredReservationsAsync();
         if (cleanup.IsFailure)
@@ -337,18 +349,19 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
 
         return await ExecuteAsync(() =>
         {
-            var evaluation = EvaluateUsage(modelCode, inputTokens, outputTokens, estimatedCost, estimatedCurrency, Clock.UtcNow);
+            var evaluation = EvaluateUsage(modelCode, inputTokens, outputTokens, estimatedCost, estimatedCurrency, Clock.UtcNow, modelId);
             return Task.FromResult(new UsageCheckResult(evaluation.Allowed, evaluation.Reason, evaluation.Policy));
         });
     }
 
     public Task<Result<UsageReservationLease>> ReserveUsageAsync(string modelCode, long inputTokens, long outputTokens,
-        decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default) =>
+        decimal estimatedCost, string estimatedCurrency, DateTimeOffset expiresAt, CancellationToken cancellationToken = default,
+        Guid? modelId = null) =>
         ExecuteWithRetryAsync(async () =>
         {
             var now = Clock.UtcNow;
             await ReleaseExpiredCoreAsync(now, cancellationToken);
-            var evaluation = EvaluateUsage(modelCode, inputTokens, outputTokens, estimatedCost, estimatedCurrency, now);
+            var evaluation = EvaluateUsage(modelCode, inputTokens, outputTokens, estimatedCost, estimatedCurrency, now, modelId);
             if (!evaluation.Allowed)
             {
                 throw new ApplicationException(403, evaluation.Reason, "The request exceeds the configured quota or budget.");
@@ -516,6 +529,63 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
         return query;
     }
 
+    internal static IQueryable<Quota> ScopeToInvocation(IQueryable<Quota> query, PermissionContext context,
+        Guid organizationId, Guid modelId) =>
+        context.WorkloadIdentityId is { } workloadId
+            ? query.Where(q =>
+                (q.OrganizationId == organizationId && q.EmployeeId == null && q.WorkloadIdentityId == null &&
+                 (q.ModelId == null || q.ModelId == modelId)) ||
+                (q.WorkloadIdentityId == workloadId && (q.OrganizationId == null || q.OrganizationId == organizationId) &&
+                 (q.ModelId == null || q.ModelId == modelId)) ||
+                (q.OrganizationId == null && q.EmployeeId == null && q.WorkloadIdentityId == null && q.ModelId == modelId))
+            : query.Where(q =>
+                (q.OrganizationId == organizationId && q.EmployeeId == null && q.WorkloadIdentityId == null &&
+                 (q.ModelId == null || q.ModelId == modelId)) ||
+                (q.EmployeeId == context.SubjectId && (q.OrganizationId == null || q.OrganizationId == organizationId) &&
+                 (q.ModelId == null || q.ModelId == modelId)) ||
+                (q.OrganizationId == null && q.EmployeeId == null && q.WorkloadIdentityId == null && q.ModelId == modelId));
+
+    private void ValidateQuotaSubjectScope(string subjectType, Guid subjectId, Guid? organizationId)
+    {
+        if (!Permissions.Current.IsPlatformAdmin && organizationId is null)
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        if (subjectType.Equals("employee", StringComparison.OrdinalIgnoreCase))
+        {
+            var employee = UnitOfWork.Repository<User>().Query().SingleOrDefault(user => user.Id == subjectId)
+                           ?? throw new ApplicationException(400, "quota-subject-not-found", "The quota employee was not found.");
+            if (!Permissions.Current.IsPlatformAdmin)
+            {
+                Permissions.Current.RequireOrganization(employee.OrganizationId);
+            }
+            return;
+        }
+
+        if (subjectType.Equals("workload", StringComparison.OrdinalIgnoreCase))
+        {
+            var workload = UnitOfWork.Repository<WorkloadIdentity>().Query().SingleOrDefault(item => item.Id == subjectId)
+                           ?? throw new ApplicationException(400, "quota-subject-not-found", "The quota workload was not found.");
+            if (!Permissions.Current.IsPlatformAdmin)
+            {
+                Permissions.Current.RequireOrganization(workload.OrganizationId);
+            }
+            return;
+        }
+
+        if (subjectType.Equals("model", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!UnitOfWork.Repository<ModelDefinition>().Query().Any(model => model.Id == subjectId))
+            {
+                throw new ApplicationException(400, "quota-subject-not-found", "The quota model was not found.");
+            }
+            return;
+        }
+
+        throw new ApplicationException(400, "quota-subject-invalid", "The quota subject type is invalid.");
+    }
+
     private decimal UsageFor(Quota quota)
     {
         var (start, end) = PeriodWindow(quota);
@@ -555,10 +625,15 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
     }
 
     private UsageEvaluation EvaluateUsage(string modelCode, long inputTokens, long outputTokens,
-        decimal estimatedCost, string estimatedCurrency, DateTimeOffset now)
+        decimal estimatedCost, string estimatedCurrency, DateTimeOffset now, Guid? modelId = null)
     {
         var context = Permissions.Current;
-        var model = UnitOfWork.Repository<ModelDefinition>().Query().FirstOrDefault(m => m.Code == modelCode)
+        var modelQuery = UnitOfWork.Repository<ModelDefinition>().Query().Where(m => m.Code == modelCode);
+        if (modelId is { } requestedModelId)
+        {
+            modelQuery = modelQuery.Where(m => m.Id == requestedModelId);
+        }
+        var model = modelQuery.FirstOrDefault()
                     ?? throw new ApplicationException(404, "model-not-found", "The model was not found.");
         if (context.OrganizationId is not { } organizationId)
         {
@@ -567,10 +642,7 @@ public sealed class CostService(IUnitOfWork unitOfWork, IPermissionContextAccess
 
         var estimatedInBase = ConvertOrThrow(estimatedCost, estimatedCurrency, converter.DefaultCurrency, now);
         var lines = new List<ReservationLine>();
-        var quotaQuery = UnitOfWork.Repository<Quota>().Query();
-        quotaQuery = context.WorkloadIdentityId is { } workloadId
-            ? quotaQuery.Where(q => q.WorkloadIdentityId == workloadId || q.OrganizationId == organizationId || q.ModelId == model.Id)
-            : quotaQuery.Where(q => q.EmployeeId == context.SubjectId || q.OrganizationId == organizationId || q.ModelId == model.Id);
+        var quotaQuery = ScopeToInvocation(UnitOfWork.Repository<Quota>().Query(), context, organizationId, model.Id);
         foreach (var quota in quotaQuery.ToArray().Where(q => q.Limit > 0))
         {
             decimal required = quota.Dimension switch

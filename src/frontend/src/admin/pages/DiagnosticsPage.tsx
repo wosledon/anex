@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to prevent observability edits before settings have loaded (2026-12-29).
 import { useI18n } from '../../shared/i18n'
 
 import { useForm, Controller, useWatch } from 'react-hook-form'
@@ -180,7 +181,12 @@ export function DiagnosticsPage() {
               name="telemetry"
               control={form.control}
               render={({ field }) => (
-                <AppSwitch checked={field.value} onChange={field.onChange} label={t('Enable external OpenTelemetry export')} />
+                <AppSwitch
+                  checked={field.value}
+                  onChange={field.onChange}
+                  disabled={!settings.data}
+                  label={t('Enable external OpenTelemetry export')}
+                />
               )}
             />
             <Controller
@@ -190,7 +196,7 @@ export function DiagnosticsPage() {
                 <AppTextField
                   {...field}
                   label={t('OTLP endpoint')}
-                  disabled={!telemetry}
+                  disabled={!settings.data || !telemetry}
                   placeholder="https://collector.example:4317"
                 />
               )}
