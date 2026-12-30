@@ -21,7 +21,7 @@ import { LoginPage } from './shared/components/LoginPage'
 import { DeviceApprovalPage } from './shared/components/DeviceApprovalPage'
 import { AuthCallbackPage, ForbiddenPage, NotFoundPage } from './shared/components/AuthPages'
 import { useAuth } from './shared/auth'
-import { canAny, type Permission } from './shared/permissions'
+import { canAny, defaultRouteForUser, type Permission } from './shared/permissions'
 const OverviewPage = lazy(() =>
   import('./admin/pages/OverviewPage').then((module) => ({
     default: module.OverviewPage,
@@ -256,17 +256,9 @@ function PermissionRoute({ permission, children }: { permission: Permission | Pe
 }
 
 function Landing() {
-  const { user } = useAuth()
-  if (!user) return <Navigate to="/login" replace />
-  const employeeOnly =
-    user.roles.includes('employee') &&
-    !user.roles.includes('platform-admin') &&
-    !user.roles.includes('org-admin') &&
-    !user.roles.includes('node-admin') &&
-    !user.roles.includes('security-auditor') &&
-    !user.roles.includes('read-only') &&
-    !user.roles.includes('developer')
-  return <Navigate to={employeeOnly ? '/employee' : '/admin'} replace />
+  const { user, ready } = useAuth()
+  if (!ready) return null
+  return <Navigate to={defaultRouteForUser(user)} replace />
 }
 
 function AdminLayout() {

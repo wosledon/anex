@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to return to a pending device authorization after sign-in (2026-12-25).
+// Modified to restore safe return paths and use the shared workspace destination (2026-12-30).
 
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -20,32 +21,32 @@ import Alert from '@mui/material/Alert'
 import { AppButton } from '../../components/ui/AppButton'
 import { useAuth } from '../auth'
 import { useI18n } from '../i18n'
+import { canAccessRoute, defaultRouteForUser } from '../permissions'
 
 export function AuthCallbackPage() {
-  const { completeAuthorization, user } = useAuth()
+  const { completeAuthorization, user, ready } = useAuth()
   const { t } = useI18n()
   const navigate = useNavigate()
   const started = useRef(false)
+  const [completed, setCompleted] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (started.current) return
     started.current = true
-    void completeAuthorization().catch((reason: unknown) =>
-      setError(reason instanceof Error ? reason.message : t('Sign-in could not be completed.')),
-    )
+    void completeAuthorization()
+      .then(() => setCompleted(true))
+      .catch((reason: unknown) =>
+        setError(reason instanceof Error ? reason.message : t('Sign-in could not be completed.')),
+      )
   }, [completeAuthorization, t])
 
   useEffect(() => {
-    if (user) {
-      const returnTo = sessionStorage.getItem('anex.auth_return_to')
-      sessionStorage.removeItem('anex.auth_return_to')
-      const deviceReturn = returnTo === '/auth/device' || returnTo?.startsWith('/auth/device?')
-      navigate(deviceReturn ? returnTo! : user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin', {
-        replace: true,
-      })
-    }
-  }, [user, navigate])
+    if (!ready || !user || !completed) return
+    const returnTo = sessionStorage.getItem('anex.auth_return_to')
+    sessionStorage.removeItem('anex.auth_return_to')
+    navigate(returnTo && canAccessRoute(user, returnTo) ? returnTo : defaultRouteForUser(user), { replace: true })
+  }, [completed, ready, user, navigate])
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default', p: 3 }}>
@@ -57,7 +58,7 @@ export function AuthCallbackPage() {
         ) : (
           <>
             <CircularProgress />
-            <Typography variant="h3">{t('Completing company sign-in')}</Typography>
+            <Typography variant="h3" component="h1">{t('Completing company sign-in')}</Typography>
             <Typography color="text.secondary">
               {t('Verifying the authorization response and loading your permissions.')}
             </Typography>

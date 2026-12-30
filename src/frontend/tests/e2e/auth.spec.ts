@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified to assert that mock mode hides external identity providers (2026-12-24).
+// Modified to verify compact mobile login layout (2026-12-30).
 
 import { test, expect } from '@playwright/test'
 import { mockApi } from './fixtures'
@@ -23,6 +24,17 @@ test('mock sign-in page exposes demo entry points without external providers', a
   await expect(page.getByRole('button', { name: 'Continue with company SSO' })).toHaveCount(0)
   await expect(page.getByText('model:invoke')).toBeVisible()
   await expect(page.getByText('mcp:report')).toBeVisible()
+})
+
+test('mobile login keeps sign-in choices within the first screen', async ({ page }) => {
+  await mockApi(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/login')
+
+  await expect(page.getByRole('heading', { name: 'Sign in to Anex' })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Explore employee workspace' })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Explore admin console' })).toBeInViewport()
+  await expect(page.getByText('Enterprise AI gateway')).not.toBeVisible()
 })
 
 test('language switch localizes navigation and persists across reloads', async ({ page }) => {

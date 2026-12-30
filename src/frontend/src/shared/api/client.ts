@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to preserve explicit request content types and form encoding (2026-12-29).
+// Modified to report expired sessions and distinguish refresh outcomes (2026-12-30).
 
 import { mockRequest } from './mock-data'
 import { adaptLiveResponse } from './live-adapter'
@@ -34,9 +35,46 @@ export class ApiError extends Error {
 }
 
 let accessToken: string | null = null
+let sessionExpiredHandler: (() => void) | null = null
+let sessionExpiredNotified = false
 
 export function setAccessToken(token: string | null) {
   accessToken = token
+  if (token) sessionExpiredNotified = false
+}
+
+export function setSessionExpiredHandler(handler: (() => void) | null) {
+  sessionExpiredHandler = handler
+}
+
+function notifySessionExpired() {
+  if (sessionExpiredNotified) return
+  sessionExpiredNotified = true
+  sessionExpiredHandler?.()
+}
+
+const publicAuthPaths = [
+  '/api/v1/auth/providers',
+  '/api/v1/auth/password',
+  '/api/v1/auth/authorize',
+  '/api/v1/auth/callback',
+  '/api/v1/auth/token',
+  '/api/v1/auth/token/refresh',
+  '/api/v1/auth/device/challenge',
+  '/api/v1/auth/device/token',
+  '/api/v1/auth/development/login',
+  '/api/v1/auth/workload/token',
+]
+
+function isSessionBoundRequest(path: string) {
+  const pathname = path.split('?')[0]
+  if (pathname.startsWith('/oauth/')) return false
+  return !publicAuthPaths.includes(pathname)
+}
+
+function shouldRefreshSession(path: string) {
+  const pathname = path.split('?')[0]
+  return pathname !== '/api/v1/auth/token/refresh' && !publicAuthPaths.includes(pathname)
 }
 
 export function getAccessToken() {
@@ -45,26 +83,38 @@ export function getAccessToken() {
 
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? ''
 const useMockApi = import.meta.env.VITE_API_MODE !== 'live'
-let refreshPromise: Promise<string | null> | null = null
+type RefreshOutcome = { token: string | null; sessionExpired: boolean }
+let refreshPromise: Promise<RefreshOutcome> | null = null
 
-export async function refreshAccessToken() {
+async function refreshAccessTokenOutcome(): Promise<RefreshOutcome> {
   if (!refreshPromise) {
     refreshPromise = fetch(`${apiBase}/api/v1/auth/token/refresh`, {
       method: 'POST',
       credentials: 'include',
       headers: { Accept: 'application/json' },
     })
-      .then(async (response) => {
-        if (!response.ok) return null
-        const token = (await response.json()) as { access_token?: string; accessToken?: string }
-        return token.access_token ?? token.accessToken ?? null
+      .then(async (response): Promise<RefreshOutcome> => {
+        if (response.status === 401 || response.status === 403) {
+          return { token: null, sessionExpired: true }
+        }
+        if (!response.ok) return { token: null, sessionExpired: false }
+        try {
+          const token = (await response.json()) as { access_token?: string; accessToken?: string }
+          return { token: token.access_token ?? token.accessToken ?? null, sessionExpired: false }
+        } catch {
+          return { token: null, sessionExpired: false }
+        }
       })
-      .catch(() => null)
+      .catch((): RefreshOutcome => ({ token: null, sessionExpired: false }))
       .finally(() => {
         refreshPromise = null
       })
   }
   return refreshPromise
+}
+
+export async function refreshAccessToken() {
+  return (await refreshAccessTokenOutcome()).token
 }
 
 async function requestRaw<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -81,14 +131,23 @@ async function requestRaw<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
 
   let response = await fetch(`${apiBase}${path}`, { ...init, headers, credentials: 'include' })
-  if (response.status === 401 && accessToken && path !== '/api/v1/auth/token/refresh') {
-    const renewed = await refreshAccessToken()
-    if (renewed) {
-      accessToken = renewed
-      headers.set('Authorization', `Bearer ${renewed}`)
-      response = await fetch(`${apiBase}${path}`, { ...init, headers, credentials: 'include' })
+  let shouldNotifyExpired = false
+  if (response.status === 401 && shouldRefreshSession(path)) {
+    if (accessToken) {
+      const outcome = await refreshAccessTokenOutcome()
+      if (outcome.token) {
+        accessToken = outcome.token
+        headers.set('Authorization', `Bearer ${outcome.token}`)
+        response = await fetch(`${apiBase}${path}`, { ...init, headers, credentials: 'include' })
+        shouldNotifyExpired = response.status === 401 && isSessionBoundRequest(path)
+      } else {
+        shouldNotifyExpired = outcome.sessionExpired && isSessionBoundRequest(path)
+      }
+    } else {
+      shouldNotifyExpired = isSessionBoundRequest(path)
     }
   }
+  if (shouldNotifyExpired) notifySessionExpired()
   const traceId = response.headers.get('X-Trace-Id') ?? undefined
   if (!response.ok) {
     let problem: ApiProblem = {}

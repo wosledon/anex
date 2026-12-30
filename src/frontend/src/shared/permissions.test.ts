@@ -13,12 +13,15 @@ import { describe, expect, it } from 'vitest'
 import {
   can,
   canAny,
+  canAccessRoute,
+  defaultRouteForUser,
   demoAdmin,
   demoEmployee,
   permissionsFromBackend,
   permissionsForRoles,
   rolePermissions,
   rolesFromBackend,
+  safeReturnPath,
 } from './permissions'
 
 describe('permission mapping', () => {
@@ -70,6 +73,23 @@ describe('permission mapping', () => {
     expect(rolesFromBackend(['OrganizationAdmin', 'Employee'])).toEqual(['org-admin', 'employee'])
     expect(rolesFromBackend(['SecurityAuditor'])).toEqual(['security-auditor'])
     expect(rolesFromBackend([])).toEqual(['employee'])
+  })
+
+  it('selects a workspace destination and validates internal return paths', () => {
+    const orgAdminEmployee = {
+      permissions: [...permissionsForRoles(['org-admin']), ...permissionsForRoles(['employee'])],
+    }
+    expect(defaultRouteForUser(null)).toBe('/login')
+    expect(defaultRouteForUser(orgAdminEmployee)).toBe('/admin')
+    expect(defaultRouteForUser(demoEmployee)).toBe('/employee')
+    expect(canAccessRoute(orgAdminEmployee, '/admin/users')).toBe(true)
+    expect(canAccessRoute(demoEmployee, '/admin/users')).toBe(false)
+    expect(canAccessRoute(demoEmployee, '/employee/models?range=7d')).toBe(true)
+    expect(canAccessRoute(demoEmployee, '/auth/device?user_code=code-1')).toBe(true)
+    expect(canAccessRoute(demoEmployee, 'https://evil.example')).toBe(false)
+    expect(safeReturnPath('//evil.example')).toBeNull()
+    expect(safeReturnPath('/login?next=/admin')).toBeNull()
+    expect(safeReturnPath('/employee/models')).toBe('/employee/models')
   })
 
   it('maps backend permission keys into frontend capabilities', () => {
