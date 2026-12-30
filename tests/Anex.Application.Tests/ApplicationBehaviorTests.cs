@@ -20,8 +20,10 @@
 // Modified to cover fractional monetary quota limits (2026-12-29).
 // Modified to cover reservation-scoped settlement and budget currency safety (2026-12-29).
 // Modified to cover organization boundaries, quota subjects, and outbound address safety (2026-12-29).
+// Modified to cover auxiliary pagination, bounded cursor queries, and download disposal (2026-12-30).
 
 using System.Linq.Expressions;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -29,6 +31,7 @@ using Anex.Application.Catalog;
 using Anex.Application.Common;
 using Anex.Application.Configuration;
 using Anex.Application.Cost;
+using Anex.Application.Gateway;
 using Anex.Application.Iam;
 using Anex.Application.Resources;
 using Anex.Application.Routing;
@@ -38,16 +41,19 @@ using Anex.Contracts.Auth;
 using Anex.Contracts.Catalog;
 using Anex.Contracts.Common;
 using Anex.Contracts.Identity;
+using Anex.Contracts.Protocols;
 using Anex.Contracts.Routing;
 using Anex.Contracts.Telemetry;
 using Anex.Core.Primitives;
 using Anex.Domain;
 using Anex.Domain.Cost;
+using Anex.Domain.Gateway;
 using Anex.Domain.Iam;
 using Anex.Domain.Security;
 using Anex.Domain.Telemetry;
 using Microsoft.Extensions.DependencyInjection;
 using ApplicationException = Anex.Application.Common.ApplicationException;
+using Supplier = Anex.Domain.Catalog.Supplier;
 
 namespace Anex.Application.Tests;
 
@@ -944,6 +950,156 @@ public sealed class ApplicationBehaviorTests
     }
 
     [Fact]
+    public async Task AuxiliaryBatchPaginationDoesNotOverflowForLargePageNumbers()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        var supplier = CreateAuxiliarySupplier();
+        var batch = new BatchRecord(Guid.NewGuid(), context.SubjectId, context.SubjectId, null,
+            context.OrganizationId!.Value, supplier.Id, "batch-1", Guid.NewGuid(), "/v1/files", "24h", "Validating", 1, "{}", fixture.Clock.UtcNow);
+        await fixture.UnitOfWork.Repository<Supplier>().AddAsync(supplier);
+        await fixture.UnitOfWork.Repository<BatchRecord>().AddAsync(batch);
+        var service = fixture.GetService<AuxiliaryGatewayService>(services =>
+            services.AddSingleton<IAuxiliaryUpstreamTransport>(new FakeAuxiliaryUpstreamTransport()));
+
+        var descriptors = await service.ListBatchDescriptorsAsync(int.MaxValue, 500);
+        var batches = await service.ListBatchesAsync(int.MaxValue, 500);
+
+        Assert.True(descriptors.IsSuccess);
+        Assert.Empty(descriptors.Value!.Items);
+        Assert.Equal(1, descriptors.Value.TotalCount);
+        Assert.True(batches.IsSuccess);
+        Assert.Empty(batches.Value!.Items);
+        Assert.Equal(1, batches.Value.TotalCount);
+    }
+
+    [Fact]
+    public async Task AuxiliaryFileListPreservesCursorOrdering()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        var supplier = CreateAuxiliarySupplier();
+        var repository = fixture.UnitOfWork.Repository<FileRecord>();
+        var createdAt = fixture.Clock.UtcNow;
+        var files = Enumerable.Range(0, 100)
+            .Select(index => FileRecord.ReferenceSupplierFile(Guid.NewGuid(), context.SubjectId, context.SubjectId, null,
+                context.OrganizationId!.Value, supplier.Id, $"file-{index}", "batch", createdAt.AddMinutes(index)))
+            .ToArray();
+        foreach (var file in files) await repository.AddAsync(file);
+        await fixture.UnitOfWork.Repository<Supplier>().AddAsync(supplier);
+        var service = fixture.GetService<AuxiliaryGatewayService>(services =>
+            services.AddSingleton<IAuxiliaryUpstreamTransport>(new FakeAuxiliaryUpstreamTransport()));
+
+        var first = await service.ListFilesAsync(new FileQueryRequest(Limit: 2));
+
+        Assert.True(first.IsSuccess);
+        Assert.Equal([files[99].Id.ToString(), files[98].Id.ToString()], first.Value!.Data.Select(file => file.Id).ToArray());
+        Assert.True(first.Value.HasMore);
+
+        var second = await service.ListFilesAsync(new FileQueryRequest(Limit: 2, After: first.Value.LastId));
+        Assert.True(second.IsSuccess);
+        Assert.Equal([files[97].Id.ToString(), files[96].Id.ToString()], second.Value!.Data.Select(file => file.Id).ToArray());
+        Assert.True(second.Value.HasMore);
+
+        var ascending = await service.ListFilesAsync(new FileQueryRequest(Limit: 2, Order: "asc"));
+        Assert.True(ascending.IsSuccess);
+        Assert.Equal([files[0].Id.ToString(), files[1].Id.ToString()], ascending.Value!.Data.Select(file => file.Id).ToArray());
+        Assert.True(ascending.Value.HasMore);
+    }
+
+    [Fact]
+    public async Task AuxiliaryFileListPreservesAscendingTieBreakerAndUnknownCursorBehavior()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        var supplier = CreateAuxiliarySupplier();
+        var createdAt = fixture.Clock.UtcNow;
+        var files = Enumerable.Range(1, 4).Select(value => FileRecord.ReferenceSupplierFile(
+            new Guid(value, 0, 0, new byte[8]), context.SubjectId, context.SubjectId, null,
+            context.OrganizationId!.Value, supplier.Id, $"file-{value}", "batch", createdAt)).ToArray();
+        foreach (var file in files) await fixture.UnitOfWork.Repository<FileRecord>().AddAsync(file);
+        await fixture.UnitOfWork.Repository<Supplier>().AddAsync(supplier);
+        var service = fixture.GetService<AuxiliaryGatewayService>(services =>
+            services.AddSingleton<IAuxiliaryUpstreamTransport>(new FakeAuxiliaryUpstreamTransport()));
+
+        var ascending = await service.ListFilesAsync(new FileQueryRequest(Limit: 2, Order: "asc"));
+        Assert.True(ascending.IsSuccess);
+        Assert.Equal([files[3].Id.ToString(), files[2].Id.ToString()], ascending.Value!.Data.Select(file => file.Id).ToArray());
+
+        var after = await service.ListFilesAsync(new FileQueryRequest(Limit: 2, After: files[1].Id.ToString(), Order: "asc"));
+        Assert.True(after.IsSuccess);
+        Assert.Equal([files[3].Id.ToString(), files[2].Id.ToString()], after.Value!.Data.Select(file => file.Id).ToArray());
+
+        var unknownBefore = await service.ListFilesAsync(new FileQueryRequest(Limit: 2, Before: Guid.NewGuid().ToString(), Order: "asc"));
+        Assert.True(unknownBefore.IsSuccess);
+        Assert.Equal(2, unknownBefore.Value!.Data.Count);
+        Assert.True(unknownBefore.Value.HasMore);
+
+        var unknownAfter = await service.ListFilesAsync(new FileQueryRequest(After: Guid.NewGuid().ToString()));
+        Assert.True(unknownAfter.IsSuccess);
+        Assert.Empty(unknownAfter.Value!.Data);
+        Assert.False(unknownAfter.Value.HasMore);
+    }
+
+    [Fact]
+    public async Task AuxiliaryDownloadsReleaseUpstreamResponsesWhenContentIsDisposed()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        var supplier = CreateAuxiliarySupplier();
+        var file = FileRecord.ReferenceSupplierFile(Guid.NewGuid(), context.SubjectId, context.SubjectId, null,
+            context.OrganizationId!.Value, supplier.Id, "file-1", "batch", fixture.Clock.UtcNow);
+        var batch = new BatchRecord(Guid.NewGuid(), context.SubjectId, context.SubjectId, null,
+            context.OrganizationId!.Value, supplier.Id, "batch-1", file.Id, "/v1/files", "24h", "Validating", 1, "{}", fixture.Clock.UtcNow);
+        batch.UpdateStatus("Completed", 1, 0, 1, "batch-output-1", null, fixture.Clock.UtcNow, null, null, null, fixture.Clock.UtcNow);
+        await fixture.UnitOfWork.Repository<Supplier>().AddAsync(supplier);
+        await fixture.UnitOfWork.Repository<FileRecord>().AddAsync(file);
+        await fixture.UnitOfWork.Repository<BatchRecord>().AddAsync(batch);
+        var fileContent = new TrackingHttpContent("file-content");
+        var batchContent = new TrackingHttpContent("batch-content");
+        var responses = new Queue<HttpResponseMessage>([
+            new(HttpStatusCode.OK) { Content = fileContent },
+            new(HttpStatusCode.OK) { Content = batchContent }
+        ]);
+        var service = fixture.GetService<AuxiliaryGatewayService>(services => services.AddSingleton<IAuxiliaryUpstreamTransport>(
+            new FakeAuxiliaryUpstreamTransport(_ => Task.FromResult(responses.Dequeue()))));
+
+        var downloadedFile = await service.DownloadFileAsync(file.Id.ToString());
+        Assert.True(downloadedFile.IsSuccess);
+        Assert.False(fileContent.Disposed);
+        using (var reader = new StreamReader(downloadedFile.Value!.Content, leaveOpen: true))
+        {
+            Assert.Equal("file-content", await reader.ReadToEndAsync());
+        }
+
+        await downloadedFile.Value.Content.DisposeAsync();
+        Assert.True(fileContent.Disposed);
+
+        var downloadedBatch = await service.DownloadBatchResultsAsync(batch.Id.ToString());
+        Assert.True(downloadedBatch.IsSuccess);
+        Assert.False(batchContent.Disposed);
+        using (var reader = new StreamReader(downloadedBatch.Value!.Content, leaveOpen: true))
+        {
+            Assert.Equal("batch-content", await reader.ReadToEndAsync());
+        }
+
+        await downloadedBatch.Value.Content.DisposeAsync();
+        Assert.True(batchContent.Disposed);
+    }
+
+    private static Supplier CreateAuxiliarySupplier()
+    {
+        var endpoint = new Uri("https://supplier.example/v1");
+        var supplier = new Supplier(Guid.NewGuid(), "Auxiliary supplier", Anex.Domain.ModelProtocol.OpenAiCompletions, endpoint, "BearerToken");
+        supplier.AddCredential(Guid.NewGuid(), "encrypted:secret", null, endpoint, null);
+        return supplier;
+    }
+
+    [Fact]
     public void OutboundEndpointsBlockUnsafeAddressesAndCsvNeutralizesFormulas()
     {
         Assert.Throws<ApplicationException>(() => OutboundEndpointValidator.Validate("http://127.0.0.1/v1", false));
@@ -1050,6 +1206,40 @@ public sealed class ApplicationBehaviorTests
             Task.FromResult(set.Cast<Entity>().FirstOrDefault(entity => entity.Id == id) as T);
         public Task AddAsync(T entity, CancellationToken cancellationToken = default) { set.Add(entity); return Task.CompletedTask; }
         public void Remove(T entity) => set.Remove(entity);
+    }
+
+    private sealed class FakeAuxiliaryUpstreamTransport : IAuxiliaryUpstreamTransport
+    {
+        private readonly Func<AuxiliaryUpstreamRequest, Task<HttpResponseMessage>> _handler;
+
+        public FakeAuxiliaryUpstreamTransport(Func<AuxiliaryUpstreamRequest, Task<HttpResponseMessage>>? handler = null)
+        {
+            _handler = handler ?? (_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        }
+
+        public Task<HttpResponseMessage> SendAsync(AuxiliaryUpstreamRequest request, CancellationToken cancellationToken = default) =>
+            _handler(request);
+    }
+
+    private sealed class TrackingHttpContent(string content) : HttpContent
+    {
+        private readonly byte[] _content = System.Text.Encoding.UTF8.GetBytes(content);
+        public bool Disposed { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            stream.WriteAsync(_content, 0, _content.Length);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = _content.Length;
+            return true;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Disposed = true;
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class FakeAuditWriter : IAuditWriter

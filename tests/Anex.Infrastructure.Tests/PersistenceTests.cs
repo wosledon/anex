@@ -18,6 +18,7 @@
 // Modified to verify legacy call cost currency repairs (2026-12-29).
 // Modified to verify durable pending settlement columns (2026-12-29).
 // Modified to verify throttled session activity persistence (2026-12-29).
+// Modified to verify auxiliary file keyset pagination translation (2026-12-30).
 
 using Anex.Application.Common;
 using Anex.Application.Cost;
@@ -27,6 +28,7 @@ using Anex.Domain;
 using Anex.Domain.Catalog;
 using Anex.Domain.Configuration;
 using Anex.Domain.Cost;
+using Anex.Domain.Gateway;
 using Anex.Domain.Iam;
 using Anex.Domain.Security;
 using Anex.Domain.Telemetry;
@@ -76,6 +78,76 @@ public sealed class PersistenceTests
         {
             DeleteDatabase(path);
         }
+    }
+
+    [Fact]
+    public async Task SqliteFileCursorQueryUsesKeysetPredicateAndLimit()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.Database.EnsureCreatedAsync();
+            var owner = Guid.NewGuid();
+            var organization = Guid.NewGuid();
+            var supplier = Guid.NewGuid();
+            var createdAt = new DateTimeOffset(2026, 12, 30, 0, 0, 0, TimeSpan.Zero);
+            var ids = Enumerable.Range(1, 5).Select(value => new Guid(value, 0, 0, new byte[8])).ToArray();
+            var files = ids.Select(id => FileRecord.ReferenceSupplierFile(id, owner, owner, null, organization, supplier,
+                id.ToString(), "batch", createdAt)).ToArray();
+            context.Files.AddRange(files);
+            await context.SaveChangesAsync();
+            var cursor = files.OrderBy(file => file.Id.ToString()).ElementAt(1);
+            var query = context.Files
+                .Where(file => file.CreatedAt < cursor.CreatedAt ||
+                    file.CreatedAt == cursor.CreatedAt && file.Id.ToString().CompareTo(cursor.Id.ToString()) > 0)
+                .OrderByDescending(file => file.CreatedAt).ThenBy(file => file.Id.ToString()).Take(2);
+
+            Assert.Contains("LIMIT", query.ToQueryString(), StringComparison.OrdinalIgnoreCase);
+            var page = await query.ToArrayAsync();
+            var expected = files.Where(file => file.Id.ToString().CompareTo(cursor.Id.ToString()) > 0)
+                .OrderBy(file => file.Id.ToString()).Take(2).Select(file => file.Id).ToArray();
+            Assert.Equal(expected, page.Select(file => file.Id).ToArray());
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    [PostgresFact]
+    public async Task PostgresFileCursorQueryUsesKeysetPredicateAndLimit()
+    {
+        await using var container = new PostgreSqlBuilder("postgres:17-alpine")
+            .WithDatabase("anex_test")
+            .WithUsername("anex")
+            .WithPassword("test-only")
+            .Build();
+        await container.StartAsync();
+        var options = new DbContextOptionsBuilder<PostgresAnexDbContext>().UseNpgsql(container.GetConnectionString()).Options;
+        await using var context = new PostgresAnexDbContext(options);
+        await context.Database.MigrateAsync();
+        var owner = Guid.NewGuid();
+        var organization = Guid.NewGuid();
+        var supplier = Guid.NewGuid();
+        var createdAt = new DateTimeOffset(2026, 12, 30, 0, 0, 0, TimeSpan.Zero);
+        var ids = Enumerable.Range(1, 5).Select(value => new Guid(value, 0, 0, new byte[8])).ToArray();
+        var files = ids.Select(id => FileRecord.ReferenceSupplierFile(id, owner, owner, null, organization, supplier,
+            id.ToString(), "batch", createdAt)).ToArray();
+        context.Files.AddRange(files);
+        await context.SaveChangesAsync();
+        var cursor = files.OrderBy(file => file.Id.ToString()).ElementAt(1);
+        var query = context.Files
+            .Where(file => file.CreatedAt < cursor.CreatedAt ||
+                file.CreatedAt == cursor.CreatedAt && file.Id.ToString().CompareTo(cursor.Id.ToString()) > 0)
+            .OrderByDescending(file => file.CreatedAt).ThenBy(file => file.Id.ToString()).Take(2);
+
+        Assert.Contains("LIMIT", query.ToQueryString(), StringComparison.OrdinalIgnoreCase);
+        var page = await query.ToArrayAsync();
+        var expected = files.Where(file => file.Id.ToString().CompareTo(cursor.Id.ToString()) > 0)
+            .OrderBy(file => file.Id.ToString()).Take(2).Select(file => file.Id).ToArray();
+        Assert.Equal(expected, page.Select(file => file.Id).ToArray());
     }
 
     [Fact]
