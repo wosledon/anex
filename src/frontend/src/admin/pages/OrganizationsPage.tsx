@@ -11,6 +11,7 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to protect unsaved organization edits and pending moves (2026-12-29).
 // Modified to hide editors beneath discard confirmations (2026-12-29).
+// Modified to align metric and member headings (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState, type ReactNode } from 'react'
@@ -542,7 +543,7 @@ export function OrganizationsPage() {
                       <Typography variant="caption" color="text.secondary">
                         {label}
                       </Typography>
-                      <Typography variant="h4">{value}</Typography>
+                      <Typography variant="h4" component="p">{value}</Typography>
                     </Box>
                   ))}
                 </Box>
@@ -570,7 +571,7 @@ export function OrganizationsPage() {
                       <Typography variant="caption" color="text.secondary">
                         {label}
                       </Typography>
-                      <Typography variant="h4">{value}</Typography>
+                      <Typography variant="h4" component="p">{value}</Typography>
                     </Box>
                   ))}
                 </Box>
@@ -638,7 +639,7 @@ export function OrganizationsPage() {
                   spacing={1}
                   sx={{ mt: 3, mb: 1 }}
                 >
-                  <Typography variant="h4">{t('Direct members')}</Typography>
+                  <Typography variant="h4" component="h3">{t('Direct members')}</Typography>
                   <AppButton
                     component={Link}
                     to={`/admin/users?organization=${encodeURIComponent(selected.id)}`}

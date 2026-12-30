@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to keep analysis tabs reachable on narrow screens (2026-12-29).
+// Modified to space detail values and align drawer headings (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -30,6 +31,7 @@ import { LoadingState, ErrorState, EmptyState } from '../../components/ui/StateP
 import { Panel } from '../../shared/components/Panel'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { currency, downloadCsv, formatDate, number, percent } from '../../shared/format'
@@ -264,36 +266,28 @@ export function CallsPage() {
               <StatusChip label={t('{count} retries', { count: selected.retries })} tone="info" />
             </Stack>
             <Box>
-              <Typography variant="h4">{t('Request metadata')}</Typography>
-              <Typography variant="body2" color="text.secondary">
-                {t('Actor:')}
+              <Typography variant="h4" component="h3">{t('Request metadata')}</Typography>
+              <DetailField label="Actor:" color="text.secondary">
                 {selected.actor}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {t('Organization:')}
+              </DetailField>
+              <DetailField label="Organization:" color="text.secondary">
                 {selected.organization}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {t('Time:')}
+              </DetailField>
+              <DetailField label="Time:" color="text.secondary">
                 {formatDate(selected.occurredAt)}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {t('Final supplier:')}
+              </DetailField>
+              <DetailField label="Final supplier:" color="text.secondary">
                 {selected.supplier}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                {t('Tokens:')}
-                {number(selected.tokens)}
-                {t('· Cost:')}
-                {currency.format(selected.cost)}
-                {t('· Latency:')}
+              </DetailField>
+              <DetailField label="Tokens:" color="text.secondary">
+                {number(selected.tokens)} {t('· Cost:')} {currency.format(selected.cost)} {t('· Latency:')}{' '}
                 {number(selected.latency)} ms
-              </Typography>
+              </DetailField>
             </Box>
             <Box>
-              <Typography variant="h4">{t('Route decision')}</Typography>
+              <Typography variant="h4" component="h3">{t('Route decision')}</Typography>
               <Typography variant="body2" color="text.secondary">
-                {t('Matched lowest-latency policy after health screening.')}
+                {t('Matched lowest-latency policy after health screening.')}{' '}
                 {selected.retries > 0
                   ? `${selected.retries} retry attempt(s) were made before the final result.`
                   : 'No retry was required.'}
@@ -301,7 +295,7 @@ export function CallsPage() {
             </Box>
             {selected.errorCode ? (
               <Box>
-                <Typography variant="h4">{t('Failure')}</Typography>
+                <Typography variant="h4" component="h3">{t('Failure')}</Typography>
                 <Typography variant="body2" color="error.main">
                   {selected.errorCode}
                 </Typography>

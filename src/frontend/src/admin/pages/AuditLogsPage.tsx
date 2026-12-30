@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -22,6 +23,7 @@ import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { downloadCsv, formatDate, percent } from '../../shared/format'
@@ -152,22 +154,10 @@ export function AuditLogsPage() {
           <Stack spacing={2}>
             <StatusChip label={t(String(selected.result))} />
             <StatusChip label={t(String(selected.integrity))} variant="outlined" />
-            <Typography variant="body2">
-              {t('Actor / source:')}
-              {selected.actor}
-            </Typography>
-            <Typography variant="body2">
-              {t('Object:')}
-              {selected.object}
-            </Typography>
-            <Typography variant="body2">
-              {t('Time:')}
-              {formatDate(selected.occurredAt)}
-            </Typography>
-            <Typography variant="body2">
-              {t('Type:')}
-              {t(String(selected.type))}
-            </Typography>
+            <DetailField label="Actor / source:">{selected.actor}</DetailField>
+            <DetailField label="Object:">{selected.object}</DetailField>
+            <DetailField label="Time:">{formatDate(selected.occurredAt)}</DetailField>
+            <DetailField label="Type:">{t(String(selected.type))}</DetailField>
             <Typography variant="body2" color="text.secondary">
               {t(
                 'Stored with append-only integrity metadata. Source approval records include source policy, approver, reason and signature/hash when reported by the tool.',

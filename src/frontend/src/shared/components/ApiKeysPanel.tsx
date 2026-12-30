@@ -11,6 +11,7 @@
 
 // Modified for the responsive dialog system (2026-12-23).
 // Modified for validated keyboard-friendly key creation and protected one-time secrets (2026-12-29).
+// Modified to align API key guidance headings (2026-12-30).
 import { useId, useState } from 'react'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
@@ -201,7 +202,7 @@ export function ApiKeysPanel() {
           <AppDataGrid rows={data.items} columns={columns} />
         )}
         <Stack spacing={1.5} sx={{ mt: 2.5 }}>
-          <Typography variant="subtitle2">{t('Use an API key')}</Typography>
+          <Typography variant="subtitle2" component="h3">{t('Use an API key')}</Typography>
           <CodeBlock
             code={`curl "$ANEX_BASE_URL/v1/chat/completions" \\\n  -H "Authorization: Bearer $ANEX_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"company-default","messages":[{"role":"user","content":"Hello"}]}'`}
           />

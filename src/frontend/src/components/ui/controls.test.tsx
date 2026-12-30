@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to verify pending confirmations cannot be dismissed accidentally (2026-12-29).
+// Modified to cover detail label spacing and filter reset state (2026-12-30).
 
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -23,6 +24,8 @@ import { StatusChip } from './StatusChip'
 import { LocaleProvider, useI18n } from '../../shared/i18n'
 import { SnackbarProvider } from './SnackbarProvider'
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
+import { DetailField } from '../../shared/components/DetailField'
+import { FilterBar } from '../../shared/components/FilterBar'
 
 function StatusLocaleProbe() {
   const { locale, setLocale } = useI18n()
@@ -159,5 +162,48 @@ describe('base UI controls', () => {
     expect(screen.getByText('Status')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'switch' }))
     expect(screen.getByText('状态')).toBeInTheDocument()
+  })
+
+  it('separates detail labels from values in English and keeps Chinese typography tight', () => {
+    const english = render(<DetailField label="Owner:">Platform</DetailField>)
+    expect(screen.getByText('Owner: Platform')).toBeInTheDocument()
+    english.unmount()
+
+    vi.stubGlobal('localStorage', {
+      getItem: () => 'zh-CN',
+      setItem: vi.fn(),
+    } as unknown as Storage)
+    render(
+      <LocaleProvider>
+        <DetailField label="Owner:">平台</DetailField>
+      </LocaleProvider>,
+    )
+    expect(screen.getByText('负责人：平台')).toBeInTheDocument()
+  })
+
+  it('disables filter reset until a filter is active', () => {
+    const onSearchChange = vi.fn()
+    const onCategoryChange = vi.fn()
+    const { rerender } = render(
+      <FilterBar
+        search=""
+        onSearchChange={onSearchChange}
+        filters={[{ name: 'category', label: 'Category', value: '', options: [], onChange: onCategoryChange }]}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+
+    rerender(
+      <FilterBar
+        search="code"
+        onSearchChange={onSearchChange}
+        filters={[{ name: 'category', label: 'Category', value: '', options: [], onChange: onCategoryChange }]}
+      />,
+    )
+    const reset = screen.getByRole('button', { name: 'Reset' })
+    expect(reset).toBeEnabled()
+    fireEvent.click(reset)
+    expect(onSearchChange).toHaveBeenCalledWith('')
+    expect(onCategoryChange).toHaveBeenCalledWith('')
   })
 })

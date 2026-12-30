@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import Stack from '@mui/material/Stack'
@@ -15,6 +16,7 @@ import Typography from '@mui/material/Typography'
 import Box from '@mui/material/Box'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Panel } from '../../shared/components/Panel'
+import { DetailField } from '../../shared/components/DetailField'
 import { AppButton } from '../../components/ui/AppButton'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
@@ -87,14 +89,10 @@ export function WorkspacePage() {
           <Stack spacing={2}>
             <StatusChip label={data.status} />
             <Typography variant="h2">{data.name}</Typography>
-            <Typography variant="body2">
-              {t('Project code:')}
-              {data.projectCode}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {t('Last seen:')}
+            <DetailField label="Project code:">{data.projectCode}</DetailField>
+            <DetailField label="Last seen:" color="text.secondary">
               {formatDate(data.lastSeen)}
-            </Typography>
+            </DetailField>
             <Typography variant="body2" color="text.secondary">
               {t('Workspace paths are hashed locally and are not uploaded by default.')}
             </Typography>

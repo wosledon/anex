@@ -15,6 +15,7 @@
 // Modified to preserve device authorization across sign-in (2026-12-25).
 // Modified to keep single-argument provider authorization calls when no return path exists (2026-12-25).
 // Modified to add sign-in discovery recovery, per-provider progress, and safe return paths (2026-12-30).
+// Modified to compact the mobile layout and allow language switching before sign-in (2026-12-30).
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
@@ -192,7 +193,7 @@ function TracePreview() {
 
 export function LoginPage() {
   const { user, ready, loginDemo, loginDevelopment, loginWithPassword } = useAuth()
-  const { t } = useI18n()
+  const { t, locale, setLocale } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const theme = useTheme()
@@ -299,6 +300,7 @@ export function LoginPage() {
         minHeight: '100svh',
         display: 'grid',
         gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.12fr) minmax(440px, 0.88fr)' },
+        gridTemplateRows: { xs: 'auto minmax(0, 1fr)', lg: 'minmax(0, 1fr)' },
         bgcolor: 'background.default',
         color: 'text.primary',
       }}
@@ -434,7 +436,7 @@ export function LoginPage() {
         component="main"
         sx={{
           display: 'flex',
-          alignItems: 'center',
+          alignItems: { xs: 'flex-start', lg: 'center' },
           justifyContent: 'center',
           p: { xs: 3, sm: 5, lg: 6 },
           bgcolor: 'background.default',
@@ -447,12 +449,23 @@ export function LoginPage() {
             animation: 'anex-rise 700ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both',
           }}
         >
-          <Typography
-            variant="overline"
-            sx={{ color: 'primary.main', fontFamily: tokens.font.mono, fontSize: 11 }}
-          >
-            {t('Secure access')}
-          </Typography>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+            <Typography
+              variant="overline"
+              sx={{ color: 'primary.main', fontFamily: tokens.font.mono, fontSize: 11 }}
+            >
+              {t('Secure access')}
+            </Typography>
+            <AppButton
+              size="small"
+              variant="text"
+              onClick={() => setLocale(locale === 'en' ? 'zh-CN' : 'en')}
+              aria-label={t(locale === 'en' ? 'Switch to 简体中文' : 'Switch to English')}
+              sx={{ flexShrink: 0, whiteSpace: 'nowrap', px: 1 }}
+            >
+              {locale === 'en' ? '中文' : 'EN'}
+            </AppButton>
+          </Stack>
           <Typography
             variant="h2"
             component="h1"

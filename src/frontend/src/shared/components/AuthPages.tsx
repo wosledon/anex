@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified to return to a pending device authorization after sign-in (2026-12-25).
 // Modified to restore safe return paths and use the shared workspace destination (2026-12-30).
+// Modified to align error page heading hierarchy (2026-12-30).
 
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -80,7 +81,7 @@ export function ForbiddenPage() {
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default', p: 3 }}>
       <Stack spacing={2} alignItems="center" sx={{ maxWidth: 520, textAlign: 'center' }}>
         <Typography variant="h1">403</Typography>
-        <Typography variant="h3">{t('This area is outside your permissions')}</Typography>
+        <Typography variant="h3" component="h2">{t('This area is outside your permissions')}</Typography>
         <Typography color="text.secondary">
           {t(
             'Your role or data scope does not include this page. Contact an administrator if you believe this is incorrect.',
@@ -100,7 +101,7 @@ export function NotFoundPage() {
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', bgcolor: 'background.default', p: 3 }}>
       <Stack spacing={2} alignItems="center" sx={{ maxWidth: 520, textAlign: 'center' }}>
         <Typography variant="h1">404</Typography>
-        <Typography variant="h3">{t('This page does not exist')}</Typography>
+        <Typography variant="h3" component="h2">{t('This page does not exist')}</Typography>
         <Typography color="text.secondary">{t('The link may be outdated or the page may have moved.')}</Typography>
         <AppButton component={Link} to="/">
           {t('Return to Anex')}
