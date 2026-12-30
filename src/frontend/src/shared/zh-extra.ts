@@ -22,6 +22,7 @@
 // Modified to translate API key expiry validation (2026-12-29).
 // Modified to translate unsaved-change confirmation actions (2026-12-29).
 // Modified to translate admin configuration discard confirmations (2026-12-29).
+// Modified to translate complete model count summaries (2026-12-30).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -1200,6 +1201,8 @@ export const zhExtra: Record<string, string> = {
     '零保留优先于普通上下文保留，仅保留脱敏元数据或哈希。',
   'active personal routes': '条活跃个人路由',
   'company models': '个公司模型',
+  '{count} active personal routes': '{count} 条活跃个人路由',
+  '{count} company models': '{count} 个公司模型',
   'models.dev preview is ready: 12 additions, 4 price changes, no overwrite of custom settings.':
     'models.dev 预览已就绪：新增 12 项，价格变更 4 项，不覆盖自定义设置。',
   'models.dev preview opened with 12 new models and 4 price updates.':

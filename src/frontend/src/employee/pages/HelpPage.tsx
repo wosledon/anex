@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to localize setup guidance and handle clipboard failures (2026-12-29).
+// Modified to connect help tabs to accessible tab panels and align FAQ headings (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -134,10 +135,22 @@ export function HelpPage() {
         sx={{ mb: 2.5 }}
       >
         {guides.map((item) => (
-          <Tab key={item.id} label={item.title} value={item.id} />
+          <Tab
+            key={item.id}
+            id={`help-tab-${item.id}`}
+            aria-controls={`help-panel-${item.id}`}
+            label={item.title}
+            value={item.id}
+          />
         ))}
       </Tabs>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2.5 }}>
+      <Box
+        role="tabpanel"
+        id={`help-panel-${guide.id}`}
+        aria-labelledby={`help-tab-${guide.id}`}
+        tabIndex={0}
+        sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2.5 }}
+      >
         <Panel title={t('Connect {client}', { client: guide.title })} description={t('Follow these steps in order.')}>
           <Stack spacing={2}>
             {guide.steps.map((step, index) => (
@@ -194,7 +207,7 @@ export function HelpPage() {
               aria-controls={`faq-${question.replaceAll(' ', '-')}`}
               id={`faq-${question.replaceAll(' ', '-')}`}
             >
-              <Typography variant="h4">{t(question)}</Typography>
+              <Typography variant="h4" component="h3">{t(question)}</Typography>
             </AccordionSummary>
             <AccordionDetails>
               <Typography variant="body2" color="text.secondary">

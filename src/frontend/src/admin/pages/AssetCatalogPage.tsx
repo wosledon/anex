@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -20,6 +21,7 @@ import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { downloadCsv, number } from '../../shared/format'
@@ -136,22 +138,10 @@ export function AssetCatalogPage() {
         {selected ? (
           <Stack spacing={2}>
             <StatusChip label={t(String(selected.status))} />
-            <Typography variant="body2">
-              {t('Owner:')}
-              {selected.owner}
-            </Typography>
-            <Typography variant="body2">
-              {t('Organization:')}
-              {selected.organization}
-            </Typography>
-            <Typography variant="body2">
-              {t('Sharing:')}
-              {t(String(selected.scope))}
-            </Typography>
-            <Typography variant="body2">
-              {t('Calls today:')}
-              {number(selected.callsToday)}
-            </Typography>
+            <DetailField label="Owner:">{selected.owner}</DetailField>
+            <DetailField label="Organization:">{selected.organization}</DetailField>
+            <DetailField label="Sharing:">{t(String(selected.scope))}</DetailField>
+            <DetailField label="Calls today:">{number(selected.callsToday)}</DetailField>
             <Typography variant="body2" color="text.secondary">
               {t('Version authority: resource registry. Content permissions are separate from lifecycle state.')}
             </Typography>

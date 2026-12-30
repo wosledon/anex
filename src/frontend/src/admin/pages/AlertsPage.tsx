@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -31,6 +32,7 @@ import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { alertRuleSchema, type AlertRuleFormValues } from '../../shared/forms/schemas'
@@ -290,14 +292,8 @@ export function AlertsPage() {
               tone={selected.severity === 'critical' ? 'error' : 'warning'}
             />
             <StatusChip label={t(String(selected.status))} />
-            <Typography variant="body2">
-              {t('Owner:')}
-              {selected.owner}
-            </Typography>
-            <Typography variant="body2">
-              {t('Triggered:')}
-              {formatDate(selected.triggeredAt)}
-            </Typography>
+            <DetailField label="Owner:">{selected.owner}</DetailField>
+            <DetailField label="Triggered:">{formatDate(selected.triggeredAt)}</DetailField>
             <Typography variant="body2" color="text.secondary">
               {t(
                 'Acknowledge ownership, investigate the object, then resolve. Escalation continues until acknowledgment.',

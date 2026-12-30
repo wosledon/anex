@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -26,6 +27,7 @@ import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { downloadCsv, number, percent } from '../../shared/format'
@@ -268,20 +270,11 @@ export function ResourcesPage({ kind }: { kind: ResourceView['kind'] }) {
           <Stack spacing={2}>
             <StatusChip label={t(String(selected.status))} />
             <Typography variant="body2">{t(String(selected.description))}</Typography>
-            <Typography variant="body2">
-              {t('Owner:')}
-              {selected.owner}
-            </Typography>
-            <Typography variant="body2">
-              {t('Organization:')}
-              {selected.organization}
-            </Typography>
-            <Typography variant="body2">
-              {t('Calls today:')}
-              {number(selected.callsToday)}
-              {t('· Success:')}
-              {percent(selected.successRate)}
-            </Typography>
+            <DetailField label="Owner:">{selected.owner}</DetailField>
+            <DetailField label="Organization:">{selected.organization}</DetailField>
+            <DetailField label="Calls today:">
+              {number(selected.callsToday)} {t('· Success:')} {percent(selected.successRate)}
+            </DetailField>
             {selected.kind === 'tool' || selected.kind === 'mcp' ? (
               <Typography variant="body2" color="text.secondary">
                 {t('Parameters are stored as schema summaries or hashes. Secrets are never returned.')}

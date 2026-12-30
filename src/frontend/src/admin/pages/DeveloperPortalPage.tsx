@@ -11,6 +11,7 @@
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified to keep developer tabs reachable on narrow screens (2026-12-29).
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -28,6 +29,7 @@ import { StatusChip } from '../../components/ui/StatusChip'
 import { MetricRail } from '../../components/ui/MetricRail'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
+import { DetailField } from '../../shared/components/DetailField'
 import { CodeBlock } from '../../shared/components/CodeBlock'
 import { ApiKeysPanel } from '../../shared/components/ApiKeysPanel'
 import { useApiQuery } from '../../shared/api/hooks'
@@ -157,11 +159,10 @@ export function DeveloperPortalPage() {
                   { label: t('Quota'), value: data.workload.quota },
                 ]}
               />
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-                {t('Owner:')}
+              <DetailField label="Owner:" color="text.secondary" sx={{ mt: 2 }}>
                 {data.workload.owner}
                 {t('. Workload identity, mTLS, short-lived tokens and scoped API keys are supported.')}
-              </Typography>
+              </DetailField>
             </Panel>
           </Stack>
         </Box>

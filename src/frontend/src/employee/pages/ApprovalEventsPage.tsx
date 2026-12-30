@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -19,6 +20,7 @@ import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { formatDate } from '../../shared/format'
@@ -96,26 +98,11 @@ export function ApprovalEventsPage() {
               label={t(String(selected.result))}
               tone={selected.result === 'approved' ? 'success' : 'error'}
             />
-            <Typography variant="body2">
-              {t('Source approval ID:')}
-              {selected.sourceApprovalId}
-            </Typography>
-            <Typography variant="body2">
-              {t('Reported approver:')}
-              {selected.approver}
-            </Typography>
-            <Typography variant="body2">
-              {t('Requested:')}
-              {formatDate(selected.requestedAt)}
-            </Typography>
-            <Typography variant="body2">
-              {t('Resolved:')}
-              {formatDate(selected.resolvedAt ?? '—')}
-            </Typography>
-            <Typography variant="body2">
-              {t('Integrity:')}
-              {selected.integrity}
-            </Typography>
+            <DetailField label="Source approval ID:">{selected.sourceApprovalId}</DetailField>
+            <DetailField label="Reported approver:">{selected.approver}</DetailField>
+            <DetailField label="Requested:">{formatDate(selected.requestedAt)}</DetailField>
+            <DetailField label="Resolved:">{formatDate(selected.resolvedAt ?? '—')}</DetailField>
+            <DetailField label="Integrity:">{selected.integrity}</DetailField>
             <Typography variant="body2" color="text.secondary">
               {t(
                 'The source system owns approval policy and decision. Anex records source policy, approver, result, reason, timestamps and signature/hash when provided.',

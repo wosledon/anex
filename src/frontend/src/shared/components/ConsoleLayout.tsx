@@ -15,6 +15,7 @@
 // Modified to synchronize navigation state and improve mobile keyboard access (2026-12-29).
 // Modified to keep the browser document title aligned with the active route (2026-12-29).
 // Modified to use the shared workspace destination and prevent duplicate sign-out actions (2026-12-30).
+// Modified to keep mobile breadcrumbs and language controls readable on narrow screens (2026-12-30).
 
 import { Suspense, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
@@ -418,8 +419,8 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             variant="dense"
             sx={{
               minHeight: tokens.layout.topbarHeight,
-              gap: 1,
-              px: { xs: 2, md: 3 },
+              gap: { xs: 0.5, sm: 1 },
+              px: { xs: 1, sm: 2, md: 3 },
             }}
           >
             <IconButton
@@ -430,13 +431,14 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
               onClick={() => setMobileNavigation({ open: true, pathname: location.pathname })}
               sx={{
                 display: { md: 'none' },
+                ml: 0,
                 width: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
                 height: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
               }}
             >
               <MenuIcon />
             </IconButton>
-            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, flexShrink: 1 }}>
               <Typography
                 component={Link}
                 to={root}
@@ -445,7 +447,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                   color: 'text.secondary',
                   textDecoration: 'none',
                   whiteSpace: 'nowrap',
-                  display: 'inline-flex',
+                  display: { xs: 'none', sm: 'inline-flex' },
                   alignItems: 'center',
                   minHeight: { xs: tokens.buttonHeightLarge, md: 'auto' },
                   fontFamily: tokens.font.mono,
@@ -454,8 +456,11 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
               >
                 {t(variant === 'admin' ? 'Administration' : 'My workspace')}
               </Typography>
-              <ChevronRightIcon sx={{ color: 'text.disabled', fontSize: 14 }} aria-hidden="true" />
-              <Typography noWrap sx={{ fontSize: 13, fontWeight: 500 }}>
+              <ChevronRightIcon
+                sx={{ color: 'text.disabled', fontSize: 14, display: { xs: 'none', sm: 'block' } }}
+                aria-hidden="true"
+              />
+              <Typography noWrap sx={{ fontSize: 13, fontWeight: 500, minWidth: 0 }}>
                 {t(current?.label ?? 'Overview')}
               </Typography>
             </Stack>
@@ -490,7 +495,13 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
               variant="text"
               onClick={() => setLocale(locale === 'en' ? 'zh-CN' : 'en')}
               aria-label={t(locale === 'en' ? 'Switch to 简体中文' : 'Switch to English')}
-              sx={{ minHeight: { xs: tokens.buttonHeightLarge, md: tokens.controlHeightSmall }, minWidth: { xs: tokens.buttonHeightLarge } }}
+              sx={{
+                minHeight: { xs: tokens.buttonHeightLarge, md: tokens.controlHeightSmall },
+                minWidth: { xs: tokens.buttonHeightLarge },
+                px: { xs: 1, sm: 1.5 },
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+              }}
             >
               {locale === 'en' ? '中文' : 'EN'}
             </AppButton>
@@ -518,6 +529,8 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                 whiteSpace: 'nowrap',
                 maxWidth: { xs: 140, sm: 220 },
                 minHeight: { xs: tokens.buttonHeightLarge, md: tokens.controlHeightSmall },
+                minWidth: { xs: tokens.buttonHeightLarge },
+                px: { xs: 0.75, sm: 1.5 },
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}

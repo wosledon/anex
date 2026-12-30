@@ -11,6 +11,7 @@
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to confirm before discarding unsaved personal route edits (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
+// Modified to make Re-layout reset the DAG view and improve mobile semantics (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -30,6 +31,7 @@ import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState, EmptyState } from '../../components/ui/StatePanels'
 import { RouteDag } from '../../shared/dag/RouteDag'
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { personalRouteSchema, type PersonalRouteFormValues } from '../../shared/forms/schemas'
@@ -55,7 +57,9 @@ export function PersonalRoutingPage() {
   const { t } = useI18n()
 
   const [searchParams] = useSearchParams()
-  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get('model') ? 'pr-1' : 'pr-1')
+  const requestedModel = searchParams.get('model')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [layoutReset, setLayoutReset] = useState(0)
   const [editing, setEditing] = useState<PersonalRouteView | null>(null)
   const [open, setOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -81,7 +85,10 @@ export function PersonalRoutingPage() {
     method: 'DELETE',
     invalidate: [queryKeys.employee('routes')],
   })
-  const selected = routes.data?.items.find((route) => route.id === selectedId) ?? routes.data?.items[0]
+  const selected =
+    routes.data?.items.find((route) => route.id === selectedId) ??
+    routes.data?.items.find((route) => route.modelCode === requestedModel) ??
+    routes.data?.items[0]
   const form = useForm<PersonalRouteFormValues>({
     resolver: zodResolver(personalRouteSchema),
     defaultValues: {
@@ -199,6 +206,7 @@ export function PersonalRoutingPage() {
             <AppButton
               variant="outlined"
               onClick={() => {
+                setLayoutReset((value) => value + 1)
                 const next = routes.data?.items[0]
                 if (next) setSelectedId(next.id)
                 showSnackbar(t('Personal layout recalculated.'))
@@ -224,6 +232,7 @@ export function PersonalRoutingPage() {
         />
       ) : (
         <RouteDag
+          key={layoutReset}
           nodes={graph.nodes}
           edges={graph.edges}
           selectedId={selected ? `model-${selected.id}` : undefined}
@@ -256,7 +265,7 @@ export function PersonalRoutingPage() {
                     <Typography variant="caption" color="text.secondary">
                       {label}
                     </Typography>
-                    <Typography variant="h4">{value}</Typography>
+                    <Typography variant="h4" component="p">{value}</Typography>
                   </Box>
                 ))}
               </Box>
@@ -272,14 +281,13 @@ export function PersonalRoutingPage() {
                   }}
                 >
                   <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography variant="h4">{selected.name}</Typography>
+                    <Typography variant="h4" component="h2">{selected.name}</Typography>
                     <StatusChip label={t(String(selected.status))} />
                   </Stack>
                   <Typography variant="body2" color="text.secondary">
                     {selected.model} · {strategyLabels[selected.strategy]}
                   </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {t('Primary:')}
+                  <DetailField label="Primary:" variant="caption" color="text.secondary">
                     {selected.primarySupplier} / {selected.primaryModel}
                     {selected.backupSupplier
                       ? t(' · Backup: {supplier} / {model}', {
@@ -287,7 +295,7 @@ export function PersonalRoutingPage() {
                           model: selected.backupModel,
                         })
                       : ' · ' + t('No backup configured')}
-                  </Typography>
+                  </DetailField>
                   {selected.reason ? (
                     <Typography variant="caption" color="warning.main">
                       {t(String(selected.reason))}

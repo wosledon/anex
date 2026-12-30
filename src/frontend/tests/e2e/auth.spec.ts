@@ -11,6 +11,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified to assert that mock mode hides external identity providers (2026-12-24).
 // Modified to verify compact mobile login layout (2026-12-30).
+// Modified to cover pre-sign-in language switching and compact mobile spacing (2026-12-30).
 
 import { test, expect } from '@playwright/test'
 import { mockApi } from './fixtures'
@@ -31,10 +32,23 @@ test('mobile login keeps sign-in choices within the first screen', async ({ page
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/login')
 
-  await expect(page.getByRole('heading', { name: 'Sign in to Anex' })).toBeInViewport()
+  const heading = page.getByRole('heading', { name: 'Sign in to Anex' })
+  await expect(heading).toBeInViewport()
+  const headingBox = await heading.boundingBox()
+  expect(headingBox?.y ?? Infinity).toBeLessThan(200)
   await expect(page.getByRole('button', { name: 'Explore employee workspace' })).toBeInViewport()
   await expect(page.getByRole('button', { name: 'Explore admin console' })).toBeInViewport()
   await expect(page.getByText('Enterprise AI gateway')).not.toBeVisible()
+})
+
+test('login language can be switched before signing in', async ({ page }) => {
+  await mockApi(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/login')
+  await page.getByRole('button', { name: 'Switch to 简体中文' }).click()
+  await expect(page.getByRole('heading', { name: '登录 Anex' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '预览员工工作区' })).toBeInViewport()
+  await expect(page.getByRole('button', { name: '预览管理控制台' })).toBeInViewport()
 })
 
 test('language switch localizes navigation and persists across reloads', async ({ page }) => {

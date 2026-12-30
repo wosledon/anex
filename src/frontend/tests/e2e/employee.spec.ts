@@ -15,6 +15,7 @@
 // Modified to cover validated key creation and protected one-time secrets (2026-12-29).
 // Modified to cover unsaved supplier and personal route discard protection (2026-12-29).
 // Modified to verify the underlying editor is hidden during discard confirmation (2026-12-29).
+// Modified to cover mobile filter geometry, detail spacing, help tab panels and DAG re-layout (2026-12-30).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -65,7 +66,19 @@ test('employee model filters remain within a narrow viewport', async ({ page }) 
   await page.getByRole('button', { name: 'Open navigation' }).click()
   await page.getByRole('link', { name: 'Model center', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Model center' })).toBeVisible()
+  await expect(page.getByText('5 company models')).toBeVisible()
+  await expect(page.getByText('2 active personal routes')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Aurora 4.1', exact: true, level: 2 })).toBeVisible()
   await expect(page.getByLabel('Category', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Reset' })).toBeDisabled()
+  const searchBox = await page.getByLabel('Model, capability or use case').boundingBox()
+  const categoryBox = await page.getByLabel('Category', { exact: true }).boundingBox()
+  const resetBox = await page.getByRole('button', { name: 'Reset' }).boundingBox()
+  const cardHeadingBox = await page.getByRole('heading', { name: 'Aurora 4.1', exact: true, level: 2 }).boundingBox()
+  expect(searchBox && categoryBox && resetBox && cardHeadingBox).toBeTruthy()
+  expect(searchBox!.y + searchBox!.height).toBeLessThanOrEqual(categoryBox!.y + 1)
+  expect(categoryBox!.y + categoryBox!.height).toBeLessThanOrEqual(resetBox!.y + 1)
+  expect(resetBox!.y + resetBox!.height).toBeLessThanOrEqual(cardHeadingBox!.y + 1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
@@ -87,6 +100,11 @@ test('employee creates a personal model → strategy → supplier route', async 
   await loginAs(page, 'employee')
   await page.getByRole('link', { name: 'Personal routes' }).click()
   await expect(page.getByRole('group', { name: 'Personal route DAG' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Daily coding', level: 2 })).toBeVisible()
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(page.getByText('110%', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Re-layout' }).click()
+  await expect(page.getByText('100%', { exact: true })).toBeVisible()
   expect(await page.locator('body').textContent()).not.toContain('undefined')
   await page.getByRole('button', { name: 'New personal route' }).click()
   const dialog = page.getByRole('dialog', { name: 'Create personal route' })
@@ -203,6 +221,7 @@ test('employee help documents the session connector credential without identity 
   await loginAs(page, 'employee')
   await page.getByRole('link', { name: 'Connect & help' }).click()
   await page.getByRole('tab', { name: 'ZCode' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'ZCode' })).toBeVisible()
   await expect(page.getByText(/random per-session connector credential/)).toBeVisible()
   await expect(page.getByText(/X-Anex-Connector-Key/)).toBeVisible()
   await expect(page.getByText(/no upstream Anex identity privileges/)).toBeVisible()
@@ -256,4 +275,8 @@ test('employee usage records remain personal and filterable', async ({ page }) =
   await page.getByLabel('Resource or Trace ID').fill('Code review assistant')
   await expect(page.getByText('Code review assistant').first()).toBeVisible()
   await expect(page.getByText(/Anex records metadata and hashes, not raw prompts or responses/)).toBeVisible()
+  await page.getByRole('row').filter({ hasText: 'Code review assistant' }).first().click()
+  const drawer = page.locator('.MuiDrawer-paper').last()
+  await expect(drawer).toContainText(/Resource ID: \S/)
+  await expect(drawer).toContainText(/Tokens: .* · Cost: /)
 })

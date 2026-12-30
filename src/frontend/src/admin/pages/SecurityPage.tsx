@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -28,6 +29,7 @@ import { MetricRail } from '../../components/ui/MetricRail'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { formatDate } from '../../shared/format'
@@ -216,22 +218,16 @@ export function SecurityPage() {
           </Stack>
         </Panel>
         <Panel title={t('Retention and legal hold')} bodySx={{ p: 2.5 }}>
-          <Typography variant="body2">
-            {t('Prompts and responses:')}
-            {data?.retention.prompts}
-          </Typography>
-          <Typography variant="body2">
-            {t('Security context:')}
-            {t('{count} days', { count: data?.retention.securityContextDays ?? 0 })}
-          </Typography>
-          <Typography variant="body2">
-            {t('Audit logs:')}
-            {t('{count} days', { count: data?.retention.auditDays ?? 0 })}
-          </Typography>
-          <Typography variant="body2">
-            {t('Active legal holds:')}
-            {data?.legalHolds.length}
-          </Typography>
+          <Stack spacing={0.75}>
+            <DetailField label="Prompts and responses:">{data?.retention.prompts}</DetailField>
+            <DetailField label="Security context:">
+              {t('{count} days', { count: data?.retention.securityContextDays ?? 0 })}
+            </DetailField>
+            <DetailField label="Audit logs:">
+              {t('{count} days', { count: data?.retention.auditDays ?? 0 })}
+            </DetailField>
+            <DetailField label="Active legal holds:">{data?.legalHolds.length}</DetailField>
+          </Stack>
           <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
             <AppButton component={Link} to="/admin/retention" size="small">
               {t('Retention')}
@@ -271,18 +267,9 @@ export function SecurityPage() {
           <Stack spacing={2}>
             <StatusChip label={t(String(selected.risk))} tone={selected.risk === 'critical' ? 'error' : 'warning'} />
             <StatusChip label={t(String(selected.status))} />
-            <Typography variant="body2">
-              {t('Actor:')}
-              {selected.actor}
-            </Typography>
-            <Typography variant="body2">
-              {t('Organization:')}
-              {selected.organization}
-            </Typography>
-            <Typography variant="body2">
-              {t('Occurred:')}
-              {formatDate(selected.occurredAt)}
-            </Typography>
+            <DetailField label="Actor:">{selected.actor}</DetailField>
+            <DetailField label="Organization:">{selected.organization}</DetailField>
+            <DetailField label="Occurred:">{formatDate(selected.occurredAt)}</DetailField>
             <Typography variant="body2" color="text.secondary">
               {t(
                 'Context is redacted. Full request and response content is not retained unless this event triggered an authorized security policy.',

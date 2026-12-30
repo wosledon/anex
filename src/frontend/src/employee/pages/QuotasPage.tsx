@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to space detail values and cost separators (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { Link } from 'react-router-dom'
@@ -24,6 +25,7 @@ import { MetricRail } from '../../components/ui/MetricRail'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { compact, currency, formatDate, number, percent } from '../../shared/format'
@@ -116,17 +118,11 @@ export function QuotasPage() {
         <Panel title={t('Billing period')} bodySx={{ p: 2.5 }}>
           <Stack spacing={1.5}>
             <Typography variant="h3">{data.period.label}</Typography>
-            <Typography variant="body2">
-              {t('Next refresh:')}
-              {formatDate(data.period.refreshAt)}
-            </Typography>
+            <DetailField label="Next refresh:">{formatDate(data.period.refreshAt)}</DetailField>
             <Typography variant="body2" color="text.secondary">
               {data.period.billing}
             </Typography>
-            <Typography variant="body2">
-              {t('Organization:')}
-              {data.budget.organization}
-            </Typography>
+            <DetailField label="Organization:">{data.budget.organization}</DetailField>
             <Typography variant="body2">
               {t('{used} of {total}', {
                 used: currency.format(data.budget.used),
@@ -159,9 +155,7 @@ export function QuotasPage() {
             <Stack key={item.id} direction="row" justifyContent="space-between">
               <Typography variant="body2">{item.model}</Typography>
               <Typography variant="body2">
-                {currency.format(item.amount)} · {item.calls}
-                {t('calls ·')}
-                {percent(item.share, 0)}
+                {currency.format(item.amount)} · {item.calls} {t('calls ·')} {percent(item.share, 0)}
               </Typography>
             </Stack>
           ))}

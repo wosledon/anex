@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the responsive dialog system (2026-12-23).
+// Modified for localized model counts and heading hierarchy (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -83,14 +84,14 @@ export function ModelsPage() {
           </AppButton>
         }
       />
-      <Stack direction="row" spacing={2} sx={{ mb: 2.5 }} flexWrap="wrap">
+      <Stack direction="row" spacing={2} useFlexGap sx={{ mb: 2.5 }} flexWrap="wrap">
         <Typography variant="body2">
-          {models.data?.total ?? 0}
-          {t('company models')}
+          {t('{count} company models', { count: models.data?.total ?? 0 })}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          {routes.data?.items.filter((route) => route.status === 'active').length ?? 0}
-          {t('active personal routes')}
+          {t('{count} active personal routes', {
+            count: routes.data?.items.filter((route) => route.status === 'active').length ?? 0,
+          })}
         </Typography>
         <Typography variant="body2" color="text.secondary">
           {t('{count} available suppliers', {
@@ -140,7 +141,7 @@ export function ModelsPage() {
               >
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                   <Box>
-                    <Typography variant="h3">{model.name}</Typography>
+                    <Typography variant="h3" component="h2">{model.name}</Typography>
                     <Typography
                       component="code"
                       variant="caption"

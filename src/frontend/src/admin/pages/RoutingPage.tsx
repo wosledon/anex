@@ -12,6 +12,7 @@
 // Modified for the full-canvas routing DAG (2026-12-23).
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to align drawer headings (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -907,7 +908,7 @@ export function RoutingPage() {
                       : t('Level 4 · Supplier + model')}
               </Typography>
               <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mt: 0.25 }}>
-                <Typography variant="h4" noWrap>
+                <Typography variant="h4" component="h2" noWrap>
                   {selected.label}
                 </Typography>
                 <StatusChip label={selected.status ?? 'active'} variant="outlined" />
@@ -1298,7 +1299,7 @@ export function RoutingPage() {
           />
           {simulation ? (
             <Box sx={{ p: 2, bgcolor: 'background.default', borderRadius: 1.5 }}>
-              <Typography variant="h4">{t('Matched path')}</Typography>
+              <Typography variant="h4" component="h3">{t('Matched path')}</Typography>
               <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ my: 1 }}>
                 {simulation.path.map((step) => (
                   <StatusChip key={step} label={step} tone="info" variant="outlined" />

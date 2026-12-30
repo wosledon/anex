@@ -18,6 +18,7 @@
 // Modified to cover delayed observability settings loading (2026-12-29).
 // Modified to verify narrow-screen tab-group reachability (2026-12-29).
 // Modified to cover existing-supplier model creation and admin unsaved-edit protection (2026-12-29).
+// Modified to cover mobile topbar readability and detail drawer spacing (2026-12-30).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -187,7 +188,10 @@ test('call analysis filters by Trace ID and opens request details', async ({ pag
   await page.getByLabel('Actor, trace, model or supplier').fill('01K8X0000000001')
   await expect(page.getByText('workload:revenue-ops-0')).toBeVisible()
   await page.getByRole('row').filter({ hasText: 'workload:revenue-ops-0' }).first().click()
-  await expect(page.getByRole('heading', { name: 'Request metadata' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Request metadata', level: 3 })).toBeVisible()
+  const drawer = page.locator('.MuiDrawer-paper').last()
+  await expect(drawer).toContainText(/Actor: workload:revenue-ops-0/)
+  await expect(drawer).toContainText(/Tokens: .* · Cost: /)
   await expect(page.getByRole('link', { name: 'Audit records' })).toBeVisible()
 })
 
@@ -651,5 +655,24 @@ test('mobile navigation opens, routes and avoids horizontal page overflow', asyn
   await expect(page.getByRole('navigation', { name: 'Administration navigation' })).toBeVisible()
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('mobile topbar keeps the active page and language control readable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await loginAs(page, 'admin')
+  await page.goto('/admin/alerts')
+  const banner = page.getByRole('banner')
+  await expect(banner.getByText('Alert center', { exact: true })).toBeVisible()
+  const language = page.getByRole('button', { name: 'Switch to 简体中文' })
+  const box = await language.boundingBox()
+  expect(box?.height).toBeLessThanOrEqual(46)
+  expect(box?.width).toBeGreaterThanOrEqual(44)
+  expect(await language.evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/admin/calls')
+  await expect(banner.getByText('Call analysis', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

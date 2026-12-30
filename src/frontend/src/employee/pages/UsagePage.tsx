@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -24,6 +25,7 @@ import { LoadingState, ErrorState, EmptyState } from '../../components/ui/StateP
 import { Panel } from '../../shared/components/Panel'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
+import { DetailField } from '../../shared/components/DetailField'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { compact, currency, downloadCsv, formatDate, number, percent } from '../../shared/format'
@@ -203,24 +205,14 @@ export function UsagePage() {
           <Stack spacing={2}>
             <StatusChip label={t(String(selected.status))} />
             <StatusChip label={t(String(selected.type))} tone="info" variant="outlined" />
-            <Typography variant="body2">
-              {t('Resource ID:')}
-              {selected.resourceId ?? 'Model call'}
-            </Typography>
-            <Typography variant="body2">
-              {t('Version:')}
-              {selected.version ?? '—'}
-            </Typography>
-            <Typography variant="body2">
-              {t('Latency:')}
+            <DetailField label="Resource ID:">{selected.resourceId ?? t('Model call')}</DetailField>
+            <DetailField label="Version:">{selected.version ?? '—'}</DetailField>
+            <DetailField label="Latency:">
               {number(selected.latency)} ms
-            </Typography>
-            <Typography variant="body2">
-              {t('Tokens:')}
-              {number(selected.tokens)}
-              {t('· Cost:')}
-              {currency.format(selected.cost)}
-            </Typography>
+            </DetailField>
+            <DetailField label="Tokens:">
+              {number(selected.tokens)} {t('· Cost:')} {currency.format(selected.cost)}
+            </DetailField>
             {selected.error ? (
               <Typography variant="body2" color="error.main">
                 {selected.error}

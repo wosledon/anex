@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to space detail values (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -17,6 +18,7 @@ import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Panel } from '../../shared/components/Panel'
+import { DetailField } from '../../shared/components/DetailField'
 import { AppTextField } from '../../components/ui/AppTextField'
 import { AppSelect } from '../../components/ui/AppSelect'
 import { AppSwitch } from '../../components/ui/AppSwitch'
@@ -183,10 +185,7 @@ export function RetentionPage() {
           <Panel title={t('Deletion controls')} bodySx={{ p: 2.5 }}>
             <Stack spacing={2}>
               <Typography variant="body2">{t('Next scheduled cleanup: daily at 03:30')}</Typography>
-              <Typography variant="body2">
-                {t('Active legal holds:')}
-                {data.legalHolds.length}
-              </Typography>
+              <DetailField label="Active legal holds:">{data.legalHolds.length}</DetailField>
               <Typography variant="body2">
                 {t('Deletion results and policy changes are written to the audit log.')}
               </Typography>

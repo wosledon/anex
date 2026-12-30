@@ -13,6 +13,7 @@
 // Modified to configure personal supplier model prices and cached input prices (2026-12-25).
 // Modified to confirm before discarding unsaved supplier details or credentials (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
+// Modified to space supplier labels and align supplier headings (2026-12-30).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -32,6 +33,7 @@ import { AppDialog } from '../../components/ui/AppDialog'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
+import { DetailField } from '../../shared/components/DetailField'
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
@@ -194,10 +196,9 @@ export function SuppliersPage() {
             >
               <Stack spacing={1.5}>
                 <Typography variant="h3">{enterprise.name}</Typography>
-                <Typography variant="body2" color="text.secondary">
-                  {t('Available models:')}
+                <DetailField label="Available models:" color="text.secondary">
                   {enterprise.models.join(', ')}
-                </Typography>
+                </DetailField>
                 <Typography variant="body2" color="text.secondary">
                   {t('Endpoint and credentials are not exposed. This supplier cannot be deleted.')}
                 </Typography>
@@ -228,17 +229,16 @@ export function SuppliersPage() {
                   >
                     <Box sx={{ minWidth: 0 }}>
                       <Stack direction="row" spacing={1} alignItems="center">
-                        <Typography variant="h4">{supplier.name}</Typography>
+                        <Typography variant="h4" component="h3">{supplier.name}</Typography>
                         <StatusChip label={t(String(supplier.health))} variant="outlined" />
                         <StatusChip label={t(String(supplier.status))} />
                       </Stack>
                       <Typography variant="body2" color="text.secondary">
                         {supplier.protocol} · {supplier.endpoint}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {t('Models:')}
+                      <DetailField label="Models:" variant="caption" color="text.secondary">
                         {supplier.models.join(', ')}
-                      </Typography>
+                      </DetailField>
                     </Box>
                     <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end">
                       <StatusChip

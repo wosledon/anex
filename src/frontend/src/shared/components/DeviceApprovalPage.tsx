@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to focus the device code field and hint one-time-code input (2026-12-30).
 
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -56,7 +57,16 @@ export function DeviceApprovalPage() {
               {t('Check that this code matches the one shown in your application before authorizing it.')}
             </Typography>
             <Stack component="form" spacing={2} onSubmit={approve}>
-              <AppTextField label="Device code" value={code} onChange={(event) => setCode(event.target.value)} required fullWidth />
+              <AppTextField
+                label="Device code"
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                required
+                fullWidth
+                autoFocus
+                autoComplete="one-time-code"
+                inputProps={{ autoCapitalize: 'characters', spellCheck: false }}
+              />
               {error ? <Alert severity="error">{error}</Alert> : null}
               <AppButton type="submit" variant="contained" loading={loading} disabled={!code.trim()}>
                 {t('Authorize device')}

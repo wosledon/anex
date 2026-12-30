@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified to prevent narrow-screen filter columns from overflowing (2026-12-29).
+// Modified to prevent mobile filter fields from stretching over the results (2026-12-30).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -40,6 +41,7 @@ export function FilterBar({
   actions?: ReactNode
 }) {
   const { t } = useI18n()
+  const hasActiveFilters = Boolean(search) || Boolean(filters?.some((filter) => Boolean(filter.value)))
   return (
     <Stack
       direction={{ xs: 'column', sm: 'row' }}
@@ -48,7 +50,10 @@ export function FilterBar({
       sx={{
         alignItems: { sm: 'center' },
         '& > .MuiFormControl-root': { flexShrink: 0 },
-        '& > .MuiFormControl-root:first-of-type': { flexGrow: { xs: 0, sm: 1 }, flexBasis: { xs: '100%', sm: 280 } },
+        '& > .MuiFormControl-root:first-of-type': {
+          flexGrow: { xs: 0, sm: 1 },
+          flexBasis: { xs: 'auto', sm: 280 },
+        },
       }}
     >
       {onSearchChange ? (
@@ -77,6 +82,7 @@ export function FilterBar({
           <AppButton
             variant="text"
             color="inherit"
+            disabled={!hasActiveFilters}
             onClick={() => {
               onSearchChange?.('')
               filters?.forEach((filter) => filter.onChange(''))
