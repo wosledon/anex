@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to harden auxiliary pagination, cursor queries, and download ownership (2026-12-30).
 
 using System.Net;
 using System.Text.Json;
@@ -92,28 +93,48 @@ public sealed class AuxiliaryGatewayService(IUnitOfWork unitOfWork, IPermissionC
                 query = query.Where(f => f.Status == status);
             }
 
-            var items = query.OrderByDescending(f => f.CreatedAt).ThenBy(f => f.Id).ToArray();
             if (!string.IsNullOrWhiteSpace(request.After))
             {
-                var index = Array.FindIndex(items, f => f.Id.ToString() == request.After);
-                items = index < 0 ? [] : items[(index + 1)..];
+                if (!Guid.TryParse(request.After, out var afterId))
+                {
+                    return Task.FromResult(EmptyFileList());
+                }
+
+                var cursor = query.FirstOrDefault(f => f.Id == afterId);
+                if (cursor is null)
+                {
+                    return Task.FromResult(EmptyFileList());
+                }
+
+                query = query.Where(f => f.CreatedAt < cursor.CreatedAt ||
+                    f.CreatedAt == cursor.CreatedAt && f.Id.ToString().CompareTo(cursor.Id.ToString()) > 0);
             }
 
-            if (!string.IsNullOrWhiteSpace(request.Before))
+            if (!string.IsNullOrWhiteSpace(request.Before) && Guid.TryParse(request.Before, out var beforeId))
             {
-                var index = Array.FindIndex(items, f => f.Id.ToString() == request.Before);
-                items = index < 0 ? items : items[..index];
+                var cursor = query.FirstOrDefault(f => f.Id == beforeId);
+                if (cursor is not null)
+                {
+                    query = query.Where(f => f.CreatedAt > cursor.CreatedAt ||
+                        f.CreatedAt == cursor.CreatedAt && f.Id.ToString().CompareTo(cursor.Id.ToString()) < 0);
+                }
             }
 
-            if (string.Equals(request.Order, "asc", StringComparison.OrdinalIgnoreCase))
-            {
-                Array.Reverse(items);
-            }
-
+            // Textual GUID ordering is consistent across database providers and cursor predicates.
+            var ascending = string.Equals(request.Order, "asc", StringComparison.OrdinalIgnoreCase);
+            var ordered = ascending
+                ? query.OrderBy(f => f.CreatedAt).ThenByDescending(f => f.Id.ToString())
+                : query.OrderByDescending(f => f.CreatedAt).ThenBy(f => f.Id.ToString());
             var limit = Math.Clamp(request.Limit ?? 100, 1, 500);
-            var page = items.Take(limit).ToArray();
+            var page = ordered.Take(limit + 1).ToArray();
+            var hasMore = page.Length > limit;
+            if (hasMore)
+            {
+                page = page[..limit];
+            }
+
             return Task.FromResult(new FileListResponse("list", page.Select(ToFileResponse).ToArray(),
-                page.Length > 0 ? page[0].Id.ToString() : null, page.Length > 0 ? page[^1].Id.ToString() : null, items.Length > limit));
+                page.Length > 0 ? page[0].Id.ToString() : null, page.Length > 0 ? page[^1].Id.ToString() : null, hasMore));
         }, Anex.Domain.Permissions.ModelInvoke);
 
     public Task<Result<FileDeleteResponse>> DeleteFileAsync(string id, CancellationToken cancellationToken = default) =>
@@ -163,9 +184,8 @@ public sealed class AuxiliaryGatewayService(IUnitOfWork unitOfWork, IPermissionC
                 throw SupplierFailure(status, "supplier_file_download_failed");
             }
 
-            return new DownloadedFile(await response.Content.ReadAsStreamAsync(cancellationToken),
-                response.Content.Headers.ContentType?.MediaType ?? file.ContentType, file.FileName,
-                response.Content.Headers.ContentLength ?? file.ContentLength);
+            return await CreateDownloadAsync(response, response.Content.Headers.ContentType?.MediaType ?? file.ContentType,
+                file.FileName, response.Content.Headers.ContentLength ?? file.ContentLength, cancellationToken);
         }, Anex.Domain.Permissions.ModelInvoke);
 
     public Task<Result<BatchSubmitResponse>> SubmitBatchAsync(BatchSubmitRequest request,
@@ -267,7 +287,8 @@ public sealed class AuxiliaryGatewayService(IUnitOfWork unitOfWork, IPermissionC
             pageSize = Math.Clamp(pageSize, 1, 500);
             var query = ScopedBatches().OrderByDescending(b => b.CreatedAt).ThenBy(b => b.Id);
             var count = query.Count();
-            var items = query.Skip((page - 1) * pageSize).Take(pageSize).ToArray()
+            var offset = (long)(page - 1) * pageSize;
+            var items = offset >= count ? [] : query.Skip((int)offset).Take(pageSize).ToArray()
                 .Select(b => new BatchDescriptor(ToBatchResponse(b), b.Endpoint, b.CompletionWindow)).ToArray();
             return Task.FromResult(new Anex.Contracts.Common.PagedResponse<BatchDescriptor>(items, page, pageSize, count));
         }, Anex.Domain.Permissions.ModelInvoke);
@@ -280,7 +301,8 @@ public sealed class AuxiliaryGatewayService(IUnitOfWork unitOfWork, IPermissionC
             pageSize = Math.Clamp(pageSize, 1, 500);
             var query = ScopedBatches().OrderByDescending(b => b.CreatedAt).ThenBy(b => b.Id);
             var count = query.Count();
-            var items = query.Skip((page - 1) * pageSize).Take(pageSize).ToArray().Select(ToBatchResponse).ToArray();
+            var offset = (long)(page - 1) * pageSize;
+            var items = offset >= count ? [] : query.Skip((int)offset).Take(pageSize).ToArray().Select(ToBatchResponse).ToArray();
             return Task.FromResult(new Anex.Contracts.Common.PagedResponse<BatchStatusResponse>(items, page, pageSize, count));
         }, Anex.Domain.Permissions.ModelInvoke);
 
@@ -317,9 +339,8 @@ public sealed class AuxiliaryGatewayService(IUnitOfWork unitOfWork, IPermissionC
                 throw SupplierFailure(status, "supplier_batch_result_failed");
             }
 
-            return new DownloadedFile(await response.Content.ReadAsStreamAsync(cancellationToken),
-                response.Content.Headers.ContentType?.MediaType ?? "application/jsonl", "batch-results.jsonl",
-                response.Content.Headers.ContentLength);
+            return await CreateDownloadAsync(response, response.Content.Headers.ContentType?.MediaType ?? "application/jsonl",
+                "batch-results.jsonl", response.Content.Headers.ContentLength, cancellationToken);
         }, Anex.Domain.Permissions.ModelInvoke);
 
     public async Task<Result<BatchRetryResponse>> RetryBatchAsync(BatchRetryRequest request,
@@ -405,6 +426,8 @@ public sealed class AuxiliaryGatewayService(IUnitOfWork unitOfWork, IPermissionC
             return Task.FromResult(new TokenCountResponse(request.Model, inputTokens, inputTokens + outputTokens, true,
                 request.MaxTokens, "anex-estimate-v1", false, "Estimated locally with a conservative character-based tokenizer."));
         }, Anex.Domain.Permissions.ModelInvoke);
+
+    private static FileListResponse EmptyFileList() => new("list", []);
 
     private FileRecord FindFile(string id)
     {
@@ -508,6 +531,21 @@ public sealed class AuxiliaryGatewayService(IUnitOfWork unitOfWork, IPermissionC
 
     private Guid RequireOrganization() => Permissions.Current.OrganizationId
         ?? throw new ApplicationException(403, "organization_required", "An organization attribution is required.");
+
+    private static async Task<DownloadedFile> CreateDownloadAsync(HttpResponseMessage response, string contentType,
+        string fileName, long? contentLength, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var content = await response.Content.ReadAsStreamAsync(cancellationToken);
+            return new DownloadedFile(new ResponseOwnedStream(content, response), contentType, fileName, contentLength);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
 
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {

@@ -401,7 +401,11 @@ Anex 只记录工具自身上报的审批事件，包括 `source_approval_id`、
 
 `/v1/files` 使用 OpenAI File 对象；`/api/v1/me/files` 返回管理/员工契约。上传为 `multipart/form-data`，字段包括 `file` 和 `purpose`。
 
+文件列表在数据库中完成筛选、游标过滤、排序和 `limit + 1` 探测后再映射当前页，默认顺序为 `createdAt DESC, id ASC`；`order=asc` 保持先按默认顺序处理 `after`/`before`、再反转结果的兼容语义。未知 `after` 返回空列表，未知 `before` 不改变结果。下载流的释放会级联释放对应的上游 HTTP 响应，避免连接和响应资源泄漏。
+
 ### 7.3 批处理
+
+批处理列表使用 64 位中间值计算页码偏移；超出总记录数的页码返回空 `items`，不会因整数溢出回到第一页。批处理结果下载与文件下载使用相同的上游响应所有权和释放规则。
 
 | 方法 | 路径 |
 | --- | --- |
