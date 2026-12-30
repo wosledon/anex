@@ -11,18 +11,26 @@
 // limitations under the License.
 // Modified to support provider selection and local-password sign-in (2026-12-24).
 // Modified to preserve a pending device authorization across sign-in (2026-12-25).
+// Modified to preserve safe return paths and handle expired sessions (2026-12-30).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getLocale, translate } from './i18n'
 import type { components } from './api-schema'
-import { apiRequest, refreshAccessToken, setAccessToken } from './api/client'
-import { demoAdmin, demoEmployee, permissionsFromBackend, rolesFromBackend, type SessionUser } from './permissions'
+import { apiRequest, refreshAccessToken, setAccessToken, setSessionExpiredHandler } from './api/client'
+import {
+  demoAdmin,
+  demoEmployee,
+  permissionsFromBackend,
+  rolesFromBackend,
+  safeReturnPath,
+  type SessionUser,
+} from './permissions'
 
 type AuthContextValue = {
   user: SessionUser | null
   ready: boolean
   loginDemo: (destination: 'admin' | 'employee') => void
-  loginDevelopment: (subject: 'dev-platform-admin' | 'dev-employee') => Promise<void>
+  loginDevelopment: (subject: 'dev-platform-admin' | 'dev-employee') => Promise<SessionUser>
   loginWithPassword: (username: string, password: string) => Promise<SessionUser>
   completeAuthorization: () => Promise<void>
   logout: () => Promise<void>
@@ -66,6 +74,7 @@ type DevelopmentLoginRequest = GeneratedOrFallback<
 const AuthContext = createContext<AuthContextValue | null>(null)
 const SESSION_KEY = 'anex.session'
 const DEVICE_ID_KEY = 'anex.browserDeviceId'
+export const SESSION_EXPIRED_KEY = 'anex.session_expired'
 
 function loadSession(): SessionUser | null {
   try {
@@ -93,18 +102,23 @@ function browserDeviceId() {
 
 async function loadSessionUser(token: TokenResponse): Promise<SessionUser> {
   setAccessToken(token.access_token)
-  const [profile, permissionSet] = await Promise.all([
-    apiRequest<UserInfoResponse>('/oauth/userinfo'),
-    apiRequest<PermissionSetResponse>('/api/v1/me/permissions'),
-  ])
-  return {
-    id: profile.employeeId || profile.sub,
-    name: profile.name || profile.email || 'Anex user',
-    email: profile.email || '',
-    organization: profile.orgNodeId || permissionSet.orgNodeId || 'Anex',
-    roles: rolesFromBackend(permissionSet.roles.length ? permissionSet.roles : profile.roles),
-    permissions: permissionsFromBackend(permissionSet.permissions),
-    scopes: (profile.scope || token.scope || '').split(' ').filter(Boolean),
+  try {
+    const [profile, permissionSet] = await Promise.all([
+      apiRequest<UserInfoResponse>('/oauth/userinfo'),
+      apiRequest<PermissionSetResponse>('/api/v1/me/permissions'),
+    ])
+    return {
+      id: profile.employeeId || profile.sub,
+      name: profile.name || profile.email || 'Anex user',
+      email: profile.email || '',
+      organization: profile.orgNodeId || permissionSet.orgNodeId || 'Anex',
+      roles: rolesFromBackend(permissionSet.roles.length ? permissionSet.roles : profile.roles),
+      permissions: permissionsFromBackend(permissionSet.permissions),
+      scopes: (profile.scope || token.scope || '').split(' ').filter(Boolean),
+    }
+  } catch (error) {
+    setAccessToken(null)
+    throw error
   }
 }
 
@@ -139,8 +153,9 @@ export async function beginAuthorization(providerId?: string, returnTo?: string)
   sessionStorage.setItem('anex.pkce_verifier', start.codeVerifier)
   sessionStorage.setItem('anex.oauth_state', start.state)
   sessionStorage.setItem('anex.redirect_uri', redirectUri)
-  if (returnTo === '/auth/device' || returnTo?.startsWith('/auth/device?')) {
-    sessionStorage.setItem('anex.auth_return_to', returnTo)
+  const safeReturnTo = safeReturnPath(returnTo)
+  if (safeReturnTo) {
+    sessionStorage.setItem('anex.auth_return_to', safeReturnTo)
   } else {
     sessionStorage.removeItem('anex.auth_return_to')
   }
@@ -150,6 +165,16 @@ export async function beginAuthorization(providerId?: string, returnTo?: string)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(loadSession)
   const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    setSessionExpiredHandler(() => {
+      localStorage.removeItem(SESSION_KEY)
+      setAccessToken(null)
+      sessionStorage.setItem(SESSION_EXPIRED_KEY, '1')
+      setUser(null)
+    })
+    return () => setSessionExpiredHandler(null)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -162,6 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setAccessToken(token)
         } else {
           localStorage.removeItem(SESSION_KEY)
+          sessionStorage.setItem(SESSION_EXPIRED_KEY, '1')
           setUser(null)
         }
       }
@@ -174,6 +200,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginDemo = useCallback((destination: 'admin' | 'employee') => {
     const next = destination === 'admin' ? demoAdmin : demoEmployee
+    sessionStorage.removeItem(SESSION_EXPIRED_KEY)
     persistSession(next)
     setAccessToken(null)
     setUser(next)
@@ -186,8 +213,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(body),
     })
     const next = await loadSessionUser(token)
+    sessionStorage.removeItem(SESSION_EXPIRED_KEY)
     persistSession(next)
     setUser(next)
+    return next
   }, [])
 
   const loginWithPassword = useCallback(async (username: string, password: string) => {
@@ -197,6 +226,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(body),
     })
     const next = await loadSessionUser(token)
+    sessionStorage.removeItem(SESSION_EXPIRED_KEY)
     persistSession(next)
     setUser(next)
     return next
@@ -226,6 +256,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       body: JSON.stringify(body),
     })
     const next = await loadSessionUser(token)
+    sessionStorage.removeItem(SESSION_EXPIRED_KEY)
     persistSession(next)
     sessionStorage.removeItem('anex.pkce_verifier')
     sessionStorage.removeItem('anex.oauth_state')
@@ -241,6 +272,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Local sign-out still completes when the session is already revoked.
     } finally {
       localStorage.removeItem(SESSION_KEY)
+      sessionStorage.removeItem(SESSION_EXPIRED_KEY)
       setAccessToken(null)
       setUser(null)
     }

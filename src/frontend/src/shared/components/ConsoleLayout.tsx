@@ -14,11 +14,13 @@
 // Modified to keep parent and child navigation items at equal width (2026-12-23).
 // Modified to synchronize navigation state and improve mobile keyboard access (2026-12-29).
 // Modified to keep the browser document title aligned with the active route (2026-12-29).
+// Modified to use the shared workspace destination and prevent duplicate sign-out actions (2026-12-30).
 
 import { Suspense, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import AppBar from '@mui/material/AppBar'
 import Box from '@mui/material/Box'
+import CircularProgress from '@mui/material/CircularProgress'
 import Drawer from '@mui/material/Drawer'
 import IconButton from '@mui/material/IconButton'
 import List from '@mui/material/List'
@@ -42,7 +44,7 @@ import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNone
 import LogoutIcon from '@mui/icons-material/Logout'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { useAuth } from '../auth'
-import { canAny } from '../permissions'
+import { canAny, defaultRouteForUser } from '../permissions'
 import { adminNavigation, employeeNavigation, findNavigationItem, type NavItem } from '../navigation'
 import { useRealtime } from '../realtime'
 import { AppButton } from '../../components/ui/AppButton'
@@ -315,11 +317,12 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
   const mobileOpen = mobileNavigation.open && mobileNavigation.pathname === location.pathname
   const closeMobileNavigation = () => setMobileNavigation({ open: false, pathname: location.pathname })
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
+  const [loggingOut, setLoggingOut] = useState(false)
   const fullBleed = location.pathname === '/admin/routing' || location.pathname.startsWith('/admin/routing/')
   const navigation = variant === 'admin' ? adminNavigation : employeeNavigation
   const current = findNavigationItem(navigation, location.pathname)
   const root = variant === 'admin' ? '/admin' : '/employee'
-  const home = user?.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin'
+  const home = defaultRouteForUser(user)
 
   useEffect(() => {
     document.title = `${t(current?.label ?? (variant === 'admin' ? 'Administration' : 'My workspace'))} · Anex`
@@ -572,13 +575,19 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             })}
           </MenuItem>
           <MenuItem
+            disabled={loggingOut}
             onClick={() => {
-              setAnchor(null)
+              if (loggingOut) return
+              setLoggingOut(true)
               void logout()
             }}
           >
-            <LogoutIcon fontSize="small" sx={{ mr: 1.5 }} aria-hidden="true" />
-            {t('Sign out')}
+            {loggingOut ? (
+              <CircularProgress size={16} sx={{ mr: 1.5 }} aria-hidden="true" />
+            ) : (
+              <LogoutIcon fontSize="small" sx={{ mr: 1.5 }} aria-hidden="true" />
+            )}
+            {t(loggingOut ? 'Signing out…' : 'Sign out')}
           </MenuItem>
         </Menu>
         <Box

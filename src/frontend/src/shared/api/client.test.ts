@@ -100,6 +100,50 @@ describe('API client', () => {
     expect(retryHeaders.get('Authorization')).toBe('Bearer renewed-token')
   })
 
+  it('notifies once when a protected request cannot renew an expired session', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ title: 'Unauthorized' }, 401))
+      .mockResolvedValueOnce(jsonResponse({ title: 'Invalid refresh' }, 401))
+    const { apiRequest, setAccessToken, setSessionExpiredHandler } = await import('./client')
+    const expired = vi.fn()
+    setSessionExpiredHandler(expired)
+    setAccessToken('expired-token')
+
+    await expect(apiRequest('/api/v1/me/models')).rejects.toMatchObject({ status: 401 })
+
+    expect(expired).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not treat a transient refresh failure as an expired session', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ title: 'Unauthorized' }, 401))
+      .mockRejectedValueOnce(new TypeError('Network request failed'))
+    const { apiRequest, setAccessToken, setSessionExpiredHandler } = await import('./client')
+    const expired = vi.fn()
+    setSessionExpiredHandler(expired)
+    setAccessToken('expired-token')
+
+    await expect(apiRequest('/api/v1/me/models')).rejects.toMatchObject({ status: 401 })
+
+    expect(expired).not.toHaveBeenCalled()
+  })
+
+  it('does not treat a rejected password sign-in as an expired session', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ title: 'Invalid credentials' }, 401))
+    const { apiRequest, setAccessToken, setSessionExpiredHandler } = await import('./client')
+    const expired = vi.fn()
+    setSessionExpiredHandler(expired)
+    setAccessToken('stale-token')
+
+    await expect(apiRequest('/api/v1/auth/password', { method: 'POST', body: '{}' })).rejects.toMatchObject({ status: 401 })
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(expired).not.toHaveBeenCalled()
+  })
+
   it('returns the original unauthorized response when refresh fails', async () => {
     vi.stubEnv('VITE_API_MODE', 'live')
     vi.mocked(fetch)

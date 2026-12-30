@@ -9,6 +9,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Modified to centralize workspace destinations and safe return paths (2026-12-30).
+
 export type Role =
   'platform-admin' | 'org-admin' | 'node-admin' | 'security-auditor' | 'employee' | 'developer' | 'read-only'
 
@@ -168,6 +170,36 @@ export function can(user: Pick<SessionUser, 'permissions'> | null, permission: P
 
 export function canAny(user: Pick<SessionUser, 'permissions'> | null, permissions: Permission[]) {
   return permissions.some((permission) => can(user, permission))
+}
+
+export function defaultRouteForUser(user: Pick<SessionUser, 'permissions'> | null) {
+  if (!user) return '/login'
+  return can(user, 'admin:access') ? '/admin' : '/employee'
+}
+
+export function safeReturnPath(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\') ||
+    value.startsWith('/login') ||
+    value.startsWith('/auth/callback')
+  ) {
+    return null
+  }
+  return value
+}
+
+export function canAccessRoute(user: Pick<SessionUser, 'permissions'> | null, path: string | null | undefined) {
+  const safe = safeReturnPath(path)
+  if (!user || !safe) return false
+  if (safe === '/auth/device' || safe.startsWith('/auth/device?')) return true
+  if (safe === '/admin' || safe.startsWith('/admin/') || safe.startsWith('/admin?')) return can(user, 'admin:access')
+  if (safe === '/employee' || safe.startsWith('/employee/') || safe.startsWith('/employee?')) {
+    return can(user, 'employee:access')
+  }
+  return false
 }
 
 export function rolesFromBackend(names: string[]): Role[] {

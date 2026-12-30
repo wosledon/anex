@@ -11,17 +11,18 @@
 // Modified to cover interactive device authorization (2026-12-25).
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider, beginAuthorization, useAuth } from './auth'
 import { DeviceApprovalPage } from './components/DeviceApprovalPage'
 import { demoAdmin } from './permissions'
-import { apiRequest, refreshAccessToken, setAccessToken } from './api/client'
+import { apiRequest, refreshAccessToken, setAccessToken, setSessionExpiredHandler } from './api/client'
 
 vi.mock('./api/client', () => ({
   apiRequest: vi.fn(),
   refreshAccessToken: vi.fn(),
   setAccessToken: vi.fn(),
+  setSessionExpiredHandler: vi.fn(),
 }))
 
 function Probe() {
@@ -97,6 +98,23 @@ describe('live session startup', () => {
     await waitFor(() => expect(screen.getByText('signed-out')).toBeInTheDocument())
     expect(localStorage.getItem('anex.session')).toBeNull()
     expect(setAccessToken).not.toHaveBeenCalled()
+  })
+
+  it('clears the local session and marks expiry when the API client reports an expired session', async () => {
+    localStorage.setItem('anex.session', JSON.stringify(demoAdmin))
+    vi.mocked(refreshAccessToken).mockResolvedValue('renewed-token')
+    render(
+      <AuthProvider>
+        <Probe />
+      </AuthProvider>,
+    )
+    await waitFor(() => expect(screen.getByText(demoAdmin.name)).toBeInTheDocument())
+    const handler = vi.mocked(setSessionExpiredHandler).mock.calls.find(([value]) => typeof value === 'function')?.[0]
+    expect(handler).toBeTypeOf('function')
+    act(() => handler?.())
+    await waitFor(() => expect(screen.getByText('signed-out')).toBeInTheDocument())
+    expect(localStorage.getItem('anex.session')).toBeNull()
+    expect(sessionStorage.getItem('anex.session_expired')).toBe('1')
   })
 
   it('restores the access token when cookie refresh succeeds', async () => {

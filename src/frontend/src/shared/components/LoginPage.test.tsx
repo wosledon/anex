@@ -11,7 +11,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, useLocation, type MemoryRouterProps } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation, type MemoryRouterProps } from 'react-router-dom'
 import { SnackbarProvider } from '../../components/ui/SnackbarProvider'
 import { ApiError, apiRequest } from '../api/client'
 import { AuthProvider } from '../auth'
@@ -39,7 +39,9 @@ function renderLogin(initialEntries: MemoryRouterProps['initialEntries'] = ['/lo
       <SnackbarProvider>
         <AuthProvider>
           <MemoryRouter initialEntries={initialEntries}>
-            <LoginPage />
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+            </Routes>
             <CurrentPath />
           </MemoryRouter>
         </AuthProvider>
@@ -97,7 +99,7 @@ describe('live login options', () => {
     renderLogin()
 
     await screen.findByRole('button', { name: 'Continue with Feishu' })
-    expect(screen.getByLabelText(/Email|邮箱/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Username or email|用户名或邮箱/)).toBeInTheDocument()
     expect(screen.getByLabelText(/Sign-in password|密码/)).toHaveAttribute('type', 'password')
     expect(screen.queryByRole('button', { name: 'Explore employee workspace' })).not.toBeInTheDocument()
 
@@ -110,21 +112,64 @@ describe('live login options', () => {
     renderLogin()
 
     expect(await screen.findByRole('status')).toHaveTextContent('No sign-in method is configured')
-    expect(screen.queryByLabelText(/Email|邮箱/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Username or email|用户名或邮箱/)).not.toBeInTheDocument()
   })
 
-  it('reports provider discovery failures', async () => {
+  it('reports provider discovery failures and lets the user retry', async () => {
     vi.mocked(apiRequest).mockRejectedValueOnce(new Error('Provider options are unavailable.'))
     renderLogin()
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Provider options are unavailable.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: 'Continue with Feishu' })).toBeInTheDocument()
+  })
+
+  it('shows progress only on the provider being started', async () => {
+    providerDiscovery = {
+      providers: [
+        { id: 'company', displayName: 'Company SSO', kind: 'Oidc' },
+        { id: 'feishu', displayName: 'Feishu', kind: 'Feishu' },
+      ],
+      localPasswordEnabled: false,
+    }
+    let resolveAuthorization: (() => void) | undefined
+    const authorization = vi.spyOn(await import('../auth'), 'beginAuthorization').mockImplementation(
+      () => new Promise<void>((resolve) => {
+        resolveAuthorization = resolve
+      }),
+    )
+    renderLogin()
+
+    const company = await screen.findByRole('button', { name: 'Continue with Company SSO' })
+    const feishu = screen.getByRole('button', { name: 'Continue with Feishu' })
+    fireEvent.click(company)
+
+    await waitFor(() => expect(company).toHaveAttribute('aria-busy', 'true'))
+    expect(feishu).not.toHaveAttribute('aria-busy', 'true')
+    expect(authorization).toHaveBeenCalledWith('company')
+    resolveAuthorization?.()
+  })
+
+  it('shows an expired-session notice and preserves a safe return path', async () => {
+    sessionStorage.setItem('anex.session_expired', '1')
+    renderLogin([{ pathname: '/login', state: { from: '/employee/models' } }])
+
+    expect(await screen.findByText('Your session has expired. Please sign in again.')).toBeInTheDocument()
+    fireEvent.change(await screen.findByLabelText(/Username or email|用户名或邮箱/), {
+      target: { value: 'employee@example.com' },
+    })
+    fireEvent.change(screen.getByLabelText(/Sign-in password|密码/), { target: { value: 'correct-password' } })
+    fireEvent.click(screen.getByRole('button', { name: /Sign in|登录/ }))
+
+    await waitFor(() => expect(screen.getByTestId('current-path')).toHaveTextContent('/employee/models'))
+    expect(sessionStorage.getItem('anex.session_expired')).toBeNull()
   })
 
   it('offers a local password form when no external provider is configured', async () => {
     providerDiscovery = { providers: [], localPasswordEnabled: true }
     renderLogin()
 
-    expect(await screen.findByLabelText(/Email|邮箱/)).toBeInTheDocument()
+    expect(await screen.findByLabelText(/Username or email|用户名或邮箱/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Sign in|登录/ })).toHaveAttribute('type', 'submit')
     expect(screen.queryByText('Or sign in with an account')).not.toBeInTheDocument()
   })
@@ -159,7 +204,7 @@ describe('live login options', () => {
     passwordLoginError = new ApiError('invalid credentials', 401)
     renderLogin()
 
-    fireEvent.change(await screen.findByLabelText(/Email|邮箱/), { target: { value: 'employee@example.com' } })
+    fireEvent.change(await screen.findByLabelText(/Username or email|用户名或邮箱/), { target: { value: 'employee@example.com' } })
     fireEvent.change(screen.getByLabelText(/Sign-in password|密码/), { target: { value: 'wrong-password' } })
     fireEvent.click(screen.getByRole('button', { name: /Sign in|登录/ }))
 
@@ -170,7 +215,7 @@ describe('live login options', () => {
     passwordLoginError = new Error('The authentication service is unavailable.')
     renderLogin()
 
-    fireEvent.change(await screen.findByLabelText(/Email|邮箱/), { target: { value: 'employee@example.com' } })
+    fireEvent.change(await screen.findByLabelText(/Username or email|用户名或邮箱/), { target: { value: 'employee@example.com' } })
     fireEvent.change(screen.getByLabelText(/Sign-in password|密码/), { target: { value: 'correct-password' } })
     fireEvent.click(screen.getByRole('button', { name: /Sign in|登录/ }))
 
@@ -188,7 +233,7 @@ describe('live login options', () => {
 
   it('completes local password login through the shared session flow', async () => {
     renderLogin([{ pathname: '/login', state: { from: '/employee/models' } }])
-    const email = await screen.findByLabelText(/Email|邮箱/)
+    const email = await screen.findByLabelText(/Username or email|用户名或邮箱/)
     const password = screen.getByLabelText(/Sign-in password|密码/)
 
     fireEvent.change(email, { target: { value: 'employee@example.com' } })

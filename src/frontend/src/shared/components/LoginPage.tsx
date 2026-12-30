@@ -14,10 +14,13 @@
 // Modified to show configured identity providers and optional password sign-in (2026-12-24).
 // Modified to preserve device authorization across sign-in (2026-12-25).
 // Modified to keep single-argument provider authorization calls when no return path exists (2026-12-25).
+// Modified to add sign-in discovery recovery, per-provider progress, and safe return paths (2026-12-30).
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
+import CircularProgress from '@mui/material/CircularProgress'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import Divider from '@mui/material/Divider'
@@ -25,9 +28,15 @@ import { alpha, useTheme } from '@mui/material/styles'
 import { AppButton } from '../../components/ui/AppButton'
 import { AppTextField } from '../../components/ui/AppTextField'
 import { StatusChip } from '../../components/ui/StatusChip'
-import { useAuth, beginAuthorization } from '../auth'
+import { useAuth, beginAuthorization, SESSION_EXPIRED_KEY } from '../auth'
 import { ApiError, apiRequest } from '../api/client'
-import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import {
+  canAccessRoute,
+  defaultRouteForUser,
+  demoAdmin,
+  demoEmployee,
+  safeReturnPath,
+} from '../permissions'
 import { tokens } from '../../theme/tokens'
 import { useI18n } from '../i18n'
 import type { components } from '../api-schema'
@@ -182,19 +191,30 @@ function TracePreview() {
 }
 
 export function LoginPage() {
-  const { user, loginDemo, loginDevelopment, loginWithPassword } = useAuth()
+  const { user, ready, loginDemo, loginDevelopment, loginWithPassword } = useAuth()
   const { t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const theme = useTheme()
-  const [loading, setLoading] = useState(false)
+  const [pendingProviderId, setPendingProviderId] = useState<string | null>(null)
   const [passwordLoading, setPasswordLoading] = useState(false)
+  const [providersLoading, setProvidersLoading] = useState(import.meta.env.VITE_API_MODE === 'live')
+  const [providersError, setProvidersError] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [providersReload, setProvidersReload] = useState(0)
   const [authProviders, setAuthProviders] = useState<AuthProviderDiscovery | null>(null)
+  const [sessionExpired, setSessionExpired] = useState(() => {
+    if (typeof sessionStorage === 'undefined') return false
+    return sessionStorage.getItem(SESSION_EXPIRED_KEY) === '1'
+  })
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [developmentLoading, setDevelopmentLoading] = useState<'admin' | 'employee' | null>(null)
-  const { showSnackbar } = useSnackbar()
-  const from = (location.state as { from?: string } | null)?.from
+  const from = safeReturnPath((location.state as { from?: string } | null)?.from)
+
+  useEffect(() => {
+    if (sessionExpired) sessionStorage.removeItem(SESSION_EXPIRED_KEY)
+  }, [sessionExpired])
 
   useEffect(() => {
     if (import.meta.env.VITE_API_MODE !== 'live') return
@@ -204,20 +224,27 @@ export function LoginPage() {
         if (active) setAuthProviders(providers)
       })
       .catch((error: unknown) => {
-        if (active) showSnackbar(error instanceof Error ? error.message : t('Sign-in options could not be loaded.'), 'error')
+        if (active) setProvidersError(error instanceof Error ? error.message : t('Sign-in options could not be loaded.'))
+      })
+      .finally(() => {
+        if (active) setProvidersLoading(false)
       })
     return () => {
       active = false
     }
-  }, [showSnackbar, t])
+  }, [providersReload, t])
 
   const enterDemo = (destination: 'admin' | 'employee') => {
+    setSessionExpired(false)
     loginDemo(destination)
-    navigate(from ?? (destination === 'admin' ? '/admin' : '/employee'), { replace: true })
+    const demoUser = destination === 'admin' ? demoAdmin : demoEmployee
+    navigate(from && canAccessRoute(demoUser, from) ? from : defaultRouteForUser(demoUser), { replace: true })
   }
 
   const signIn = async (providerId: string) => {
-    setLoading(true)
+    setPendingProviderId(providerId)
+    setAuthError('')
+    setSessionExpired(false)
     try {
       if (from) {
         await beginAuthorization(providerId, from)
@@ -225,49 +252,45 @@ export function LoginPage() {
         await beginAuthorization(providerId)
       }
     } catch (error) {
-      setLoading(false)
-      showSnackbar(error instanceof Error ? error.message : t('Sign-in could not start.'), 'error')
+      setPendingProviderId(null)
+      setAuthError(error instanceof Error ? error.message : t('Sign-in could not start.'))
     }
   }
 
   const signInWithPassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (passwordLoading || pendingProviderId) return
     setPasswordLoading(true)
+    setAuthError('')
+    setSessionExpired(false)
     try {
       const signedInUser = await loginWithPassword(username, password)
-      const defaultDestination =
-        signedInUser.roles.includes('employee') && !signedInUser.roles.includes('platform-admin') ? '/employee' : '/admin'
-      const fromAllowed =
-        from &&
-        (from.startsWith('/admin')
-          ? signedInUser.permissions.includes('admin:access')
-          : from.startsWith('/employee')
-            ? signedInUser.permissions.includes('employee:access')
-            : true)
-      navigate(fromAllowed ? from : defaultDestination, { replace: true })
+      navigate(from && canAccessRoute(signedInUser, from) ? from : defaultRouteForUser(signedInUser), { replace: true })
     } catch (error) {
       const message = error instanceof ApiError && error.status === 401
         ? t('The sign-in details are incorrect.')
         : error instanceof Error
           ? error.message
           : t('The sign-in details are incorrect.')
-      showSnackbar(message, 'error')
+      setAuthError(message)
     } finally {
       setPasswordLoading(false)
     }
   }
 
-  if (user) {
-    const defaultDestination =
-      user.roles.includes('employee') && !user.roles.includes('platform-admin') ? '/employee' : '/admin'
-    const fromAllowed =
-      from &&
-      (from.startsWith('/admin')
-        ? user.permissions.includes('admin:access')
-        : from.startsWith('/employee')
-          ? user.permissions.includes('employee:access')
-          : true)
-    return <Navigate to={fromAllowed ? from! : defaultDestination} replace />
+  if (user && ready) {
+    return <Navigate to={from && canAccessRoute(user, from) ? from : defaultRouteForUser(user)} replace />
+  }
+
+  if (user && !ready) {
+    return (
+      <Box sx={{ minHeight: '100svh', display: 'grid', placeItems: 'center', bgcolor: 'background.default' }}>
+        <Stack direction="row" spacing={1.5} alignItems="center" role="status">
+          <CircularProgress size={20} />
+          <Typography color="text.secondary">{t('Restoring your session…')}</Typography>
+        </Stack>
+      </Box>
+    )
   }
 
   return (
@@ -336,9 +359,9 @@ export function LoginPage() {
             Anex
           </Typography>
         </Stack>
-        <Box sx={{ position: 'relative', zIndex: 1, maxWidth: 780 }}>
+        <Box sx={{ position: 'relative', zIndex: 1, maxWidth: 780, display: { xs: 'none', lg: 'block' } }}>
           <Typography
-            component="h1"
+            component="p"
             sx={{
               fontSize: { xs: 'clamp(42px, 11vw, 58px)', md: 'clamp(58px, 5.6vw, 86px)' },
               lineHeight: 0.98,
@@ -432,7 +455,7 @@ export function LoginPage() {
           </Typography>
           <Typography
             variant="h2"
-            component="h2"
+            component="h1"
             sx={{ mt: 1, fontSize: { xs: 30, md: 36 }, letterSpacing: '-0.04em' }}
           >
             {t('Sign in to Anex')}
@@ -440,19 +463,53 @@ export function LoginPage() {
           <Typography color="text.secondary" sx={{ mt: 1.25 }}>
             {t('Choose an enabled sign-in method. MFA and conditional access stay with your identity provider.')}
           </Typography>
+          {sessionExpired ? (
+            <Alert severity="warning" sx={{ mt: 2 }}>
+              {t('Your session has expired. Please sign in again.')}
+            </Alert>
+          ) : null}
           <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ my: 3 }}>
             {['model:invoke', 'workspace:report', 'telemetry:write', 'tool:report', 'mcp:report'].map((scope) => (
               <StatusChip key={scope} label={scope} tone="info" variant="outlined" />
             ))}
           </Stack>
-          {authProviders?.providers.map((provider) => (
+          {providersLoading ? (
+            <Stack direction="row" spacing={1} alignItems="center" aria-live="polite" sx={{ my: 2 }}>
+              <CircularProgress size={16} />
+              <Typography color="text.secondary">{t('Loading sign-in options…')}</Typography>
+            </Stack>
+          ) : null}
+          {providersError ? (
+            <Alert
+              severity="error"
+              sx={{ my: 2 }}
+              action={
+                <AppButton
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    setProvidersLoading(true)
+                    setProvidersError('')
+                    setProvidersReload((value) => value + 1)
+                  }}
+                >
+                  {t('Try again')}
+                </AppButton>
+              }
+            >
+              {providersError}
+            </Alert>
+          ) : null}
+          {authError ? <Alert severity="error" sx={{ my: 2 }}>{authError}</Alert> : null}
+          {authProviders?.providers.map((provider, index) => (
             <AppButton
               key={provider.id}
               fullWidth
               size="large"
-              variant={provider === authProviders.providers[0] ? 'contained' : 'outlined'}
-              loading={loading}
-              disabled={loading || passwordLoading}
+              variant={index === 0 ? 'contained' : 'outlined'}
+              loading={pendingProviderId === provider.id}
+              loadingLabel="Connecting…"
+              disabled={pendingProviderId !== null || passwordLoading || providersLoading}
               onClick={() => void signIn(provider.id)}
               sx={{ mb: 1 }}
             >
@@ -473,14 +530,17 @@ export function LoginPage() {
               <Box component="form" onSubmit={(event) => void signInWithPassword(event)}>
                 <Stack spacing={1.5}>
                   <AppTextField
-                    label={t('Email')}
+                    label={t('Username or email')}
                     name="username"
                     autoComplete="username"
                     value={username}
-                    onChange={(event) => setUsername(event.target.value)}
+                    onChange={(event) => {
+                      setUsername(event.target.value)
+                      if (authError) setAuthError('')
+                    }}
                     required
                     fullWidth
-                    disabled={passwordLoading}
+                    disabled={passwordLoading || pendingProviderId !== null}
                   />
                   <AppTextField
                     label={t('Sign-in password')}
@@ -488,10 +548,13 @@ export function LoginPage() {
                     type="password"
                     autoComplete="current-password"
                     value={password}
-                    onChange={(event) => setPassword(event.target.value)}
+                    onChange={(event) => {
+                      setPassword(event.target.value)
+                      if (authError) setAuthError('')
+                    }}
                     required
                     fullWidth
-                    disabled={passwordLoading}
+                    disabled={passwordLoading || pendingProviderId !== null}
                   />
                   <AppButton
                     type="submit"
@@ -499,7 +562,8 @@ export function LoginPage() {
                     size="large"
                     variant={authProviders.providers.length ? 'outlined' : 'contained'}
                     loading={passwordLoading}
-                    disabled={loading}
+                    loadingLabel="Signing in…"
+                    disabled={pendingProviderId !== null}
                   >
                     {t('Sign in')}
                   </AppButton>
@@ -514,13 +578,18 @@ export function LoginPage() {
                 size="large"
                 variant="outlined"
                 loading={developmentLoading === 'admin'}
+                disabled={pendingProviderId !== null || passwordLoading}
                 onClick={async () => {
                   setDevelopmentLoading('admin')
+                  setAuthError('')
+                  setSessionExpired(false)
                   try {
-                    await loginDevelopment('dev-platform-admin')
-                    navigate(from ?? '/admin', { replace: true })
+                    const signedInUser = await loginDevelopment('dev-platform-admin')
+                    navigate(from && canAccessRoute(signedInUser, from) ? from : defaultRouteForUser(signedInUser), {
+                      replace: true,
+                    })
                   } catch (error) {
-                    showSnackbar(error instanceof Error ? error.message : t('Development sign-in failed.'), 'error')
+                    setAuthError(error instanceof Error ? error.message : t('Development sign-in failed.'))
                   } finally {
                     setDevelopmentLoading(null)
                   }
@@ -533,13 +602,18 @@ export function LoginPage() {
                 size="large"
                 variant="outlined"
                 loading={developmentLoading === 'employee'}
+                disabled={pendingProviderId !== null || passwordLoading}
                 onClick={async () => {
                   setDevelopmentLoading('employee')
+                  setAuthError('')
+                  setSessionExpired(false)
                   try {
-                    await loginDevelopment('dev-employee')
-                    navigate(from ?? '/employee', { replace: true })
+                    const signedInUser = await loginDevelopment('dev-employee')
+                    navigate(from && canAccessRoute(signedInUser, from) ? from : defaultRouteForUser(signedInUser), {
+                      replace: true,
+                    })
                   } catch (error) {
-                    showSnackbar(error instanceof Error ? error.message : t('Development sign-in failed.'), 'error')
+                    setAuthError(error instanceof Error ? error.message : t('Development sign-in failed.'))
                   } finally {
                     setDevelopmentLoading(null)
                   }
