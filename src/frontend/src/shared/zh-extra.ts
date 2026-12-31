@@ -25,6 +25,7 @@
 // Modified to translate complete model count summaries (2026-12-30).
 // Modified to explain personal supplier configuration, health results and route impact (2026-12-31).
 // Modified to translate dependency lookup and legacy model repair feedback (2026-12-31).
+// Modified to localize reviewed migrations, employee transfers and session impact (2026-12-31).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -534,6 +535,73 @@ export const zhExtra: Record<string, string> = {
   'Organization budget remaining': '组织预算余额',
   'Organization budgets': '组织预算',
   'Organization migration': '组织迁移',
+  'Move an employee or a whole branch. Review the server-calculated impact before confirming.':
+    '调动员工或移动整个组织分支。确认前可查看服务端计算的影响范围。',
+  'Move an employee': '调动员工',
+  'Move an organization': '移动组织',
+  'Migration type': '迁移类型',
+  'Find an employee': '查找员工',
+  'Name, email or organization': '姓名、邮箱或组织',
+  'Select an employee': '选择员工',
+  'Select a destination': '选择目标组织',
+  'Organization to move': '待移动组织',
+  'New parent organization': '新上级组织',
+  'No matching employees.': '没有匹配的员工。',
+  'The selected employee is no longer in this directory. Choose another employee.':
+    '目录中已找不到所选员工，请重新选择。',
+  'The selected organization is no longer available. Choose another organization.':
+    '所选组织已不可用，请重新选择。',
+  'No active destination organizations are available.': '没有可用的启用状态目标组织。',
+  'Employee transfers require both user and organization management access.':
+    '调动员工需要用户管理和组织管理权限。',
+  'Access is recalculated. New usage and costs belong to the employee’s current organization.':
+    '系统将重新计算访问权限。后续用量和费用计入员工当前所属组织。',
+  'Choose an employee or branch and its destination to review the impact.':
+    '选择员工或组织分支及目标位置，即可预览影响。',
+  'Review migration again': '重新预览迁移',
+  'Confirm employee transfer': '确认员工调动',
+  'Confirm organization move': '确认组织移动',
+  'From': '原组织',
+  'To': '目标组织',
+  'Organization nodes': '组织节点',
+  Employees: '员工',
+  'Company resources': '公司资源',
+  'Active sessions to revoke': '将撤销的活跃会话',
+  'Affected employees must sign in again. Personal routes and personal supplier credentials are preserved.':
+    '受影响员工需要重新登录。个人路由和个人供应商凭据将保留。',
+  'Preview valid until {time}': '预览有效至 {time}',
+  'This preview has expired. Go back and review the migration again.': '此预览已过期，请返回并重新预览。',
+  'The migration could not be confirmed. Go back, refresh the directory and review the migration again.':
+    '无法确认本次迁移。请返回、刷新目录并重新预览。',
+  'The migration preview is incomplete or no longer matches this selection. Review it again.':
+    '迁移预览不完整或已不匹配当前选择，请重新预览。',
+  'The migration could not be completed.': '无法完成迁移。',
+  'Back to review': '返回修改',
+  'Migration completed and audited.': '迁移已完成并记录审计日志。',
+  'Migration complete': '迁移完成',
+  '{employees} employees and {organizations} organization nodes were affected.':
+    '本次迁移涉及 {employees} 名员工和 {organizations} 个组织节点。',
+  'View destination users': '查看目标组织用户',
+  'View organization': '查看组织',
+  'Start another migration': '开始新的迁移',
+  'The directory could not be loaded. Refresh it before continuing.': '目录加载失败，请刷新后重试。',
+  'Member information is unavailable. Verify the directory before deleting this organization.':
+    '暂时无法获取成员信息。删除组织前请先核实目录。',
+  'Loading roles and organizations. Editing will be available when both are ready.':
+    '正在加载角色和组织。两者均就绪后方可编辑。',
+  'Use Move to transfer this user after reviewing the impact.': '如需调动此用户，请点击“移动”并预览影响。',
+  'Disable {name}? All sessions, personal routes, personal supplier credentials and API keys will be stopped immediately.':
+    '确认停用 {name}？其所有会话、个人路由、个人供应商凭据和 API 密钥将立即停用。',
+  'Update profile, roles and account status.': '更新个人资料、角色和账户状态。',
+  'Choose either an organization subtree or employees and one destination.': '请选择员工或组织子树，并指定一个目标位置。',
+  'The destination organization is disabled.': '目标组织已停用。',
+  'The selected employees no longer belong to the source organization.': '所选员工已不再属于原组织。',
+  'The migration impact has changed. Review the migration again.': '迁移影响已变化，请重新预览。',
+  'The migration preview is invalid or expired. Review the migration again.': '迁移预览无效或已过期，请重新预览。',
+  'Choose a different destination organization.': '请选择不同的目标组织。',
+  'Choose a different parent outside this organization subtree.': '请选择当前子树之外的上级组织。',
+  'Use a migration preview to change the parent organization.': '更改上级组织前请先预览迁移。',
+  'Use a migration preview to transfer the user.': '调动用户前请先预览迁移。',
   'Organization name': '组织名称',
   'Organization nodes are the source of truth for permission inheritance, quota, budget and cost attribution.':
     '组织节点是权限继承、配额、预算和费用归属的权威来源。',
@@ -901,7 +969,6 @@ export const zhExtra: Record<string, string> = {
   'Diagnostics refreshed.': '诊断已刷新。',
   'Legal hold released.': '法律保全已释放。',
   'Legal hold created.': '法律保全已创建。',
-  'Migration completed and audited.': '迁移已完成并纳入审计。',
   'Model created.': '模型已创建。',
   'Organization node created.': '组织节点已创建。',
   'Overview report exported.': '总览报告已导出。',
@@ -1558,6 +1625,11 @@ export const zhExtra: Record<string, string> = {
   'Expand {name}': '展开 {name}',
   'Collapse {name}': '折叠 {name}',
   '{count} members': '{count} 名成员',
+  '1 member': '1 名成员',
+  'Organization unavailable': '组织信息不可用',
+  'Personal routes and encrypted supplier credentials stay with this employee.': '个人路由和加密的供应商凭据仍归该员工所有。',
+  'Members and company resources stay in their current organizations.': '成员和公司资源保留在当前所属组织。',
+  'The subtree inherits access from its new parent.': '整个分支将继承新上级组织的访问权限。',
   Edit: '编辑',
   Move: '移动',
   'Add child': '添加子节点',

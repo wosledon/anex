@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to forward row layout to the radio group instead of the form control (2026-12-31).
 
 import { forwardRef, type ReactNode } from 'react'
 import FormControl, { type FormControlProps } from '@mui/material/FormControl'
@@ -30,14 +31,15 @@ export type AppRadioGroupProps = Omit<RadioGroupProps, 'onChange'> &
   }
 
 export const AppRadioGroup = forwardRef<HTMLDivElement, AppRadioGroupProps>(function AppRadioGroup(
-  { label, helperText, error, options, onChange, value, ...props },
+  { label, helperText, error, options, onChange, value, row, ...props },
   ref,
 ) {
   const { t } = useI18n()
   return (
     <FormControl {...props} ref={ref} error={error} fullWidth>
       {label ? <FormLabel>{typeof label === 'string' ? t(label) : label}</FormLabel> : null}
-      <RadioGroup value={value ?? ''} onChange={(_event, next) => onChange(next)} name={props.name}>
+      <RadioGroup row={row} value={value ?? ''} onChange={(_event, next) => onChange(next)} name={props.name}
+        sx={row ? { flexWrap: 'wrap', columnGap: 2 } : undefined}>
         {options.map((option) => (
           <FormControlLabel
             key={option.value}

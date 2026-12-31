@@ -18,8 +18,10 @@
 // Modified to give personal routes stable catalog and supplier references (2026-12-31).
 // Modified to exercise personal supplier configuration, route dependencies and probes (2026-12-31).
 // Modified to match case-insensitive offer IDs and prevent rapid mock organization collisions (2026-12-31).
+// Modified to preview and apply distinct employee transfers and organization subtree moves (2026-12-31).
 
 import type { components } from '../api-schema'
+import { collectDescendants } from '../organization-tree'
 import type {
   AlertView,
   ApiKeyView,
@@ -51,6 +53,16 @@ import type {
   UsageView,
   UserView,
 } from './view-models'
+
+type Schema = components['schemas']
+type MigrationPreview = Schema['OrganizationMigrationPreview']
+type PendingMigration = {
+  request: Schema['OrganizationMigrationPreviewRequest']
+  preview: MigrationPreview
+  snapshot: string
+}
+
+const pendingMigrations = new Map<string, PendingMigration>()
 
 const iso = (day: number, hour: number, minute = 0) =>
   `2026-12-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00Z`
@@ -791,6 +803,7 @@ let users: UserView[] = [
 const devices: DeviceView[] = [
   {
     id: 'dev-1',
+    employeeId: 'u-1',
     employee: 'Lin Wei',
     organization: 'Platform Engineering',
     client: 'Code CLI',
@@ -804,6 +817,7 @@ const devices: DeviceView[] = [
   },
   {
     id: 'dev-2',
+    employeeId: 'u-2',
     employee: 'Chen Yu',
     organization: 'Data Intelligence',
     client: 'Anex Desktop',
@@ -816,6 +830,7 @@ const devices: DeviceView[] = [
   },
   {
     id: 'dev-3',
+    employeeId: 'u-3',
     employee: 'Sofia Martins',
     organization: 'Customer Operations',
     client: 'IDE plugin',
@@ -828,6 +843,7 @@ const devices: DeviceView[] = [
   },
   {
     id: 'dev-4',
+    employeeId: 'u-6',
     employee: 'Arjun Patel',
     organization: 'Customer Operations',
     client: 'ZCode',
@@ -873,7 +889,7 @@ let apiKeys: ApiKeyView[] = [
   },
 ]
 
-const resources: ResourceView[] = [
+let resources: ResourceView[] = [
   {
     id: 'res-1',
     name: 'Incident review prompt',
@@ -1517,6 +1533,106 @@ const mockSupplierProtocols = {
   openAiChatCompletions: 'openai', openAiResponses: 'openai-responses', anthropicMessages: 'anthropic',
 } as const
 
+function migrationPlan(request: Schema['OrganizationMigrationPreviewRequest']) {
+  const moveEmployees = Boolean(request.targetOrganizationId)
+  const targetId = moveEmployees ? request.targetOrganizationId : request.targetParentId
+  if (!request.organizationNodeId || !targetId || moveEmployees === Boolean(request.targetParentId)
+    || (moveEmployees ? !request.employeeIds?.length || request.sortOrder != null : request.employeeIds != null)
+    || Number(request.sortOrder) < 0) {
+    throw new Error('Choose either an organization subtree or employees and one destination.')
+  }
+  const source = organizations.find((item) => item.id === request.organizationNodeId)
+  const target = organizations.find((item) => item.id === targetId)
+  if (!source || !target) throw new Error('The organization was not found.')
+  if (target.status !== 'active') throw new Error('The destination organization is disabled.')
+  const selectedIds = new Set(request.employeeIds)
+  if (moveEmployees && selectedIds.size !== request.employeeIds?.length) {
+    throw new Error('Each employee can only be selected once.')
+  }
+  const subtree = collectDescendants(organizations, source.id)
+  if (moveEmployees ? source.id === target.id : !source.parentId || source.parentId === target.id || subtree.has(target.id)) {
+    throw new Error('Choose a different parent outside this organization subtree.')
+  }
+  const employees = users.filter((item) => moveEmployees ? selectedIds.has(item.id) : subtree.has(item.organizationId ?? ''))
+  if (moveEmployees && (employees.length !== selectedIds.size || employees.some((item) => item.organizationId !== source.id))) {
+    throw new Error('The selected employees no longer belong to the source organization.')
+  }
+  const employeeIds = new Set(employees.map((item) => item.id))
+  const sessions = devices.filter((device) => employeeIds.has(device.employeeId ?? '') && device.status === 'active')
+  const organizationNames = new Set(organizations.filter((item) => subtree.has(item.id)).map((item) => item.name))
+  const resourceCount = moveEmployees ? 0 : resources.filter((resource) => organizationNames.has(resource.organization)).length
+  const snapshot = JSON.stringify({
+    source: [source.name, source.parentId, source.status], target: [target.name, target.parentId, target.status],
+    employees: employees.map((item) => [item.id, item.organizationId, item.status]),
+    sessions: sessions.map((item) => item.id), resourceCount,
+    subtree: organizations.filter((item) => subtree.has(item.id))
+      .map((item) => [item.id, item.parentId, item.name, item.status, item.sortOrder]),
+  })
+  return { source, target, moveEmployees, employees, sessions, snapshot, resourceCount, affectedOrganizations: moveEmployees ? 2 : subtree.size }
+}
+
+function previewMigration(request: Schema['OrganizationMigrationPreviewRequest']) {
+  const plan = migrationPlan(request)
+  const { source, target, moveEmployees, employees, sessions, snapshot, resourceCount, affectedOrganizations } = plan
+  const previewId = crypto.randomUUID()
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString()
+  const preview: MigrationPreview = {
+    previewId, confirmationToken: crypto.randomUUID(), expiresAt, requiresConfirmation: true,
+    sourceOrganizationName: source.name, targetOrganizationName: target.name,
+    affectedOrganizationCount: affectedOrganizations, affectedEmployeeCount: employees.length,
+    affectedResourceCount: resourceCount, affectedSessionCount: sessions.length,
+    changes: moveEmployees ? employees.map((user) => ({
+      entityType: 'User', entityId: user.id, fromOrgNodeId: source.id, toOrgNodeId: target.id, description: 'Change direct organization',
+    })) : [{
+      entityType: 'Organization', entityId: source.id, fromOrgNodeId: source.parentId ?? null,
+      toOrgNodeId: target.id, description: 'Change parent organization',
+    }],
+  }
+  pendingMigrations.set(previewId, { request: structuredClone(request), preview, snapshot })
+  return preview
+}
+
+function adjustMembershipTotals(from: string | undefined, to: string | undefined, count = 1) {
+  const byId = new Map(organizations.map((item) => [item.id, item]))
+  for (const [id, delta] of [[from, -count], [to, count]] as const) {
+    let current = id ? byId.get(id) : undefined
+    while (current) {
+      byId.set(current.id, {
+        ...current,
+        members: current.members + (current.id === id ? delta : 0),
+        descendantMembers: current.descendantMembers + delta,
+      })
+      current = current.parentId ? byId.get(current.parentId) : undefined
+    }
+  }
+  organizations = organizations.map((item) => byId.get(item.id) ?? item)
+}
+
+function executeMigration({ previewId, confirmationToken }: Schema['ExecuteOrganizationMigrationRequest']) {
+  const pending = pendingMigrations.get(previewId)
+  if (!pending || pending.preview.confirmationToken !== confirmationToken || Date.parse(pending.preview.expiresAt) <= Date.now()) {
+    throw new Error('The migration preview is invalid or expired. Review the migration again.')
+  }
+  pendingMigrations.delete(previewId)
+  const { source, target, moveEmployees, employees, sessions, snapshot, affectedOrganizations } = migrationPlan(pending.request)
+  if (snapshot !== pending.snapshot) throw new Error('The migration impact has changed. Review the migration again.')
+  if (moveEmployees) {
+    users = users.map((user) => user.organizationId === source.id && pending.request.employeeIds?.includes(user.id)
+      ? { ...user, organizationId: target.id, organization: target.name } : user)
+    adjustMembershipTotals(source.id, target.id, employees.length)
+  } else {
+    organizations = organizations.map((item) => item.id === source.id ? {
+      ...item, parentId: target.id, sortOrder: Number(pending.request.sortOrder ?? item.sortOrder),
+    } : item)
+    adjustMembershipTotals(source.parentId, target.id, employees.length)
+  }
+  for (const session of sessions) session.status = 'revoked'
+  return {
+    migrationId: crypto.randomUUID(), executedAt: new Date().toISOString(),
+    affectedOrganizationCount: affectedOrganizations, affectedEmployeeCount: employees.length,
+  }
+}
+
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
@@ -2088,6 +2204,12 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     }
     return { id, version, status: 'published' } as T
   }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/organizations/migration/preview') {
+    return previewMigration(JSON.parse(String(init.body ?? '{}'))) as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/admin/organizations/migration/execute') {
+    return executeMigration(JSON.parse(String(init.body ?? '{}'))) as T
+  }
   if (method === 'POST' && url.pathname === '/api/v1/admin/organizations') {
     const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreateOrganizationNodeRequest']
     const name = request.name?.trim() ?? ''
@@ -2135,6 +2257,11 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       status: String(request.status).toLowerCase() === 'disabled' ? 'disabled' : 'active',
     }
     organizations = organizations.map((item) => (item.id === id ? updated : item))
+    if (current.name !== updated.name) {
+      users = users.map((user) => user.organizationId === id ? { ...user, organization: updated.name } : user)
+      resources = resources.map((resource) => resource.organization === current.name
+        ? { ...resource, organization: updated.name } : resource)
+    }
     return updated as T
   }
   if (method === 'POST' && /^\/api\/v1\/admin\/organizations\/[^/]+\/move$/.test(url.pathname)) {
@@ -2142,23 +2269,11 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['MoveOrganizationNodeRequest']
     const current = organizations.find((item) => item.id === id)
     if (!current) throw new Error('The organization was not found.')
-    if (request.parentId && !organizations.some((item) => item.id === request.parentId)) {
-      throw new Error('The parent organization was not found.')
-    }
-    const descendants = new Set<string>()
-    const queue = [id]
-    while (queue.length) {
-      const next = queue.shift()
-      if (!next || descendants.has(next)) continue
-      descendants.add(next)
-      organizations.filter((item) => item.parentId === next).forEach((child) => queue.push(child.id))
-    }
-    if (request.parentId && descendants.has(request.parentId)) {
-      throw new Error('The move would create an organization cycle.')
+    if ((request.parentId ?? undefined) !== current.parentId) {
+      throw new Error('Use a migration preview to change the parent organization.')
     }
     const updated: OrganizationView = {
       ...current,
-      parentId: request.parentId ?? undefined,
       sortOrder: Math.max(0, Number(request.sortOrder ?? 0)),
     }
     organizations = organizations.map((item) => (item.id === id ? updated : item))
@@ -2201,9 +2316,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       lastLogin: '—',
     }
     users = [...users, user]
-    organizations = organizations.map((item) =>
-      item.id === organization.id ? { ...item, members: item.members + 1 } : item,
-    )
+    adjustMembershipTotals(undefined, organization.id)
     return user as T
   }
   if (method === 'PUT' && /^\/api\/v1\/admin\/users\/[^/]+$/.test(url.pathname)) {
@@ -2211,6 +2324,9 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['UpdateUserRequest']
     const current = users.find((item) => item.id === id)
     if (!current) throw new Error('The user was not found.')
+    if (current.organizationId !== request.orgNodeId) {
+      throw new Error('Use a migration preview to transfer the user.')
+    }
     const displayName = request.displayName?.trim() ?? ''
     if (displayName.length < 2) throw new Error('A display name is required.')
     const organization = organizations.find((item) => item.id === request.orgNodeId)
@@ -2231,13 +2347,6 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       status: status === 'pending' ? 'invited' : status === 'active' ? 'active' : 'disabled',
     }
     users = users.map((item) => (item.id === id ? updated : item))
-    if (current.organizationId !== organization.id) {
-      organizations = organizations.map((item) => {
-        if (item.id === current.organizationId) return { ...item, members: Math.max(0, item.members - 1) }
-        if (item.id === organization.id) return { ...item, members: item.members + 1 }
-        return item
-      })
-    }
     return updated as T
   }
   if (method === 'POST' && /^\/api\/v1\/admin\/users\/[^/]+\/status$/.test(url.pathname)) {
@@ -2255,11 +2364,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     const current = users.find((item) => item.id === id)
     if (!current) throw new Error('The user was not found.')
     users = users.filter((item) => item.id !== id)
-    if (current.organizationId) {
-      organizations = organizations.map((item) =>
-        item.id === current.organizationId ? { ...item, members: Math.max(0, item.members - 1) } : item,
-      )
-    }
+    adjustMembershipTotals(current.organizationId, undefined)
     return { id, deleted: true } as T
   }
   if (method !== 'GET' && method !== 'HEAD') {
@@ -2747,7 +2852,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       }
       break
     case '/api/v1/me/devices':
-      payload = { items: devices.filter((device) => device.employee === employeeOverview.name) }
+      payload = { items: devices.filter((device) => device.employeeId === 'u-1') }
       break
     case '/api/v1/me/api-keys':
       payload = { items: apiKeys, page: 1, pageSize: 50, totalCount: apiKeys.length }

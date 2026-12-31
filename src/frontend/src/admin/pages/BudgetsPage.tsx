@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for the responsive dialog system (2026-12-23).
+// Modified to reuse the complete organization directory after migrations (2026-12-31).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -31,7 +32,7 @@ import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { budgetSchema, type BudgetFormValues } from '../../shared/forms/schemas'
 import { budgetRequest } from '../../shared/api/payloads'
-import type { OrganizationView } from '../../shared/api/view-models'
+import { useOrganizations } from '../use-organizations'
 import { currency, percent } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import type { BudgetView, QueryPage } from '../../shared/api/view-models'
@@ -45,10 +46,7 @@ export function BudgetsPage() {
     queryKeys.admin('budgets'),
     '/api/v1/admin/costs/budgets',
   )
-  const organizations = useApiQuery<QueryPage<OrganizationView>>(
-    queryKeys.admin('organizations'),
-    '/api/v1/admin/organizations',
-  )
+  const organizations = useOrganizations()
   const mutation = useApiMutation<ReturnType<typeof budgetRequest>>({
     path: '/api/v1/admin/costs/budgets',
     method: 'POST',

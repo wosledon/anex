@@ -16,6 +16,7 @@
 // Modified to cover named personal routes, legacy offers and supplier policy readiness (2026-12-31).
 // Modified to separate supplier summaries from complete editable configurations (2026-12-31).
 // Modified to cover legacy offer repair and paginated route dependency checks (2026-12-31).
+// Modified to check complete administrator directories and independent sync history (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -65,6 +66,7 @@ const request = async <T>(path: string): Promise<T> => {
           healthy: true,
         },
       ],
+      totalCount: 1,
     } as T
   if (pathname === '/api/v1/admin/models') return { items: [] } as T
   if (pathname === '/api/v1/admin/models/model-1')
@@ -97,6 +99,7 @@ const request = async <T>(path: string): Promise<T> => {
           descendantMemberCount: 10,
         },
       ],
+      totalCount: 1,
     } as T
   if (pathname === '/api/v1/admin/users')
     return {
@@ -111,8 +114,9 @@ const request = async <T>(path: string): Promise<T> => {
           status: 'active',
         },
       ],
+      totalCount: 1,
     } as T
-  return { items: [] } as T
+  return { items: [], totalCount: 0 } as T
 }
 
 describe('live API adapters', () => {
@@ -250,6 +254,34 @@ describe('live API adapters', () => {
       availableModels: ['aurora-4.1'],
       resourceScopes: ['Engineering'],
     })
+  })
+
+  it('reads every directory page without depending on optional admin resources or sync history', async () => {
+    const paths: string[] = []
+    let repeatFirstPage = false
+    const directoryRequest = async <T>(path: string): Promise<T> => {
+      paths.push(path)
+      const isUser = path.startsWith('/api/v1/admin/users')
+      const second = path.includes('page=2') && !repeatFirstPage
+      const item = isUser
+        ? { id: second ? 'user-2' : 'user-1', displayName: 'Employee', roles: [], status: 'active', orgNodeId: 'org-2' }
+        : { id: second ? 'org-2' : 'org-1', name: 'Organization', parentId: null, status: 'active' }
+      return { items: [item], totalCount: 2 } as T
+    }
+    for (const resource of ['organizations', 'users']) {
+      repeatFirstPage = false
+      const result = await adaptLiveResponse<QueryPage<{ id: string }>>(
+        `/api/v1/admin/${resource}?pageSize=500`, undefined, directoryRequest,
+      )
+      expect(result.items).toHaveLength(2)
+      expect(result.total).toBe(2)
+      repeatFirstPage = true
+      await expect(adaptLiveResponse(`/api/v1/admin/${resource}?pageSize=500`, undefined, directoryRequest))
+        .rejects.toThrow('Incomplete catalog')
+    }
+    expect(paths).toEqual(['organizations', 'users'].flatMap((resource) => [1, 2, 1, 2].map((page) =>
+      `/api/v1/admin/${resource}?pageSize=${page === 1 ? 500 : 1}&page=${page}`,
+    )))
   })
 
   it('maps employee models without exposing supplier details', async () => {
@@ -676,8 +708,8 @@ describe('live API adapters', () => {
       )
       expect(result.items.map((item) => item.id)).toEqual(['first', 'next'])
       expect(result.total).toBe(2)
-      for (const payload of [{ items: [], totalCount: 1 }, { totalCount: 0 }, { items: [summary('next')], totalCount: 2 }]) {
-        await expect(adaptLiveResponse(`${path}?pageSize=500`, payload, pageRequest)).rejects.toThrow('Incomplete personal catalog')
+      for (const payload of [{ items: [], totalCount: 1 }, { totalCount: 0 }, { items: [summary('next')] }, { items: [summary('next')], totalCount: 2 }]) {
+        await expect(adaptLiveResponse(`${path}?pageSize=500`, payload, pageRequest)).rejects.toThrow('Incomplete catalog')
       }
     }
     expect(paths).toEqual(['routes', 'routes', 'suppliers', 'suppliers'].map((resource) =>

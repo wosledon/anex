@@ -12,10 +12,12 @@
 // Modified to protect unsaved organization edits and pending moves (2026-12-29).
 // Modified to hide editors beneath discard confirmations (2026-12-29).
 // Modified to align metric and member headings (2026-12-30).
+// Modified to preserve node selection and route parent changes through migration review (2026-12-31).
+
 import { useI18n } from '../../shared/i18n'
 
-import { useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { startTransition, useId, useMemo, useOptimistic, useRef, useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Box from '@mui/material/Box'
@@ -39,110 +41,47 @@ import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { organizationSchema, type OrganizationFormValues } from '../../shared/forms/schemas'
 import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
-import {
-  organizationMoveRequest,
-  organizationRequest,
-  organizationUpdateRequest,
-} from '../../shared/api/payloads'
+import { organizationRequest, organizationUpdateRequest } from '../../shared/api/payloads'
 import { currency, formatDate, number, percent } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
-import type { OrganizationDetailView, OrganizationView, QueryPage, UserView } from '../../shared/api/view-models'
+import { useDirectorySync, useOrganizationDirectory } from '../use-organizations'
+import { displayOrganizationCode, flattenTree, sortOrganizations } from '../../shared/organization-tree'
+import type { OrganizationDetailView, OrganizationView } from '../../shared/api/view-models'
 import type { components } from '../../shared/api-schema'
 
 type Schema = components['schemas']
-type OrganizationResponse = QueryPage<OrganizationView> & {
-  syncHistory?: {
-    id: string
-    startedAt: string
-    trigger: string
-    status: string
-    added: number
-    updated: number
-    conflicts: number
-  }[]
-}
 type OrganizationDialog = { kind: 'create'; parentId?: string } | { kind: 'edit'; organization: OrganizationView }
-type FlatOrganization = { organization: OrganizationView; depth: number }
-
-function sortOrganizations(items: OrganizationView[]) {
-  return [...items].sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name))
-}
-
-function collectDescendants(items: OrganizationView[], rootId: string) {
-  const ids = new Set([rootId])
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const item of items) {
-      if (item.parentId && ids.has(item.parentId) && !ids.has(item.id)) {
-        ids.add(item.id)
-        changed = true
-      }
-    }
-  }
-  return ids
-}
-
-function flattenTree(items: OrganizationView[], excluded = new Set<string>()): FlatOrganization[] {
-  const ids = new Set(items.map((item) => item.id))
-  const childrenByParent = new Map<string, OrganizationView[]>()
-  for (const item of items) {
-    if (!item.parentId) continue
-    const siblings = childrenByParent.get(item.parentId) ?? []
-    siblings.push(item)
-    childrenByParent.set(item.parentId, siblings)
-  }
-  const roots = sortOrganizations(items.filter((item) => !item.parentId || !ids.has(item.parentId)))
-  const result: FlatOrganization[] = []
-  const visit = (organization: OrganizationView, depth: number) => {
-    if (excluded.has(organization.id)) return
-    result.push({ organization, depth })
-    for (const child of sortOrganizations(childrenByParent.get(organization.id) ?? [])) {
-      visit(child, depth + 1)
-    }
-  }
-  roots.forEach((root) => visit(root, 0))
-  return result
-}
 
 export function OrganizationsPage() {
   const { t } = useI18n()
   const { showSnackbar } = useSnackbar()
+  const formId = useId()
+  const submitting = useRef(false)
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
   const [treeSearch, setTreeSearch] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [dialog, setDialog] = useState<OrganizationDialog | null>(null)
-  const [moveTarget, setMoveTarget] = useState<OrganizationView | null>(null)
-  const [moveParentId, setMoveParentId] = useState('')
-  const [moveSortOrder, setMoveSortOrder] = useState(0)
   const [deleteTarget, setDeleteTarget] = useState<OrganizationView | null>(null)
 
-  const { data, isLoading, isError, refetch } = useApiQuery<OrganizationResponse>(
-    queryKeys.admin('organizations'),
-    '/api/v1/admin/organizations',
-  )
-  const usersQuery = useApiQuery<QueryPage<UserView>>(queryKeys.admin('users'), '/api/v1/admin/users')
+  const { organizationsQuery, usersQuery, organizations, users } = useOrganizationDirectory()
+  const syncQuery = useDirectorySync()
+  const { data, isLoading, isError, refetch } = organizationsQuery
 
   const createMutation = useApiMutation<Schema['CreateOrganizationNodeRequest'], OrganizationView>({
     path: '/api/v1/admin/organizations',
     method: 'POST',
-    invalidate: [queryKeys.admin('organizations'), queryKeys.admin('users')],
+    invalidate: [queryKeys.adminResource('organizations'), queryKeys.adminResource('users')],
   })
   const updateMutation = useApiMutation<Schema['UpdateOrganizationNodeRequest'] & { id: string }>({
     path: ({ id }) => `/api/v1/admin/organizations/${id}`,
     method: 'PUT',
-    invalidate: [queryKeys.admin('organizations')],
-  })
-  const moveMutation = useApiMutation<Schema['MoveOrganizationNodeRequest'] & { id: string }>({
-    path: ({ id }) => `/api/v1/admin/organizations/${id}/move`,
-    method: 'POST',
-    invalidate: [queryKeys.admin('organizations')],
+    invalidate: [queryKeys.adminResource('organizations'), queryKeys.adminResource('users')],
   })
   const deleteMutation = useApiMutation<{ id: string }>({
     path: ({ id }) => `/api/v1/admin/organizations/${id}`,
     method: 'DELETE',
-    invalidate: [queryKeys.admin('organizations'), queryKeys.admin('users')],
+    invalidate: [queryKeys.adminResource('organizations'), queryKeys.adminResource('users')],
   })
 
   const organizationForm = useForm<OrganizationFormValues>({
@@ -159,12 +98,17 @@ export function OrganizationsPage() {
   const saving = createMutation.isPending || updateMutation.isPending
   const closeGuard = useDiscardChanges(organizationForm.formState.isDirty, () => setDialog(null))
 
-  const organizations = useMemo(() => data?.items ?? [], [data])
-  const users = usersQuery.data?.items ?? []
-  const selected =
-    organizations.find((organization) => organization.id === selectedId) ??
-    organizations.find((organization) => !organization.parentId) ??
-    organizations[0]
+  const [selectedId, setSelectedId] = useOptimistic(searchParams.get('organization'))
+  const selected = organizations.find((organization) => organization.id === selectedId)
+    ?? organizations.find((organization) => !organization.parentId) ?? organizations[0]
+  const selectOrganization = (id: string) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('organization', id)
+    startTransition(() => {
+      setSelectedId(id)
+      setSearchParams(next, { replace: true })
+    })
+  }
   const childrenByParent = useMemo(() => {
     const map = new Map<string, OrganizationView[]>()
     for (const organization of organizations) {
@@ -196,13 +140,9 @@ export function OrganizationsPage() {
     return ids
   }, [organizations, treeSearch])
   const parentOptions = useMemo(() => flattenTree(organizations), [organizations])
-  const moveOptions = useMemo(() => {
-    if (!moveTarget) return []
-    return flattenTree(organizations, collectDescendants(organizations, moveTarget.id))
-  }, [moveTarget, organizations])
 
   const detailQuery = useApiQuery<OrganizationDetailView>(
-    [...queryKeys.admin('organizations'), 'detail', selected?.id ?? 'none'],
+    [...queryKeys.admin('organizations', 'directory'), 'detail', selected?.id ?? 'none'],
     selected ? `/api/v1/admin/organizations/${selected.id}` : '/api/v1/admin/organizations',
     { enabled: Boolean(selected) },
   )
@@ -220,9 +160,11 @@ export function OrganizationsPage() {
       ? t('The root organization cannot be deleted.')
       : selectedChildren.length > 0
         ? t('Move or delete child organization nodes first.')
-        : selectedMembers.length > 0
-          ? t('Move or delete organization members first.')
-          : null
+        : !usersQuery.isSuccess
+          ? t('Member information is unavailable. Verify the directory before deleting this organization.')
+          : selectedMembers.length > 0
+            ? t('Move or delete organization members first.')
+            : null
     : null
 
   const toggleCollapsed = (id: string) => {
@@ -253,7 +195,7 @@ export function OrganizationsPage() {
   const openEdit = (organization: OrganizationView) => {
     organizationForm.reset({
       name: organization.name,
-      code: organization.code ?? '',
+      code: displayOrganizationCode(organization.code) ?? '',
       parentId: organization.parentId ?? '',
       managerEmployeeId: organization.managerEmployeeId ?? '',
       sortOrder: organization.sortOrder,
@@ -262,29 +204,13 @@ export function OrganizationsPage() {
     setDialog({ kind: 'edit', organization })
   }
 
-  const closeMove = () => {
-    setMoveTarget(null)
-    setMoveParentId('')
-    setMoveSortOrder(0)
-  }
-  const moveCloseGuard = useDiscardChanges(
-    moveTarget !== null &&
-      (moveParentId !== (moveTarget.parentId ?? '') || moveSortOrder !== moveTarget.sortOrder),
-    closeMove,
-  )
-
-  const openMove = (organization: OrganizationView) => {
-    setMoveTarget(organization)
-    setMoveParentId(organization.parentId ?? '')
-    setMoveSortOrder(organization.sortOrder)
-  }
-
   const submitOrganization = async (values: OrganizationFormValues) => {
-    if (!dialog) return
+    if (!dialog || submitting.current) return
     if (dialog.kind === 'create' && !values.parentId) {
       organizationForm.setError('parentId', { message: 'Choose a parent node.' })
       return
     }
+    submitting.current = true
     try {
       if (dialog.kind === 'edit') {
         await updateMutation.mutateAsync({ id: dialog.organization.id, ...organizationUpdateRequest(values) })
@@ -299,24 +225,8 @@ export function OrganizationsPage() {
         error instanceof Error ? error.message : t('The organization could not be saved. Please try again.'),
         'error',
       )
-    }
-  }
-
-  const submitMove = async () => {
-    if (!moveTarget) return
-    if (!moveParentId) {
-      showSnackbar(t('Choose a parent node.'), 'error')
-      return
-    }
-    try {
-      await moveMutation.mutateAsync({
-        id: moveTarget.id,
-        ...organizationMoveRequest({ parentId: moveParentId, sortOrder: moveSortOrder }),
-      })
-      showSnackbar(t('Organization moved.'))
-      closeMove()
-    } catch (error) {
-      showSnackbar(error instanceof Error ? error.message : t('The organization could not be moved.'), 'error')
+    } finally {
+      submitting.current = false
     }
   }
 
@@ -363,7 +273,7 @@ export function OrganizationsPage() {
             aria-level={depth + 1}
             aria-selected={isSelected}
             selected={isSelected}
-            onClick={() => setSelectedId(organization.id)}
+            onClick={() => selectOrganization(organization.id)}
             sx={{
               flex: 1,
               minWidth: 0,
@@ -382,7 +292,8 @@ export function OrganizationsPage() {
                 {organization.status === 'disabled' ? <StatusChip label={t('disabled')} /> : null}
               </Stack>
               <Typography variant="caption" color="text.secondary" noWrap>
-                {[organization.code, t('{count} members', { count: number(organization.members) })]
+                {[displayOrganizationCode(organization.code),
+                  organization.members === 1 ? t('1 member') : t('{count} members', { count: number(organization.members) })]
                   .filter(Boolean)
                   .join(' · ')}
               </Typography>
@@ -419,6 +330,8 @@ export function OrganizationsPage() {
           </>
         }
       />
+      {usersQuery.isError ? <ErrorState onRetry={() => void usersQuery.refetch()} /> : null}
+      {detailQuery.isError ? <ErrorState onRetry={() => void detailQuery.refetch()} /> : null}
       {isLoading ? (
         <LoadingState />
       ) : isError || !data ? (
@@ -492,7 +405,7 @@ export function OrganizationsPage() {
               <Panel
                 title={selected.name}
                 description={[
-                  selected.code,
+                  displayOrganizationCode(selected.code),
                   parentOrganization
                     ? t('Child of {name}', { name: parentOrganization.name })
                     : t('Root organization'),
@@ -507,8 +420,9 @@ export function OrganizationsPage() {
                     </AppButton>
                     <AppButton
                       variant="outlined"
+                      component={Link}
+                      to={`/admin/migration?organization=${encodeURIComponent(selected.id)}`}
                       disabled={!selected.parentId}
-                      onClick={() => openMove(selected)}
                     >
                       {t('Move')}
                     </AppButton>
@@ -587,8 +501,9 @@ export function OrganizationsPage() {
                   }}
                 >
                   {[
-                    [t('Organization code'), selected.code || '—'],
-                    [t('Manager'), manager?.name ?? t('No manager')],
+                    [t('Organization code'), displayOrganizationCode(selected.code) || '—'],
+                    [t('Manager'), selected.managerEmployeeId && !usersQuery.isSuccess
+                      ? '—' : manager?.name ?? (selected.managerEmployeeId || t('No manager'))],
                     [t('Parent node'), parentOrganization?.name ?? t('Root organization')],
                     [t('Status'), t(selected.status)],
                   ].map(([label, value]) => (
@@ -699,7 +614,8 @@ export function OrganizationsPage() {
               )}
               bodySx={{ px: 0, py: 0 }}
             >
-              {(data.syncHistory ?? []).length === 0 ? (
+              {syncQuery.isLoading ? <LoadingState /> : syncQuery.isError ? <ErrorState onRetry={() => void syncQuery.refetch()} />
+                : (syncQuery.data?.syncHistory ?? []).length === 0 ? (
                 <Box sx={{ px: 2.5, py: 2 }}>
                   <Typography variant="body2" color="text.secondary">
                     {t('No directory sync runs yet.')}
@@ -707,7 +623,7 @@ export function OrganizationsPage() {
                 </Box>
               ) : (
                 <Stack divider={<Box sx={{ borderBottom: 1, borderColor: 'divider' }} />}>
-                  {(data.syncHistory ?? []).map((sync) => (
+                  {(syncQuery.data?.syncHistory ?? []).map((sync) => (
                     <Stack
                       key={sync.id}
                       direction={{ xs: 'column', sm: 'row' }}
@@ -757,14 +673,15 @@ export function OrganizationsPage() {
             <AppButton
               variant="contained"
               loading={saving}
-              onClick={organizationForm.handleSubmit(submitOrganization)}
+              type="submit"
+              form={formId}
             >
               {dialog?.kind === 'edit' ? t('Save changes') : t('Create organization')}
             </AppButton>
           </>
         }
       >
-        <Stack spacing={2.5}>
+        <Stack spacing={2.5} component="form" id={formId} onSubmit={(event) => void organizationForm.handleSubmit(submitOrganization)(event)}>
           <Box
             sx={{
               display: 'grid',
@@ -911,60 +828,6 @@ export function OrganizationsPage() {
         tone="error"
         onConfirm={closeGuard.discardChanges}
       />
-      <AppDialog
-        open={moveTarget !== null && !moveCloseGuard.discardOpen}
-        onClose={moveCloseGuard.requestClose}
-        dismissDisabled={moveMutation.isPending}
-        title={t('Move organization')}
-        description={
-          moveTarget
-            ? t('Choose a new parent for {name}. The subtree moves with this node.', { name: moveTarget.name })
-            : undefined
-        }
-        size="md"
-        actions={
-          <>
-            <AppButton color="inherit" onClick={moveCloseGuard.requestClose} disabled={moveMutation.isPending}>
-              {t('Cancel')}
-            </AppButton>
-            <AppButton variant="contained" loading={moveMutation.isPending} onClick={() => void submitMove()}>
-              {t('Move organization')}
-            </AppButton>
-          </>
-        }
-      >
-        <Stack spacing={2.5}>
-          <AppSelect
-            label={t('New parent node')}
-            value={moveParentId}
-            onChange={(event) => setMoveParentId(event.target.value)}
-            options={moveOptions.map(({ organization, depth }) => ({
-              value: organization.id,
-              label: `${'— '.repeat(depth)}${organization.name}`,
-            }))}
-            error={!moveParentId}
-            helperText={!moveParentId ? t('Choose a parent node.') : t('Descendants cannot become the new parent.')}
-          />
-          <AppTextField
-            label={t('Sort order')}
-            type="number"
-            value={moveSortOrder}
-            onChange={(event) => setMoveSortOrder(Math.max(0, Number(event.target.value) || 0))}
-            inputProps={{ min: 0, step: 1 }}
-            helperText={t('Lower values appear first among siblings.')}
-          />
-        </Stack>
-      </AppDialog>
-      <ConfirmDialog
-        open={moveCloseGuard.discardOpen}
-        onClose={moveCloseGuard.keepEditing}
-        title={t('Discard unsaved changes?')}
-        description={t('Your organization move changes will be lost. This cannot be undone.')}
-        cancelLabel={t('Keep editing')}
-        confirmLabel={t('Discard changes')}
-        tone="error"
-        onConfirm={moveCloseGuard.discardChanges}
-      />
       <ConfirmDialog
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
@@ -985,7 +848,11 @@ export function OrganizationsPage() {
           try {
             await deleteMutation.mutateAsync({ id: deleteTarget.id })
             showSnackbar(t('Organization deleted.'))
-            if (selectedId === deleteTarget.id) setSelectedId(null)
+            if (selected?.id === deleteTarget.id) {
+              const next = new URLSearchParams(searchParams)
+              next.delete('organization')
+              setSearchParams(next, { replace: true })
+            }
             setDeleteTarget(null)
           } catch (error) {
             showSnackbar(

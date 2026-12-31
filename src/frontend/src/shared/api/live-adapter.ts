@@ -17,6 +17,7 @@
 // Modified to separate personal route labels, catalog IDs, and supplier offers (2026-12-31).
 // Modified to load complete personal supplier configurations only on demand (2026-12-31).
 // Modified to allow legacy offer repair and check all pages of route dependencies (2026-12-31).
+// Modified to load complete organization and user directories independently of sync history (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -470,7 +471,7 @@ function mapUser(value: UserWire): UserView {
     name: value.displayName,
     email: value.email ?? '',
     organizationId: value.orgNodeId,
-    organization: references.organizations.get(value.orgNodeId) ?? l('My organization'),
+    organization: references.organizations.get(value.orgNodeId) ?? value.orgNodeId,
     roles,
     roleIds,
     role: roles.join(', ') || l('Employee'),
@@ -487,6 +488,7 @@ function mapUser(value: UserWire): UserView {
 function mapDevice(value: DeviceWire): DeviceView {
   return {
     id: value.device.id,
+    employeeId: value.device.employeeId,
     employee: name(references.users, value.device.employeeId),
     organization: name(references.organizations, value.session.orgNodeId),
     client: value.device.clientType,
@@ -757,25 +759,14 @@ function mapRouteGraph(payload: unknown, calls: CallWire[], _selectedRouteId?: s
 async function ensureReferences(request: RawRequest) {
   if (references.loaded) return
   if (!referencePromise) {
-    const fetchAllPages = async <T>(path: string) => {
-      const collected: T[] = []
-      for (let page = 1; page <= 25; page += 1) {
-        const response = await request<Page<T>>(`${path}?page=${page}&pageSize=500`)
-        const batch = items<T>(response)
-        collected.push(...batch)
-        const total = numeric(record(response).totalCount, collected.length)
-        if (batch.length === 0 || collected.length >= total) break
-      }
-      return collected
-    }
     referencePromise = Promise.all([
-      fetchAllPages<SupplierWire>('/api/v1/admin/suppliers'),
+      catalogItems<SupplierWire>('/api/v1/admin/suppliers', request),
       request<Page<ModelWire>>('/api/v1/admin/models?page=1&pageSize=500'),
-      request<Page<OrganizationWire>>('/api/v1/admin/organizations'),
-      request<Page<UserWire>>('/api/v1/admin/users'),
+      catalogItems<OrganizationWire>('/api/v1/admin/organizations', request),
+      catalogItems<UserWire>('/api/v1/admin/users', request),
     ])
       .then(([suppliers, models, organizations, users]) => {
-        suppliers.forEach((value) => {
+        suppliers.rows.forEach((value) => {
           references.suppliers.set(value.id, value.name)
           references.supplierHealth.set(value.id, value.healthy)
         })
@@ -787,14 +778,15 @@ async function ensureReferences(request: RawRequest) {
             references.modelCodes.set(value.id.toLowerCase(), value.upstreamModelId)
           }
         })
-        items<OrganizationWire>(organizations).forEach((value) => {
+        organizations.rows.forEach((value) => {
           references.organizations.set(value.id, value.name)
           references.organizations.set(value.id.toLowerCase(), value.name)
         })
-        items<UserWire>(users).forEach((value) => references.users.set(value.id, value.displayName))
+        users.rows.forEach((value) => references.users.set(value.id, value.displayName))
         references.loaded = true
       })
       .catch(() => undefined)
+      .finally(() => { referencePromise = null })
       .finally(() => {
         referencePromise = null
       })
@@ -1194,29 +1186,40 @@ function mapPersonalRoute(value: PersonalRouteWire, detail?: PersonalRouteDetail
   }
 }
 
-async function personalCatalogItems<T extends { id: string }>(path: string, payload: unknown, request: RawRequest) {
-  const rows = items<T>(payload)
-  const total = Number(record(payload).totalCount ?? rows.length)
-  if (!Array.isArray(record(payload).items) || !Number.isSafeInteger(total) || total < rows.length || rows.some((row) => !row.id)) {
-    throw new Error('Incomplete personal catalog response.')
-  }
-  if (total === rows.length) return { rows, total }
-  if (!rows.length) throw new Error('Incomplete personal catalog response.')
-  const byId = new Map(rows.map((row) => [row.id, row]))
+async function catalogItems<T extends { id: string }>(path: string, request: RawRequest, initial?: unknown) {
   const url = new URL(path, 'https://anex.internal')
-  url.searchParams.set('pageSize', String(rows.length))
-  for (let page = 2; byId.size < total; page++) {
-    url.searchParams.set('page', String(page))
-    const next = await request<Page<T>>(`${url.pathname}${url.search}`)
+  const page = Number(url.searchParams.get('page') ?? 1)
+  const paged = url.searchParams.has('pageSize')
+  url.searchParams.set('page', String(page))
+  url.searchParams.set('pageSize', url.searchParams.get('pageSize') ?? '500')
+  const payload = initial === undefined ? await request<Page<T>>(`${url.pathname}${url.search}`) : initial
+  const legacyCount = paged ? undefined : items<T>(payload).length
+  const total = Number(record(payload).totalCount ?? legacyCount)
+  if (!Array.isArray(record(payload).items) || !Number.isSafeInteger(total) || total < 0) {
+    throw new Error('Incomplete catalog response.')
+  }
+  const byId = new Map<string, T>()
+  const append = (response: unknown) => {
+    if (!Array.isArray(record(response).items)) throw new Error('Incomplete catalog response.')
     const previousSize = byId.size
-    for (const row of items<T>(next)) byId.set(row.id, row)
-    if (byId.size === previousSize) throw new Error('Incomplete personal catalog response.')
+    for (const row of items<T>(response)) {
+      if (!row.id || byId.has(row.id)) throw new Error('Incomplete catalog response.')
+      byId.set(row.id, row)
+    }
+    if (byId.size > total || (byId.size === previousSize && byId.size < total)) throw new Error('Incomplete catalog response.')
+  }
+  append(payload)
+  if (total === byId.size) return { rows: [...byId.values()], total }
+  url.searchParams.set('pageSize', String(byId.size))
+  for (let nextPage = page + 1; byId.size < total; nextPage++) {
+    url.searchParams.set('page', String(nextPage))
+    append(await request<Page<T>>(`${url.pathname}${url.search}`))
   }
   return { rows: [...byId.values()], total }
 }
 
 async function adaptPersonalRoutes(path: string, payload: unknown, request: RawRequest) {
-  const { rows: routes, total } = await personalCatalogItems<PersonalRouteWire>(path, payload, request)
+  const { rows: routes, total } = await catalogItems<PersonalRouteWire>(path, request, payload)
   const details = await Promise.all(
     routes.map((route) =>
       route.primaryModelName != null && (!route.backupSupplierId || route.backupModelName != null)
@@ -1534,41 +1537,11 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
         url.searchParams.get('routeId'),
       )
       break
-    case '/api/v1/admin/organizations':
-      await ensureReferences(request)
-      adapted = {
-        items: items<OrganizationWire>(payload).map(mapOrganization),
-        syncHistory: items<{
-          id: string
-          startedAt: string
-          triggerType: string
-          status: string
-          addedCount: number
-          updatedCount: number
-          conflictCount: number
-        }>(
-          await request<
-            Page<{
-              id: string
-              startedAt: string
-              triggerType: string
-              status: string
-              addedCount: number
-              updatedCount: number
-              conflictCount: number
-            }>
-          >('/api/v1/admin/organizations/sync-jobs'),
-        ).map((job) => ({
-          id: job.id,
-          startedAt: job.startedAt,
-          trigger: job.triggerType,
-          status: job.status,
-          added: job.addedCount,
-          updated: job.updatedCount,
-          conflicts: job.conflictCount,
-        })),
-      }
+    case '/api/v1/admin/organizations': {
+      const { rows, total } = await catalogItems<OrganizationWire>(path, request, payload)
+      adapted = { items: rows.map(mapOrganization), total }
       break
+    }
     case '/api/v1/admin/organizations/sync-jobs':
       adapted = {
         syncHistory: items<{
@@ -1590,10 +1563,11 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
         })),
       }
       break
-    case '/api/v1/admin/users':
-      await ensureReferences(request)
-      adapted = { items: items<UserWire>(payload).map(mapUser), total: numeric(record(payload).totalCount) }
+    case '/api/v1/admin/users': {
+      const { rows, total } = await catalogItems<UserWire>(path, request, payload)
+      adapted = { items: rows.map(mapUser), total }
       break
+    }
     case '/api/v1/admin/permissions': {
       await ensureReferences(request)
       const [modelsPage, workloadsPage] = await Promise.all([
@@ -1915,7 +1889,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       adapted = await adaptPersonalRoutes(path, payload, request)
       break
     case '/api/v1/me/suppliers': {
-      const { rows, total } = await personalCatalogItems<PersonalSupplierWire>(path, payload, request)
+      const { rows, total } = await catalogItems<PersonalSupplierWire>(path, request, payload)
       adapted = { items: rows.map((supplier) => mapPersonalSupplier(supplier)), total }
       break
     }
