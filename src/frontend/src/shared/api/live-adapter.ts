@@ -18,6 +18,7 @@
 // Modified to load complete personal supplier configurations only on demand (2026-12-31).
 // Modified to allow legacy offer repair and check all pages of route dependencies (2026-12-31).
 // Modified to load complete organization and user directories independently of sync history (2026-12-31).
+// Modified to page sessions by login ID and avoid claiming unreported MFA coverage (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -30,6 +31,7 @@ import type {
   CallView,
   ConfigReleaseView,
   CostRowView,
+  DeviceMetricsView,
   DeviceView,
   DiagnosticView,
   EmployeeModelView,
@@ -126,26 +128,7 @@ type UserWire = Omit<Pick<Schema['CreateUserRequest'], 'displayName' | 'email' |
   status: string
   lastLoginAt?: string | null
 }
-type DeviceWire = {
-  device: {
-    id: string
-    employeeId: string
-    name: string
-    clientType: string
-    operatingSystem?: string | null
-    status: string
-    isCurrent: boolean
-  }
-  session: {
-    id: string
-    orgNodeId: string
-    scope: string
-    expiresAt: string
-    lastActivityAt: string
-    status: string
-    isCurrent: boolean
-  }
-}
+type DeviceWire = Schema['DeviceSessionResponse']
 type ResourceWire = Omit<
   Pick<Schema['CreateResourceRequest'], 'name' | 'version' | 'ownerEmployeeId' | 'orgNodeId' | 'description'>,
   never
@@ -485,25 +468,44 @@ function mapUser(value: UserWire): UserView {
   }
 }
 
+function deviceName(device: DeviceWire['device']) {
+  const label = device.name?.trim()
+  if (label && !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(label)) {
+    return device.operatingSystem ? `${label} · ${device.operatingSystem}` : label
+  }
+  return ''
+}
+
 function mapDevice(value: DeviceWire): DeviceView {
+  const status = value.session.status.toLowerCase()
+  const deviceRevoked = ['revoked', 'blocked'].includes(value.device.status.toLowerCase())
   return {
-    id: value.device.id,
+    id: value.session.id,
+    deviceId: value.device.id,
     employeeId: value.device.employeeId,
     employee: name(references.users, value.device.employeeId),
     organization: name(references.organizations, value.session.orgNodeId),
-    client: value.device.clientType,
-    device: `${value.device.name} · ${value.device.operatingSystem ?? l('Unknown OS')}`,
-    location: l('Not reported'),
+    client: value.session.clientType ?? value.device.clientType,
+    device: deviceName(value.device),
+    location: '',
     scopes: value.session.scope.split(' ').filter(Boolean),
+    authenticationMethods: value.session.authenticationMethods ?? [],
+    issuedAt: value.session.issuedAt,
     expiresAt: value.session.expiresAt,
     lastActivity: value.session.lastActivityAt,
-    status:
-      value.session.status.toLowerCase() === 'active'
-        ? 'active'
-        : value.session.status.toLowerCase() === 'revoked'
-          ? 'revoked'
-          : 'expired',
+    status: status === 'expired' && !deviceRevoked ? 'expired' : status === 'active' && !deviceRevoked ? 'active' : 'revoked',
     current: value.session.isCurrent,
+  }
+}
+
+function mapDeviceMetrics(value: Schema['DeviceSecurityMetrics']): DeviceMetricsView {
+  const coverage = numeric(value.mfaCoverage, Number.NaN)
+  return {
+    renewals: numeric(value.automaticRefreshCount),
+    replays: numeric(value.replayDetectionCount),
+    revoked: numeric(value.forcedRevocationCount),
+    failedLogins: numeric(value.failedLoginCount),
+    mfaCoverage: coverage >= 0 && coverage <= 1 ? coverage : null,
   }
 }
 
@@ -787,9 +789,6 @@ async function ensureReferences(request: RawRequest) {
       })
       .catch(() => undefined)
       .finally(() => { referencePromise = null })
-      .finally(() => {
-        referencePromise = null
-      })
   }
   await referencePromise
 }
@@ -1186,7 +1185,8 @@ function mapPersonalRoute(value: PersonalRouteWire, detail?: PersonalRouteDetail
   }
 }
 
-async function catalogItems<T extends { id: string }>(path: string, request: RawRequest, initial?: unknown) {
+async function catalogItems<T extends object>(path: string, request: RawRequest, initial?: unknown,
+  identify: (row: T) => unknown = (row) => record(row).id) {
   const url = new URL(path, 'https://anex.internal')
   const page = Number(url.searchParams.get('page') ?? 1)
   const paged = url.searchParams.has('pageSize')
@@ -1203,8 +1203,9 @@ async function catalogItems<T extends { id: string }>(path: string, request: Raw
     if (!Array.isArray(record(response).items)) throw new Error('Incomplete catalog response.')
     const previousSize = byId.size
     for (const row of items<T>(response)) {
-      if (!row.id || byId.has(row.id)) throw new Error('Incomplete catalog response.')
-      byId.set(row.id, row)
+      const id = identify(row)
+      if (typeof id !== 'string' || !id.trim() || byId.has(id)) throw new Error('Incomplete catalog response.')
+      byId.set(id, row)
     }
     if (byId.size > total || (byId.size === previousSize && byId.size < total)) throw new Error('Incomplete catalog response.')
   }
@@ -1353,16 +1354,15 @@ async function adaptEmployeeOverview(payload: unknown, request: RawRequest): Pro
   ])
   const quotaItems = list<QuotaUsageWire>(root.quotaUsage)
   const calls = items<CallWire>(callsPage)
-  const current =
-    items<DeviceWire>(devicesPage).find((item) => item.session.isCurrent) ?? items<DeviceWire>(devicesPage)[0]
+  const current = items<DeviceWire>(devicesPage).find((item) => item.session.isCurrent)
   const budget = items<BudgetWire>(budgetPage)[0]
   return {
     name: text(user.displayName, text(user.name, l('Employee'))),
     organization: text(user.orgNodeId, l('Anex')),
     session: {
-      client: current?.device.clientType ?? l('Web'),
-      device: current?.device.name ?? l('Current device'),
-      status: l('Active · refreshes automatically'),
+      client: current?.session.clientType ?? '',
+      device: current ? deviceName(current.device) : '',
+      status: current ? 'Active · refreshes automatically' : 'Not reported',
     },
     workspace: {
       name: workspace.workspace_name ?? l('No workspace reported'),
@@ -1627,13 +1627,15 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       }
       break
     }
-    case '/api/v1/admin/devices':
-      await ensureReferences(request)
-      adapted = {
-        items: items<DeviceWire>(payload).map(mapDevice),
-        metrics: await request('/api/v1/admin/devices/metrics'),
-      }
+    case '/api/v1/admin/devices': {
+      const [, devices, metrics] = await Promise.all([
+        ensureReferences(request),
+        catalogItems(path, request, payload, (row: DeviceWire) => row.session?.id),
+        request<Schema['DeviceSecurityMetrics']>('/api/v1/admin/devices/metrics').then(mapDeviceMetrics).catch(() => null),
+      ])
+      adapted = { items: devices.rows.map(mapDevice), total: devices.total, metrics }
       break
+    }
     case '/api/v1/admin/workloads':
       await ensureReferences(request)
       adapted = {
@@ -1925,9 +1927,11 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
     case '/api/v1/me/quotas':
       adapted = await adaptEmployeeQuotas(payload, request)
       break
-    case '/api/v1/me/devices':
-      adapted = { items: items<DeviceWire>(payload).map(mapDevice) }
+    case '/api/v1/me/devices': {
+      const devices = await catalogItems(path, request, payload, (row: DeviceWire) => row.session?.id)
+      adapted = { items: devices.rows.map(mapDevice), total: devices.total }
       break
+    }
     default:
       adapted = payload
   }

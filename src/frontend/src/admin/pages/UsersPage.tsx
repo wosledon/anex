@@ -12,6 +12,7 @@
 // Modified to protect unsaved user edits and pending saves (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
 // Modified to preserve organization filters and route employee transfers through review (2026-12-31).
+// Modified to retain selected organizations while directory results refresh (2026-12-31).
 
 import { useI18n } from '../../shared/i18n'
 
@@ -84,7 +85,7 @@ export function UsersPage() {
   const [statusTarget, setStatusTarget] = useState<UserView | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<UserView | null>(null)
 
-  const { usersQuery, organizationsQuery, users, organizations } = useOrganizationDirectory()
+  const { usersQuery, organizationsQuery, users, organizations, organizationNames } = useOrganizationDirectory()
   const { data, isLoading, isError, refetch } = usersQuery
   const permissionsQuery = useApiQuery<PermissionResponse>(
     queryKeys.admin('permissions'),
@@ -160,11 +161,13 @@ export function UsersPage() {
     ? [{ value: editOrganization.organizationId, label: editOrganization.organization }, ...organizationOptions]
     : organizationOptions
   const filterOrganizationOptions = useMemo(() => {
-    if (organizationOptions.length > 0) return organizationOptions
-    const fallback = new Map(users.filter((item) => item.organizationId)
+    if (organizationOptions.length && (!organization || organizationNames.has(organization))) return organizationOptions
+    const fallback = new Map(users.filter((item) => item.organizationId && !organizationNames.has(item.organizationId))
       .map((item) => [item.organizationId!, item.organization]))
-    return [...fallback].map(([value, label]) => ({ value, label }))
-  }, [organizationOptions, users])
+    if (organization && !organizationNames.has(organization)) fallback.set(organization, organization)
+    const missingOptions = Array.from(fallback, ([value, label]) => ({ value, label: <>{label}</> }))
+    return [...missingOptions, ...organizationOptions]
+  }, [organization, organizationNames, organizationOptions, users])
   const filterRoleOptions = useMemo(
     () =>
       [...new Set(users.flatMap((user) => (user.roles.length ? user.roles : [user.role])))].map((name) => ({
@@ -377,7 +380,7 @@ export function UsersPage() {
             {
               name: 'organization',
               label: t('Organization'),
-              value: filterOrganizationOptions.some((item) => item.value === organization) ? organization : '',
+              value: organization,
               onChange: setOrganizationFilter,
               options: filterOrganizationOptions,
             },

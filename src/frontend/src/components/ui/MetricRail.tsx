@@ -11,6 +11,7 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to keep currency metrics legible on narrow screens (2026-12-29).
 // Modified to allow compact placement of related metrics (2026-12-31).
+// Modified to wrap text values such as localized dates on narrow screens (2026-12-31).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -21,6 +22,7 @@ import { tokens } from '../../theme/tokens'
 export type Metric = {
   label: string
   value: ReactNode
+  valueKind?: 'metric' | 'text'
   detail?: ReactNode
   tone?: 'default' | 'positive' | 'warning' | 'critical'
 }
@@ -63,6 +65,7 @@ export function MetricRail({
               : metric.tone === 'critical'
                 ? 'error.main'
                 : undefined
+        const textValue = metric.valueKind === 'text'
         return (
           <Box
             key={metric.label}
@@ -103,17 +106,18 @@ export function MetricRail({
             </Typography>
             <Typography
               component="dd"
-              variant={dense ? 'h4' : 'h2'}
+              variant={textValue ? 'body1' : dense ? 'h4' : 'h2'}
               sx={{
                 m: 0,
                 mt: dense ? 0.5 : 1,
-                fontSize: dense ? 21 : { xs: 'clamp(20px, 6vw, 28px)', md: 34 },
-                lineHeight: 1.02,
+                fontSize: textValue ? undefined : dense ? 21 : { xs: 'clamp(20px, 6vw, 28px)', md: 34 },
+                lineHeight: textValue ? 1.4 : 1.02,
                 fontWeight: 500,
-                letterSpacing: '-0.04em',
+                letterSpacing: textValue ? 'normal' : '-0.04em',
                 color: toneColor ?? 'text.primary',
                 fontVariantNumeric: 'tabular-nums',
-                whiteSpace: 'nowrap',
+                whiteSpace: textValue ? 'normal' : 'nowrap',
+                overflowWrap: textValue ? 'anywhere' : undefined,
               }}
             >
               {metric.value}

@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to review actual employee and subtree changes with one-time server confirmation (2026-12-31).
+// Modified to keep unavailable destinations visible while directory results refresh (2026-12-31).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -136,6 +137,7 @@ function MigrationWorkspace({ initialEmployee, initialOrganization }: { initialE
   }, [moveEmployees, organizations, search, sourceId, users])
   const destinations = useMemo(() => flattenTree(organizations)
     .filter(({ organization }) => organization.status === 'active' && !excluded.has(organization.id)), [excluded, organizations])
+  const missingTarget = Boolean(targetId && !destinations.some(({ organization }) => organization.id === targetId))
   const loading = organizationsQuery.isLoading || (moveEmployees && usersQuery.isLoading)
   const failed = organizationsQuery.isError || (moveEmployees && usersQuery.isError)
   const sortInvalid = sortOrder !== '' && (!/^\d+$/.test(sortOrder) || Number(sortOrder) > 100000)
@@ -147,6 +149,7 @@ function MigrationWorkspace({ initialEmployee, initialOrganization }: { initialE
     : null
   const selection = JSON.stringify([moveEmployees, sourceId, request, sortOrder])
   const activeReview = review?.selection === selection ? review : null
+  if (review && !activeReview) setReview(null)
   const preview = useApiMutation<MigrationRequest, MigrationPreview>({
     path: '/api/v1/admin/organizations/migration/preview', method: 'POST',
   })
@@ -296,9 +299,14 @@ function MigrationWorkspace({ initialEmployee, initialOrganization }: { initialE
                       : moveEmployees && !sourceOptions.length ? t('No matching employees.') : undefined} />
                 <AppSelect label={moveEmployees ? t('Destination organization') : t('New parent organization')} value={targetId}
                   placeholder={t('Select a destination')} disabled={busy || !subject || !originId || !destinations.length}
-                  options={destinations.map(({ organization, depth }) => ({ value: organization.id, label: <>{'— '.repeat(depth)}{organization.name}</> }))}
+                  options={[
+                    ...(missingTarget ? [{ value: targetId, label: <>{organizationNames.get(targetId) ?? targetId}</>, disabled: true }] : []),
+                    ...destinations.map(({ organization, depth }) => ({ value: organization.id, label: <>{'— '.repeat(depth)}{organization.name}</> })),
+                  ]}
                   onChange={(event) => { setTargetId(event.target.value); resetFeedback() }}
-                  helperText={subject && !destinations.length ? t('No active destination organizations are available.') : undefined} />
+                  error={missingTarget}
+                  helperText={missingTarget ? t('The selected organization is no longer available. Choose another organization.')
+                    : subject && !destinations.length ? t('No active destination organizations are available.') : undefined} />
                 {!moveEmployees && branch ? (
                   <AppTextField label={t('Sort order')} type="number" value={sortOrder} disabled={busy}
                     placeholder={t('Keep current order')} inputProps={{ min: 0, step: 1, max: 100000 }}

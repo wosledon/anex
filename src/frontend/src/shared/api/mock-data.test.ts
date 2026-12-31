@@ -17,11 +17,12 @@
 // Modified to exercise supplier probe results, personal supplier changes and distinct organization IDs (2026-12-31).
 // Modified to verify case-only model ID changes preserve dependent routes (2026-12-31).
 // Modified to verify reviewed migrations, impact counts and membership invariants (2026-12-31).
+// Modified to verify owner-only session actions and multi-session devices (2026-12-31).
 
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '../api-schema'
 import { getMockResponse } from './mock-data'
-import type { OrganizationView, PersonalRouteView, PersonalSupplierView, QueryPage, UserView } from './view-models'
+import type { DeviceView, OrganizationView, PersonalRouteView, PersonalSupplierView, QueryPage, UserView } from './view-models'
 
 const paths = [
   '/api/v1/admin/overview',
@@ -210,6 +211,27 @@ describe('mock API fixture coverage', () => {
     expect(() => getMockResponse('/api/v1/admin/organizations/org-root', { method: 'DELETE' })).toThrow(/root/)
   })
 
+  it('revokes only matching employee sessions and keeps the current login on repeat sign-out', async () => {
+    vi.resetModules()
+    const { getMockResponse: request } = await import('./mock-data')
+    const sessions = () => request<QueryPage<DeviceView>>('/api/v1/me/devices').items
+    const revoke = (deviceId: string, sessionId: string) => request<{ revoked: boolean }>('/api/v1/me/devices/revoke', {
+      method: 'POST', body: JSON.stringify({ deviceId, sessionId }),
+    })
+    const signOutOthers = () => request<{ revokedSessionCount: number }>('/api/v1/me/devices/revoke-others', { method: 'POST' })
+    expect(sessions().map((row) => row.employeeId)).toEqual(['u-1', 'u-1', 'u-1', 'u-1'])
+    expect(() => revoke('device-1', 'dev-1')).toThrow(/current session/)
+    expect(revoke('device-1', 'dev-5').revoked).toBe(false)
+    expect(revoke('device-2', 'dev-2').revoked).toBe(false)
+    expect(revoke('device-5', 'dev-5')).toEqual({ revoked: true, sessionId: 'dev-5' })
+    expect(revoke('device-5', 'dev-5').revoked).toBe(false)
+    expect(sessions().find((row) => row.id === 'dev-7')?.status).toBe('active')
+    expect(signOutOthers().revokedSessionCount).toBe(1)
+    expect(signOutOthers().revokedSessionCount).toBe(0)
+    expect(sessions().filter((row) => row.status === 'active').map((row) => row.id)).toEqual(['dev-1'])
+    expect(request<QueryPage<DeviceView>>('/api/v1/admin/devices').items.find((row) => row.id === 'dev-2')?.status).toBe('active')
+  })
+
   it('applies an employee preview once, rejects invalid targets and preserves the organization hierarchy', () => {
     const base = '/api/v1/admin/organizations/migration'
     const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) })
@@ -225,7 +247,7 @@ describe('mock API fixture coverage', () => {
     expect(() => preview({ ...request, employeeIds: ['u-1', 'u-2'] })).toThrow(/no longer belong/)
     const confirmation = preview(request)
     expect(confirmation).toMatchObject({
-      affectedEmployeeCount: 1, affectedOrganizationCount: 2, affectedSessionCount: 1, affectedResourceCount: 0,
+      affectedEmployeeCount: 1, affectedOrganizationCount: 2, affectedSessionCount: 3, affectedResourceCount: 0,
       changes: [{ entityType: 'User', entityId: 'u-1', fromOrgNodeId: 'org-platform', toOrgNodeId: 'org-research' }],
     })
     expect(user()).toEqual(before.user)

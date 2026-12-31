@@ -9,11 +9,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to distinguish resource-wide invalidation from a concrete query scope (2026-12-31).
+// Modified to refresh session lists and overview after device changes (2026-12-31).
 
 export const queryKeys = {
   all: ['anex'] as const,
   admin: (resource: string, scope = 'all') => ['anex', 'admin', resource, scope] as const,
   adminResource: (resource: string) => ['anex', 'admin', resource] as const,
   employee: (resource: string, scope = 'self') => ['anex', 'employee', resource, scope] as const,
+  employeeResource: (resource: string) => ['anex', 'employee', resource] as const,
   session: ['anex', 'session'] as const,
 }
+
+export const sessionQueryKeys = [
+  queryKeys.session,
+  queryKeys.adminResource('devices'),
+  queryKeys.employeeResource('devices'),
+  queryKeys.employee('overview'),
+]

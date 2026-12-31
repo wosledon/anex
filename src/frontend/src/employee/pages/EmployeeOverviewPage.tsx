@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to localize fallback device labels without translating reported names (2026-12-31).
 
 import { Link } from 'react-router-dom'
 import { type ReactNode } from 'react'
@@ -33,6 +34,7 @@ import ArrowOutwardIcon from '@mui/icons-material/ArrowOutward'
 import TerminalOutlinedIcon from '@mui/icons-material/TerminalOutlined'
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined'
 import { useI18n } from '../../shared/i18n'
+import { deviceLabel, sessionClientLabel } from '../../shared/device-labels'
 
 function IconTile({ children }: { children: ReactNode }) {
   return (
@@ -150,10 +152,13 @@ export function EmployeeOverviewPage() {
               <IconTile>
                 <ShieldOutlinedIcon sx={{ fontSize: 20 }} />
               </IconTile>
-              <Box sx={{ minWidth: 0 }}><Typography variant="body2" fontWeight={500}>{data.session.client}</Typography><Typography variant="caption" color="text.secondary">{data.session.device}</Typography></Box>
-              <StatusChip label={t('active')} sx={{ ml: 'auto' }} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="body2" fontWeight={500}>{data.session.client ? t(sessionClientLabel(data.session.client)) : t('Not reported')}</Typography>
+                <Typography variant="caption" color="text.secondary">{data.session.client ? deviceLabel(data.session, t) : t('Not reported')}</Typography>
+              </Box>
+              <StatusChip label={data.session.client ? t('Active') : t('Not reported')} sx={{ ml: 'auto' }} />
             </Stack>
-            <Typography variant="body2" color="text.secondary">{data.session.status}</Typography>
+            <Typography variant="body2" color="text.secondary">{t(data.session.status)}</Typography>
             <AppButton component={Link} to="/employee/devices" size="small" variant="outlined" sx={{ mt: 2 }}>{t('Manage devices')}</AppButton>
           </Panel>
         </Grid>

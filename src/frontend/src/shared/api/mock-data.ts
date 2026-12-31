@@ -19,6 +19,7 @@
 // Modified to exercise personal supplier configuration, route dependencies and probes (2026-12-31).
 // Modified to match case-insensitive offer IDs and prevent rapid mock organization collisions (2026-12-31).
 // Modified to preview and apply distinct employee transfers and organization subtree moves (2026-12-31).
+// Modified to model individual sign-outs, other sessions and device-wide revocation (2026-12-31).
 
 import type { components } from '../api-schema'
 import { collectDescendants } from '../organization-tree'
@@ -802,59 +803,64 @@ let users: UserView[] = [
 
 const devices: DeviceView[] = [
   {
-    id: 'dev-1',
-    employeeId: 'u-1',
-    employee: 'Lin Wei',
-    organization: 'Platform Engineering',
-    client: 'Code CLI',
-    device: 'Windows 11 · WORK-24',
-    location: 'Shanghai, CN',
-    scopes: ['model:invoke', 'workspace:report', 'telemetry:write'],
-    expiresAt: iso(20, 21, 42),
-    lastActivity: iso(20, 13, 42),
-    status: 'active',
-    current: true,
+    id: 'dev-1', deviceId: 'device-1', employeeId: 'u-1', employee: 'Lin Wei',
+    organization: 'Platform Engineering', client: 'Code CLI', device: 'WORK-24 · Windows 11',
+    location: 'Shanghai, CN', scopes: ['model:invoke', 'workspace:report', 'telemetry:write'],
+    authenticationMethods: ['pwd', 'mfa'], issuedAt: iso(20, 13, 42), expiresAt: iso(20, 21, 42),
+    lastActivity: iso(20, 13, 42), status: 'active', current: true,
   },
   {
-    id: 'dev-2',
-    employeeId: 'u-2',
-    employee: 'Chen Yu',
-    organization: 'Data Intelligence',
-    client: 'Anex Desktop',
-    device: 'macOS 15 · MBP-CY',
-    location: 'Beijing, CN',
-    scopes: ['model:invoke', 'workspace:report', 'telemetry:write', 'tool:report'],
-    expiresAt: iso(20, 20, 18),
-    lastActivity: iso(20, 12, 18),
-    status: 'active',
+    id: 'dev-5', deviceId: 'device-5', employeeId: 'u-1', employee: 'Lin Wei',
+    organization: 'Platform Engineering', client: 'Anex Desktop', device: 'MBP-CY · macOS 15',
+    location: 'Shanghai, CN', scopes: ['model:invoke', 'workspace:report', 'telemetry:write'],
+    authenticationMethods: ['pwd', 'mfa'], issuedAt: iso(20, 12, 18), expiresAt: iso(20, 20, 18),
+    lastActivity: iso(20, 12, 18), status: 'active',
   },
   {
-    id: 'dev-3',
-    employeeId: 'u-3',
-    employee: 'Sofia Martins',
-    organization: 'Customer Operations',
-    client: 'IDE plugin',
-    device: 'Ubuntu 24.04 · OPS-17',
-    location: 'Singapore',
-    scopes: ['model:invoke', 'telemetry:write'],
-    expiresAt: iso(20, 19, 56),
-    lastActivity: iso(20, 11, 56),
-    status: 'active',
+    id: 'dev-6', deviceId: 'device-1', employeeId: 'u-1', employee: 'Lin Wei',
+    organization: 'Platform Engineering', client: 'Web', device: 'WORK-24 · Windows 11',
+    location: 'Shanghai, CN', scopes: ['model:invoke', 'workspace:report', 'telemetry:write'],
+    issuedAt: iso(19, 18, 12), expiresAt: iso(20, 2, 12), lastActivity: iso(20, 1, 12), status: 'expired',
   },
   {
-    id: 'dev-4',
-    employeeId: 'u-6',
-    employee: 'Arjun Patel',
-    organization: 'Customer Operations',
-    client: 'ZCode',
-    device: 'Windows 10 · OPS-09',
-    location: 'Bengaluru, IN',
-    scopes: ['model:invoke'],
-    expiresAt: iso(18, 23, 22),
-    lastActivity: iso(18, 16, 22),
-    status: 'revoked',
+    id: 'dev-7', deviceId: 'device-5', employeeId: 'u-1', employee: 'Lin Wei',
+    organization: 'Platform Engineering', client: 'Code CLI', device: 'MBP-CY · macOS 15',
+    location: 'Shanghai, CN', scopes: ['model:invoke', 'workspace:report', 'telemetry:write'],
+    authenticationMethods: ['pwd'], issuedAt: iso(20, 9, 15), expiresAt: iso(20, 17, 15),
+    lastActivity: iso(20, 11, 15), status: 'active',
+  },
+  {
+    id: 'dev-2', deviceId: 'device-2', employeeId: 'u-2', employee: 'Chen Yu',
+    organization: 'Data Intelligence', client: 'Anex Desktop', device: 'MBP-CY · macOS 15',
+    location: 'Beijing, CN', scopes: ['model:invoke', 'workspace:report', 'telemetry:write', 'tool:report'],
+    authenticationMethods: ['pwd', 'mfa'], issuedAt: iso(20, 12, 18), expiresAt: iso(20, 20, 18),
+    lastActivity: iso(20, 12, 18), status: 'active',
+  },
+  {
+    id: 'dev-3', deviceId: 'device-3', employeeId: 'u-3', employee: 'Sofia Martins',
+    organization: 'Customer Operations', client: 'IDE plugin', device: 'OPS-17 · Ubuntu 24.04',
+    location: 'Singapore', scopes: ['model:invoke', 'telemetry:write'],
+    authenticationMethods: ['pwd', 'mfa'], issuedAt: iso(20, 11, 56), expiresAt: iso(20, 19, 56),
+    lastActivity: iso(20, 11, 56), status: 'active',
+  },
+  {
+    id: 'dev-4', deviceId: 'device-4', employeeId: 'u-6', employee: 'Arjun Patel',
+    organization: 'Customer Operations', client: 'ZCode', device: 'OPS-09 · Windows 10',
+    location: 'Bengaluru, IN', scopes: ['model:invoke'], issuedAt: iso(18, 16, 22),
+    expiresAt: iso(18, 23, 22), lastActivity: iso(18, 16, 22), status: 'revoked',
   },
 ]
+
+function mockDeviceMetrics() {
+  const reporting = devices.filter((device) => device.status === 'active' && device.authenticationMethods?.length)
+  return {
+    renewals: 1842,
+    replays: 2,
+    revoked: 18 + devices.filter((device) => device.status === 'revoked').length,
+    failedLogins: 34,
+    mfaCoverage: reporting.length ? reporting.filter((device) => device.authenticationMethods?.includes('mfa')).length / reporting.length : null,
+  }
+}
 
 let apiKeys: ApiKeyView[] = [
   {
@@ -1636,6 +1642,33 @@ function executeMigration({ previewId, confirmationToken }: Schema['ExecuteOrgan
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
+  if (method === 'POST' && url.pathname === '/api/v1/me/devices/revoke-others') {
+    const others = devices.filter((row) => row.employeeId === 'u-1' && !row.current && row.status === 'active')
+    others.forEach((row) => { row.status = 'revoked' })
+    return { loggedOut: true, revokedSessionCount: others.length } as T
+  }
+  if (method === 'POST' && url.pathname === '/api/v1/me/devices/revoke') {
+    const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['RevokeDeviceRequest']
+    const owned = devices.filter((row) => row.employeeId === 'u-1' && row.deviceId === request.deviceId)
+    if (owned.some((row) => row.id === request.sessionId && row.current)) {
+      throw new Error('Use sign out to end the current session.')
+    }
+    if (!request.sessionId) {
+      const affected = owned.filter((row) => row.status === 'active')
+      if (!affected.length || owned.some((row) => row.current)) return { revoked: false, sessionId: null } as T
+      affected.forEach((row) => { row.status = 'revoked' })
+      return { revoked: true, sessionId: null } as T
+    }
+    const selected = owned.find((row) => row.id === request.sessionId && row.status === 'active')
+    if (selected) selected.status = 'revoked'
+    return { revoked: Boolean(selected), sessionId: request.sessionId } as T
+  }
+  const deviceRevoke = /^\/api\/v1\/admin\/devices\/([^/]+)\/revoke$/.exec(url.pathname)
+  if (method === 'POST' && deviceRevoke) {
+    const affected = devices.filter((row) => row.deviceId === deviceRevoke[1])
+    affected.forEach((row) => { if (row.status !== 'revoked') row.status = 'revoked' })
+    return { revoked: affected.length > 0, sessionId: affected.length === 1 ? affected[0].id : null } as T
+  }
   const supplierMatch = /^\/api\/v1\/me\/suppliers(?:\/([^/]+)(\/test)?)?$/.exec(url.pathname)
   if (supplierMatch && (method !== 'GET' || supplierMatch[1])) {
     const id = supplierMatch[1]
@@ -2545,10 +2578,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       }
       break
     case '/api/v1/admin/devices':
-      payload = {
-        items: devices,
-        metrics: { renewals: 1842, replays: 2, revoked: 18, failedLogins: 34, mfaCoverage: 98.6 },
-      }
+      payload = { items: devices.map((row) => ({ ...row })), total: devices.length, metrics: mockDeviceMetrics() }
       break
     case '/api/v1/admin/assets/insights':
       payload = {
@@ -2851,9 +2881,11 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
           })),
       }
       break
-    case '/api/v1/me/devices':
-      payload = { items: devices.filter((device) => device.employeeId === 'u-1') }
+    case '/api/v1/me/devices': {
+      const own = devices.filter((device) => device.employeeId === 'u-1')
+      payload = { items: own.map((row) => ({ ...row })), total: own.length }
       break
+    }
     case '/api/v1/me/api-keys':
       payload = { items: apiKeys, page: 1, pageSize: 50, totalCount: apiKeys.length }
       break

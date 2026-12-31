@@ -17,11 +17,14 @@
 // Modified to separate supplier summaries from complete editable configurations (2026-12-31).
 // Modified to cover legacy offer repair and paginated route dependency checks (2026-12-31).
 // Modified to check complete administrator directories and independent sync history (2026-12-31).
+// Modified to verify paginated device sessions and nullable MFA evidence (2026-12-31).
+// Modified to avoid inferring an active session from the first device in a page (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
 import type {
   CallView,
+  DeviceView,
   EmployeeModelView,
   EmployeeOverviewView,
   IdentityProviderView,
@@ -871,8 +874,38 @@ describe('live API adapters', () => {
         request,
       ),
     ).resolves.toMatchObject({
-      items: [{ employee: 'Lin Wei', organization: 'Engineering', client: 'web', current: true }],
+      items: [{ id: 'session-1', deviceId: 'device-1', employee: 'Lin Wei', organization: 'Engineering', client: 'web', current: true, authenticationMethods: [] }],
+      metrics: { mfaCoverage: null },
     })
+  })
+
+  it('pages by session ID, preserves repeated devices and keeps employee requests scoped', async () => {
+    const device = { id: 'device-1', name: 'Laptop', clientType: 'anexCli', status: 'active' }
+    const session = {
+      id: 'session-1', orgNodeId: 'org-1', scope: 'model:invoke', issuedAt: '2026-12-20T00:00:00Z',
+      expiresAt: '2026-12-20T08:00:00Z', lastActivityAt: '2026-12-20T01:00:00Z',
+      status: 'active', authenticationMethods: ['pwd'], isCurrent: false,
+    }
+    const paths: string[] = []
+    const employeeRequest = async <T>(path: string): Promise<T> => {
+      paths.push(path)
+      const items = new URL(path, 'https://anex.internal').searchParams.get('page') === '2'
+        ? [{ device, session: { ...session, id: 'session-2', status: 'expired', authenticationMethods: [] } }]
+        : [{ device, session }]
+      return { items, totalCount: 2 } as T
+    }
+    const result = await adaptLiveResponse<QueryPage<DeviceView>>('/api/v1/me/devices?pageSize=500', {
+      items: [{ device, session }], totalCount: 2,
+    }, employeeRequest)
+    expect(paths).toEqual(['/api/v1/me/devices?pageSize=1&page=2'])
+    expect(result.items).toMatchObject([
+      { id: 'session-1', deviceId: 'device-1', status: 'active', authenticationMethods: ['pwd'] },
+      { id: 'session-2', deviceId: 'device-1', status: 'expired', authenticationMethods: [] },
+    ])
+    const repeatedPage = async <T>() => ({ items: [{ device, session }], totalCount: 2 } as T)
+    await expect(adaptLiveResponse('/api/v1/me/devices?pageSize=500', {
+      items: [{ device, session }], totalCount: 2,
+    }, repeatedPage)).rejects.toThrow(/incomplete catalog/i)
   })
 
   it('maps costs, budgets, quotas and rate limits', async () => {
@@ -1266,6 +1299,7 @@ describe('live API adapters', () => {
       budgetRemaining: 75,
       availableModels: 1,
     })
+    expect(result.session).toEqual({ client: '', device: '', status: 'Not reported' })
     expect(result).not.toHaveProperty('companyRoutes')
     expect(result).not.toHaveProperty('upstreamSuppliers')
   })

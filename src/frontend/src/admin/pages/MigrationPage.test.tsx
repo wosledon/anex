@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to cover stale migration previews, expiry and failure recovery (2026-12-31).
+// Modified to check destination removal and restoration during directory refresh (2026-12-31).
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -19,6 +20,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SnackbarProvider } from '../../components/ui/SnackbarProvider'
 import { ApiError, apiRequest } from '../../shared/api/client'
 import { getMockResponse } from '../../shared/api/mock-data'
+import { queryKeys } from '../../shared/api/queryKeys'
 import type { components } from '../../shared/api-schema'
 import { MigrationPage } from './MigrationPage'
 
@@ -122,6 +124,34 @@ it('disables confirmation when the preview expires while the dialog is open', as
   act(() => { vi.advanceTimersByTime(60_001) })
   expect(confirm()).toBeDisabled()
   expect(screen.getByText(/This preview has expired/)).toBeVisible()
+  expect(executions()).toHaveLength(0)
+})
+
+it('discards the review if the destination disappears and does not reopen it on refresh', async () => {
+  let missing = false
+  vi.mocked(apiRequest).mockImplementation(async (path, init) => {
+    if (path === `${base}/preview`) return employeePreview() as never
+    const result = getMockResponse<Record<string, unknown>>(path, init)
+    if (missing && path.startsWith('/api/v1/admin/organizations?')) {
+      const items = (result.items as { id: string }[]).filter((item) => item.id !== 'org-research')
+      return { ...result, items, total: items.length, totalCount: items.length } as never
+    }
+    return result as never
+  })
+  const client = renderMigration()
+  await choose('Destination organization', '— Applied Research')
+  submit()
+  await waitFor(() => expect(confirm()).toBeEnabled())
+  const refresh = () => act(async () => { await client.invalidateQueries({ queryKey: queryKeys.adminResource('organizations') }) })
+  missing = true
+  await refresh()
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(await screen.findByText(/selected organization is no longer available/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Review migration' })).toBeDisabled()
+  missing = false
+  await refresh()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Review migration' })).toBeEnabled())
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(executions()).toHaveLength(0)
 })
 
