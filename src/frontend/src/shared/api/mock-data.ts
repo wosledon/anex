@@ -16,6 +16,7 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to support admin-managed identity providers in mock mode (2026-12-25).
 // Modified to give personal routes stable catalog and supplier references (2026-12-31).
+// Modified to exercise personal supplier configuration, route dependencies and probes (2026-12-31).
 
 import type { components } from '../api-schema'
 import type {
@@ -586,9 +587,15 @@ const personalSuppliers: PersonalSupplierView[] = [
     kind: 'personal',
     protocol: 'openai-responses',
     endpoint: 'https://llm.home.internal/v1',
+    authenticationMethod: 'bearerToken',
+    region: 'home',
     credentialStatus: 'configured',
     health: 'healthy',
     models: ['qwen-coder-32b', 'deepseek-r1'],
+    modelPricing: [
+      { modelId: 'qwen-coder-32b', inputPrice: 0.3, outputPrice: 1.1, cachedInputPrice: 0.15, currency: 'USD' },
+      { modelId: 'deepseek-r1', inputPrice: 0.5, outputPrice: 2.1, cachedInputPrice: null, currency: 'USD' },
+    ],
     status: 'active',
     dataPolicyAccepted: true,
   },
@@ -598,9 +605,12 @@ const personalSuppliers: PersonalSupplierView[] = [
     kind: 'personal',
     protocol: 'anthropic',
     endpoint: 'https://research.internal/anthropic',
+    authenticationMethod: 'apiKeyHeader',
+    region: 'personal',
     credentialStatus: 'not-configured',
     health: 'degraded',
     models: ['reasoner-mini'],
+    modelPricing: [],
     status: 'stopped',
     dataPolicyAccepted: false,
   },
@@ -1502,9 +1512,86 @@ const mockRouteStrategy = (value?: string | null) => {
   return 'priority'
 }
 
+const mockSupplierProtocols = {
+  openAiChatCompletions: 'openai', openAiResponses: 'openai-responses', anthropicMessages: 'anthropic',
+} as const
+
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
+  const supplierMatch = /^\/api\/v1\/me\/suppliers(?:\/([^/]+)(\/test)?)?$/.exec(url.pathname)
+  if (supplierMatch && (method !== 'GET' || supplierMatch[1])) {
+    const id = supplierMatch[1]
+    const index = personalSuppliers.findIndex((supplier) => supplier.id === id)
+    const current = personalSuppliers[index]
+    if (id && !current) throw new Error('This personal supplier no longer exists.')
+    if (current?.kind === 'enterprise-default') throw new Error('The enterprise default supplier is managed by your company.')
+    if (supplierMatch[2] && method === 'POST' && current) {
+      const healthy = current.credentialStatus === 'configured' && !new URL(current.endpoint ?? 'https://unreachable.invalid').hostname.endsWith('.invalid')
+      current.health = healthy ? 'healthy' : 'unhealthy'
+      return {
+        supplierId: current.id, healthy, checkedAt: new Date().toISOString(), latencyMilliseconds: healthy ? 42 : null,
+        errorRate: healthy ? 0 : 1, message: healthy ? 'Connection succeeded.' : 'The supplier is unreachable.',
+      } as T
+    }
+    if (method === 'GET' && current) return structuredClone(current) as T
+    const affectedRoutes = current ? personalRoutes.filter((route) =>
+      route.primarySupplierId === current.id || route.backupSupplierId === current.id,
+    ) : []
+    if (method === 'DELETE' && current) {
+      if (affectedRoutes.length) throw new Error('Remove this supplier from personal routes before deleting it.')
+      personalSuppliers.splice(index, 1)
+      return { id: current.id, deleted: true } as T
+    }
+    if ((method === 'POST' || method === 'PUT') && !supplierMatch[2]) {
+      const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreatePersonalSupplierRequest'] |
+        components['schemas']['UpdatePersonalSupplierRequest']
+      const modelIds = request.models.map((model) => model.modelId.trim())
+      if (!request.dataPolicyAccepted || !modelIds.length || modelIds.includes('') || new Set(modelIds.map((id) => id.toLowerCase())).size !== modelIds.length ||
+          request.models.some(({ price }) => price && ((price.inputPerMillionTokens == null) !== (price.outputPerMillionTokens == null)))) {
+        throw new Error('Confirm the data policy and provide distinct model IDs.')
+      }
+      const protocol = 'protocol' in request ? mockSupplierProtocols[request.protocol as keyof typeof mockSupplierProtocols] : current?.protocol
+      if (!protocol || (!current && !request.secret?.trim())) throw new Error('A protocol and a credential are required.')
+      const supplier: PersonalSupplierView = {
+        id: current?.id ?? crypto.randomUUID(), name: request.name.trim(), kind: 'personal', protocol,
+        endpoint: request.endpoint, authenticationMethod: request.authenticationMethod, region: request.region ?? undefined,
+        credentialStatus: current?.credentialStatus === 'configured' || request.secret?.trim() ? 'configured' : 'not-configured',
+        health: current?.health ?? 'healthy', models: modelIds,
+        modelPricing: request.models.flatMap(({ modelId, price }) => price ? [{
+          modelId: modelId.trim(), inputPrice: Number(price.inputPerMillionTokens), outputPrice: Number(price.outputPerMillionTokens),
+          cachedInputPrice: price.cachedInputPerMillionTokens == null ? null : Number(price.cachedInputPerMillionTokens),
+          currency: price.currency,
+        }] : []),
+        status: 'status' in request && request.status === 'inactive' ? 'stopped' : 'active',
+        dataPolicyAccepted: request.dataPolicyAccepted,
+      }
+      for (const route of affectedRoutes) {
+        const primaryRemoved = route.primarySupplierId === supplier.id && !modelIds.includes(route.primaryModel)
+        const backupRemoved = route.backupSupplierId === supplier.id && !modelIds.includes(route.backupModel)
+        if (supplier.status === 'stopped' || primaryRemoved || backupRemoved) {
+          route.status = 'stopped'
+          route.reason = 'Referenced model or supplier is unavailable.'
+        }
+        if (route.primarySupplierId === supplier.id) route.primarySupplier = supplier.name
+        if (route.backupSupplierId === supplier.id) route.backupSupplier = supplier.name
+      }
+      if (current) personalSuppliers.splice(index, 1, supplier)
+      else personalSuppliers.push(supplier)
+      return structuredClone(supplier) as T
+    }
+  }
+  const probeMatch = /^\/api\/v1\/admin\/suppliers\/([^/]+)\/test$/.exec(url.pathname)
+  if (probeMatch && method === 'POST') {
+    const supplier = suppliers.find((item) => item.id === probeMatch[1])
+    if (!supplier) throw new Error('This supplier no longer exists.')
+    const healthy = supplier.credentialStatus !== 'missing'
+    supplier.health = healthy ? 'healthy' : 'unhealthy'
+    return {
+      supplierId: supplier.id, healthy, checkedAt: new Date().toISOString(), latencyMilliseconds: healthy ? 42 : null,
+      errorRate: healthy ? 0 : 1, message: healthy ? 'Connection succeeded.' : 'The supplier is unreachable.',
+    } as T
+  }
   const routeMatch = /^\/api\/v1\/me\/routes(?:\/([^/]+))?$/.exec(url.pathname)
   if (routeMatch && method !== 'GET') {
     const routeId = routeMatch[1]
@@ -2010,7 +2097,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       throw new Error('An organization with this code already exists.')
     }
     const organization: OrganizationView = {
-      id: `org-${Date.now()}`,
+      id: `org-${crypto.randomUUID()}`,
       name,
       parentId: request.parentId ?? undefined,
       code,
@@ -2596,7 +2683,11 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       payload = { items: [...personalRoutes], total: personalRoutes.length }
       break
     case '/api/v1/me/suppliers':
-      payload = { items: personalSuppliers }
+      payload = { items: personalSuppliers.map((supplier) => ({
+        id: supplier.id, name: supplier.name, kind: supplier.kind, protocol: supplier.protocol,
+        credentialStatus: supplier.credentialStatus, health: supplier.health, models: supplier.models,
+        status: supplier.status, dataPolicyAccepted: supplier.dataPolicyAccepted,
+      })), total: personalSuppliers.length }
       break
     case '/api/v1/me/usage':
       payload = { items: usage, total: usage.length }

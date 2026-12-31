@@ -15,6 +15,7 @@
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to protect unsaved catalog edits and support adding models to existing suppliers (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
+// Modified to report the actual supplier health probe result (2026-12-31).
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -47,6 +48,7 @@ import { Panel } from '../../shared/components/Panel'
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiMutation, useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
+import { supplierProbeFailure } from '../../shared/api/supplier-health'
 import { modelRequest, modelStatusRequest, supplierRequest } from '../../shared/api/payloads'
 import type { ModelView, QueryPage, SupplierView } from '../../shared/api/view-models'
 import { compact, money, number } from '../../shared/format'
@@ -164,7 +166,7 @@ export function SupplierModelCatalog() {
     path: (body) => `/api/v1/admin/suppliers/${body.supplierId}/credentials`,
     method: 'POST',
   })
-  const testMutation = useApiMutation<{ id: string }>({
+  const testMutation = useApiMutation<{ id: string }, Schema['SupplierHealthResponse']>({
     path: (body) => `/api/v1/admin/suppliers/${body.id}/test`,
     method: 'POST',
     invalidate: [queryKeys.admin('suppliers')],
@@ -1060,14 +1062,13 @@ export function SupplierModelCatalog() {
                 <AppButton
                   variant="outlined"
                   loading={testMutation.isPending}
-                  onClick={async () => {
-                    try {
-                      await testMutation.mutateAsync({ id: selectedSupplier.id })
-                      showSnackbar(t('Connection test completed successfully.'))
-                    } catch (error) {
-                      showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
-                    }
-                  }}
+                  onClick={() => testMutation.mutate({ id: selectedSupplier.id }, {
+                    onSuccess: (result) => {
+                      if (result.healthy === true) showSnackbar(t('Connection test completed successfully.'))
+                      else showSnackbar(t(supplierProbeFailure(result)), 'error')
+                    },
+                    onError: () => showSnackbar(t(supplierProbeFailure()), 'error'),
+                  })}
                 >
                   {t('Test connection')}
                 </AppButton>

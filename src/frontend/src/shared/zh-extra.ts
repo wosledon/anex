@@ -23,6 +23,7 @@
 // Modified to translate unsaved-change confirmation actions (2026-12-29).
 // Modified to translate admin configuration discard confirmations (2026-12-29).
 // Modified to translate complete model count summaries (2026-12-30).
+// Modified to explain personal supplier configuration, health results and route impact (2026-12-31).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -451,8 +452,6 @@ export const zhExtra: Record<string, string> = {
     '最低成本仅在已配置价格时适用，否则使用优先级路由。',
   'Lowest latency': '最低延迟',
   'MFA coverage': 'MFA 覆盖率',
-  'Maintain personal upstream dependencies for your own routes. Credentials are encrypted, write-only and never returned by Anex.':
-    '维护您个人路由的个人上游依赖。凭据经过加密、只写，且 Anex 从不返回。',
   Maintenance: '维护中',
   'Management and data-view permissions are separate. High-risk operations require confirmation and are audited.':
     '管理和数据查看权限相互独立。高风险操作需要确认并纳入审计。',
@@ -767,8 +766,6 @@ export const zhExtra: Record<string, string> = {
     '无法刷新总览。请检查网关连接后重试。',
   'The source system owns approval policy and decision. Anex records source policy, approver, result, reason, timestamps and signature/hash when provided.':
     '来源系统负责审批策略和决定。Anex 记录来源策略、审批人、结果、原因、时间戳以及提供的签名/哈希。',
-  'The test checks endpoint reachability, authentication and model discovery. It does not send workspace content.':
-    '测试检查端点可达性、身份验证和模型发现，不发送工作区内容。',
   'The test request counts toward your personal token quota and estimated cost. It does not expose company routing.':
     '测试请求计入您的个人 Token 配额和预估费用，不暴露公司路由。',
   'These events are reported by your tools. Anex preserves the source approval chain but never creates, decides or notifies approvals.':
@@ -875,7 +872,6 @@ export const zhExtra: Record<string, string> = {
   '· Success:': '· 成功率：',
   '· owner': '· 负责人',
   '· placed': '· 创建于',
-  '• A supplier referenced by an active personal route cannot be deleted.': '• 活跃个人路由引用的供应商不能删除。',
   '• Account disablement immediately stops personal suppliers and routes.': '• 账户停用会立即停止个人供应商和路由。',
   '• Credential use, replacement and deletion are audited without plaintext values.':
     '• 凭据使用、替换和删除会纳入审计，不记录明文。',
@@ -1394,9 +1390,58 @@ export const zhExtra: Record<string, string> = {
   'No personal quota configured': '未配置个人配额',
   'Stop personal supplier?': '停止个人供应商？',
   'Enable personal supplier?': '启用个人供应商？',
-  'Stopping {name} also stops personal routes that depend on it. You can enable the supplier again later.':
-    '停止 {name} 也会停止依赖它的个人路由。之后可以重新启用该供应商。',
-  'Enable {name} so its personal routes can be used again.': '启用 {name}，以便重新使用其个人路由。',
+  'Manage connections for your personal routes. Credentials are encrypted and write-only.': '管理个人路由使用的连接。凭据加密保存，只写不可读。',
+  '• Remove the supplier from all personal routes before deleting it.': '• 从所有个人路由中移除该供应商后，才能将其删除。',
+  'Use this connection only in your personal routes. Credentials are write-only.': '此连接仅用于你的个人路由，凭据只写不可读。',
+  'Edit personal supplier': '编辑个人供应商',
+  'To use a different protocol, add a new supplier.': '如需使用其他协议，请新增供应商。',
+  'Authentication method': '认证方式',
+  'API key header': 'API 密钥请求头',
+  'Bearer token': 'Bearer 令牌',
+  'Anthropic Messages uses the x-api-key header.': 'Anthropic Messages 使用 x-api-key 请求头。',
+  'Enter prices per million tokens. Leave both prices blank if this model has no price.': '按每百万 Token 填写价格。未配置价格时，输入和输出价格均留空。',
+  'Model {index}': '模型 {index}',
+  '{model}: {field}': '模型 {model}：{field}',
+  'Remove model {index}': '移除模型 {index}',
+  'Model IDs must be unique.': '模型 ID 不能重复。',
+  'Use a three-letter currency code.': '请使用三位字母的币种代码。',
+  'Enter a valid endpoint.': '请输入有效的端点。',
+  'Use an HTTP or HTTPS endpoint.': '端点必须使用 HTTP 或 HTTPS。',
+  'Enter a supplier credential.': '请输入供应商凭据。',
+  'Enter both input and output prices.': '输入价格和输出价格必须同时填写。',
+  'Enter input and output prices before a cached price.': '请先填写输入和输出价格，再填写缓存输入价格。',
+  'Confirm the data-use policy before saving.': '保存前请确认数据使用政策。',
+  'Your supplier changes and any new credential will be discarded.': '对供应商的修改和本次填写的新凭据都将被丢弃。',
+  'These routes will stop when you save: {routes}. Enable them again from Personal routes after fixing their dependencies.': '保存后将停止以下路由：{routes}。修复依赖后，请在“个人路由”中重新启用。',
+  'Could not save this supplier. Your changes have been kept.': '无法保存供应商，已保留你的修改。',
+  'Could not load the full supplier configuration. No changes were made.': '无法加载完整的供应商配置，未做任何修改。',
+  'Could not check which personal routes use these suppliers.': '暂时无法检查哪些个人路由正在使用这些供应商。',
+  'Could not change the supplier status. Please try again.': '无法更改供应商状态，请重试。',
+  'Could not delete this supplier. Check its routes and try again.': '无法删除供应商，请检查关联路由后重试。',
+  'Delete {name} and its encrypted credential? This cannot be undone.': '确定删除 {name} 及其加密凭据吗？此操作无法撤销。',
+  'Stop {name}': '停止 {name}',
+  'Enable {name}': '启用 {name}',
+  'Delete {name}': '删除 {name}',
+  'Stop {name}? You can enable it again later.': '确定停止 {name} 吗？之后可以重新启用。',
+  'Stopping {name} will also stop: {routes}. Re-enabling the supplier will not restart these routes.': '停止 {name} 也将停止以下路由：{routes}。重新启用供应商不会自动恢复这些路由。',
+  'Enable {name}? Routes that already stopped will stay stopped.': '确定启用 {name} 吗？已停止的路由将保持停止状态。',
+  'Supplier stopped.': '供应商已停止。',
+  'Supplier enabled.': '供应商已启用。',
+  'Edit this supplier to confirm its data policy and add a credential before enabling it.': '请编辑供应商，确认数据政策并添加凭据后再启用。',
+  'Used by {name}. Remove this dependency before deleting the supplier.': '路由 {name} 正在使用此供应商。删除供应商前，请先解除依赖。',
+  'Used by {count} personal routes. Remove these dependencies before deleting the supplier.': '有 {count} 条个人路由正在使用此供应商。删除供应商前，请先解除依赖。',
+  'View route {name}': '查看路由 {name}',
+  'View route': '查看路由',
+  'View first route': '查看首条路由',
+  'Anex requests the model list without sending prompts or workspace content. This does not run a model.': 'Anex 将请求模型列表，不发送提示词或工作区内容，也不会调用模型。',
+  'Testing…': '正在测试…',
+  'Test again': '再次测试',
+  Done: '完成',
+  'Response time: {ms} ms': '响应时间：{ms} 毫秒',
+  'Unable to run the connection test. Please try again.': '无法运行连接测试，请重试。',
+  'Supplier connection test failed.': '供应商连接测试失败。',
+  'The supplier could not be reached.': '无法连接到供应商。',
+  'The supplier rejected the connection test.': '供应商拒绝了连接测试。',
   'Stop supplier': '停止供应商',
   'Version {version} of {route} will be validated, audited and published for every employee and workload that uses this model. Personal routes are not changed. You can roll back from Config releases.':
     '{route} 的版本 {version} 将通过校验和审计，并发布给使用该模型的所有员工和工作负载。个人路由不会改变。您可以在配置发布中回滚。',

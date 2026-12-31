@@ -14,6 +14,7 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to map admin-managed identity providers (2026-12-25).
 // Modified to cover named personal routes, legacy offers and supplier policy readiness (2026-12-31).
+// Modified to separate supplier summaries from complete editable configurations (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -598,73 +599,53 @@ describe('live API adapters', () => {
     expect(legacy.items[0]).toMatchObject({ primaryModel: '', primaryOfferId, backupModel: '', backupOfferId })
   })
 
-  it('hides the enterprise default endpoint while mapping personal supplier details', async () => {
-    const supplierRequest = async <T>(path: string): Promise<T> => {
-      if (path === '/api/v1/me/suppliers/default')
-        return {
-          supplier: {
-            id: 'default',
-            name: 'Enterprise Default',
-            protocol: 'openAiChatCompletions',
-            status: 'active',
-            isEnterpriseDefault: true,
-            credentialConfigured: true,
-            modelIds: ['company-default'],
-            healthy: true,
-          },
-          endpoint: 'https://hidden.internal',
-          models: [],
-        } as T
-      if (path === '/api/v1/me/suppliers/personal')
-        return {
-          supplier: {
-            id: 'personal',
-            name: 'Personal',
-            protocol: 'anthropicMessages',
-            status: 'active',
-            isEnterpriseDefault: false,
-            credentialConfigured: true,
-            modelIds: ['reasoner'],
-            healthy: true,
-            policyConfirmed: false,
-          },
-          endpoint: 'https://personal.internal',
-          models: [{ modelId: 'reasoner', displayName: 'Reasoner' }],
-        } as T
-      return { items: [] } as T
+  it('loads supplier lists without per-row detail requests and protects the enterprise endpoint', async () => {
+    const enterprise = {
+      id: 'default', name: 'Enterprise Default', protocol: 'openAiResponses', status: 'active',
+      isEnterpriseDefault: true, credentialConfigured: true, modelIds: ['company-default'], healthy: true,
     }
-    const result = await adaptLiveResponse<{ items: PersonalSupplierView[] }>(
-      '/api/v1/me/suppliers',
-      {
-        items: [
-          {
-            id: 'default',
-            name: 'Enterprise Default',
-            protocol: 'openAiChatCompletions',
-            status: 'active',
-            isEnterpriseDefault: true,
-            credentialConfigured: true,
-            modelIds: ['company-default'],
-            healthy: true,
-          },
-          {
-            id: 'personal',
-            name: 'Personal',
-            protocol: 'anthropicMessages',
-            status: 'active',
-            isEnterpriseDefault: false,
-            credentialConfigured: true,
-            modelIds: ['reasoner'],
-            healthy: true,
-            policyConfirmed: false,
-          },
-        ],
-      },
-      supplierRequest,
+    const personal = {
+      id: 'personal', name: 'Personal', protocol: 'openAiResponses', status: 'active',
+      isEnterpriseDefault: false, credentialConfigured: true, modelIds: ['reasoner'], healthy: true, policyConfirmed: false,
+    }
+    const result = await adaptLiveResponse<{ items: PersonalSupplierView[]; total: number }>(
+      '/api/v1/me/suppliers?pageSize=500', { items: [enterprise, personal], totalCount: 2 },
+      async <T>(path: string): Promise<T> => { throw new Error(`Unexpected detail request: ${path}`) },
     )
+    expect(result.total).toBe(2)
     expect(result.items[0].endpoint).toBeUndefined()
-    expect(result.items[1].endpoint).toBe('https://personal.internal')
-    expect(result.items[1].dataPolicyAccepted).toBe(false)
+    expect(result.items[1].endpoint).toBeUndefined()
+    expect(result.items[1]).toMatchObject({ protocol: 'openai-responses', dataPolicyAccepted: false })
+    const hidden = await adaptLiveResponse<PersonalSupplierView>(
+      '/api/v1/me/suppliers/default', { supplier: enterprise, endpoint: 'https://hidden.internal', models: [] }, request,
+    )
+    expect(hidden.endpoint).toBeUndefined()
+  })
+
+  it('requires complete supplier details and retains original prices, currency and authentication', async () => {
+    const supplier = {
+      id: 'personal', name: 'Personal', protocol: 'openAiResponses', status: 'active',
+      isEnterpriseDefault: false, credentialConfigured: true, modelIds: ['reasoner'], healthy: true, policyConfirmed: true,
+    }
+    const path = '/api/v1/me/suppliers/personal'
+    const detail = {
+      supplier, endpoint: 'https://personal.example/v1', region: 'custom-region', authenticationMethod: 'bearerToken',
+      models: [{ modelId: 'reasoner', price: {
+        inputPerMillionTokens: 0, outputPerMillionTokens: '1.75', cachedInputPerMillionTokens: 0, currency: 'JPY',
+      } }],
+    }
+    const result = await adaptLiveResponse<PersonalSupplierView>(path, detail, request)
+    expect(result).toMatchObject({
+      protocol: 'openai-responses', endpoint: detail.endpoint, region: 'custom-region', authenticationMethod: 'bearerToken',
+      modelPricing: [{ modelId: 'reasoner', inputPrice: 0, outputPrice: 1.75, cachedInputPrice: 0, currency: 'JPY' }],
+    })
+    expect(result).not.toHaveProperty('secret')
+    const invalidPrice = { ...detail.models[0], price: { ...detail.models[0].price, outputPerMillionTokens: null } }
+    for (const incomplete of [
+      { models: [] }, { models: undefined }, { models: [invalidPrice] }, { endpoint: null }, { authenticationMethod: undefined },
+    ]) {
+      await expect(adaptLiveResponse(path, { ...detail, ...incomplete }, request)).rejects.toThrow('Incomplete personal supplier')
+    }
   })
 
   it('maps catalog, identity, resource, asset and device summaries', async () => {

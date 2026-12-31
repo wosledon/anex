@@ -15,7 +15,7 @@
 // Modified to map personal supplier model pricing and cached input prices (2026-12-25).
 // Modified to map admin-managed identity providers (2026-12-25).
 // Modified to separate personal route labels, catalog IDs, and supplier offers (2026-12-31).
-// Modified to preserve personal supplier connection settings in the editor (2026-12-31).
+// Modified to load complete personal supplier configurations only on demand (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -1206,49 +1206,47 @@ async function adaptPersonalRoutes(payload: unknown, request: RawRequest) {
   return { items: mapped, total: mapped.length }
 }
 
-async function adaptPersonalSuppliers(payload: unknown, request: RawRequest) {
-  const suppliers = items<PersonalSupplierWire>(payload)
-  const details = await Promise.all(
-    suppliers.map((supplier) =>
-      supplier.isEnterpriseDefault
-        ? null
-        : request<PersonalSupplierDetailWire>(`/api/v1/me/suppliers/${supplier.id}`).catch(() => null),
-    ),
-  )
-  const mapped = suppliers.map((supplier, index): PersonalSupplierView => {
-    const detail = details[index]
-    return {
-      id: supplier.id,
-      name: supplier.name,
-      kind: supplier.isEnterpriseDefault ? 'enterprise-default' : 'personal',
-      protocol: protocol(supplier.protocol),
-      endpoint: supplier.isEnterpriseDefault ? undefined : (detail?.endpoint ?? undefined),
-      authenticationMethod: supplier.isEnterpriseDefault ? undefined : detail?.authenticationMethod,
-      region: supplier.isEnterpriseDefault ? undefined : detail?.region ?? undefined,
-      credentialStatus: supplier.credentialConfigured ? 'configured' : 'not-configured',
-      health: health(supplier.healthy),
-      models: supplier.modelIds.length ? supplier.modelIds : (detail?.models.map((model) => model.modelId) ?? []),
-      modelPricing: (detail?.models ?? []).flatMap((model) =>
-        model.price
-          ? [
-              {
-                modelId: model.modelId,
-                inputPrice: numeric(model.price.inputPerMillionTokens),
-                outputPrice: numeric(model.price.outputPerMillionTokens),
-                cachedInputPrice:
-                  model.price.cachedInputPerMillionTokens == null
-                    ? null
-                    : numeric(model.price.cachedInputPerMillionTokens),
-                currency: text(model.price.currency, 'CNY'),
-              },
-            ]
-          : [],
-      ),
-      status: entityStatus(supplier.status) === 'active' ? 'active' : 'stopped',
-      dataPolicyAccepted: supplier.policyConfirmed ?? !supplier.isEnterpriseDefault,
-    }
-  })
-  return { items: mapped }
+function hasCompleteSupplierConfiguration(detail: PersonalSupplierDetailWire) {
+  if (!detail.endpoint || !detail.authenticationMethod || !Array.isArray(detail.models) || !detail.models.length) return false
+  const ids = new Set<string>()
+  for (const { modelId, price } of detail.models) {
+    const id = modelId?.trim().toLowerCase()
+    if (!id || ids.has(id)) return false
+    ids.add(id)
+    if (!price) continue
+    if (!price.currency?.trim() || price.inputPerMillionTokens == null || price.outputPerMillionTokens == null) return false
+    const amounts = [price.inputPerMillionTokens, price.outputPerMillionTokens, price.cachedInputPerMillionTokens]
+    if (amounts.some((amount) => amount != null && (!Number.isFinite(Number(amount)) || Number(amount) < 0))) return false
+  }
+  return true
+}
+
+function mapPersonalSupplier(supplier: PersonalSupplierWire, detail?: PersonalSupplierDetailWire): PersonalSupplierView {
+  const personal = !supplier.isEnterpriseDefault
+  if (personal && detail && !hasCompleteSupplierConfiguration(detail)) {
+    throw new Error('Incomplete personal supplier configuration.')
+  }
+  return {
+    id: supplier.id,
+    name: supplier.name,
+    kind: personal ? 'personal' : 'enterprise-default',
+    protocol: protocol(supplier.protocol),
+    endpoint: personal ? detail?.endpoint ?? undefined : undefined,
+    authenticationMethod: personal ? detail?.authenticationMethod : undefined,
+    region: personal ? detail?.region ?? undefined : undefined,
+    credentialStatus: supplier.credentialConfigured ? 'configured' : 'not-configured',
+    health: health(supplier.healthy),
+    models: detail?.models.map((model) => model.modelId) ?? supplier.modelIds,
+    modelPricing: detail?.models.flatMap(({ modelId, price }) => price ? [{
+      modelId,
+      inputPrice: numeric(price.inputPerMillionTokens),
+      outputPrice: numeric(price.outputPerMillionTokens),
+      cachedInputPrice: price.cachedInputPerMillionTokens == null ? null : numeric(price.cachedInputPerMillionTokens),
+      currency: text(price.currency, 'CNY'),
+    }] : []),
+    status: entityStatus(supplier.status) === 'active' ? 'active' : 'stopped',
+    dataPolicyAccepted: supplier.policyConfirmed ?? !personal,
+  }
 }
 
 function mapUsage(value: CallWire): UsageView {
@@ -1460,6 +1458,10 @@ function mapDiagnostics(payload: unknown) {
 export async function adaptLiveResponse<T>(path: string, payload: unknown, request: RawRequest): Promise<T> {
   const url = new URL(path, 'https://anex.internal')
   let adapted: unknown = payload
+  if (/^\/api\/v1\/me\/suppliers\/[^/]+$/.test(url.pathname)) {
+    const detail = payload as PersonalSupplierDetailWire
+    return mapPersonalSupplier(detail.supplier, detail) as T
+  }
   const organizationDetailMatch = /^\/api\/v1\/admin\/organizations\/([^/]+)$/.exec(url.pathname)
   if (organizationDetailMatch && !['sync-jobs', 'sync-conflicts'].includes(organizationDetailMatch[1])) {
     await ensureReferences(request)
@@ -1893,7 +1895,10 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       adapted = await adaptPersonalRoutes(payload, request)
       break
     case '/api/v1/me/suppliers':
-      adapted = await adaptPersonalSuppliers(payload, request)
+      adapted = {
+        items: items<PersonalSupplierWire>(payload).map((supplier) => mapPersonalSupplier(supplier)),
+        total: numeric(record(payload).totalCount),
+      }
       break
     case '/api/v1/me/usage':
       adapted = { items: items<CallWire>(payload).map(mapUsage), total: numeric(record(payload).totalCount) }

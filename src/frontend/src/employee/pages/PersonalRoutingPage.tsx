@@ -13,6 +13,7 @@
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
 // Modified to make Re-layout reset the DAG view and improve mobile semantics (2026-12-30).
 // Modified to support route selection, model prefill, and recoverable route changes (2026-12-31).
+// Modified to share the personal supplier summary query (2026-12-31).
 
 import { useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
@@ -46,6 +47,7 @@ import type {
   QueryPage,
 } from '../../shared/api/view-models'
 import { PersonalRouteEditor } from '../PersonalRouteEditor'
+import { usePersonalSuppliers } from '../use-personal-suppliers'
 import { availableRouteSuppliers, existingRouteValues, routeModel, strategyLabels } from '../personal-route'
 
 type EditorState = { route?: PersonalRouteView; initialModel?: EmployeeModelView }
@@ -54,10 +56,7 @@ type RouteChange = ReturnType<typeof personalRouteRequest> & { id: string }
 export function PersonalRoutingPage() {
   const { t } = useI18n()
   const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes?pageSize=500')
-  const suppliers = useApiQuery<QueryPage<PersonalSupplierView>>(
-    queryKeys.employee('suppliers'),
-    '/api/v1/me/suppliers?pageSize=500',
-  )
+  const suppliers = usePersonalSuppliers()
   const models = useApiQuery<QueryPage<EmployeeModelView>>(queryKeys.employee('models'), '/api/v1/me/models')
 
   if (!routes.data || !suppliers.data || !models.data) {
