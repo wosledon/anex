@@ -13,6 +13,7 @@
 // Modified to associate call records with usage reservations (2026-12-29).
 // Modified to apply common filters to call records and analysis (2026-12-31).
 // Modified to expose personal activity records and filtered exports (2026-12-31).
+// Modified to distinguish personal approval history from scoped audit queries (2026-12-31).
 
 using Anex.Contracts.Common;
 using Anex.Contracts.Telemetry;
@@ -38,6 +39,7 @@ public interface ITelemetryService
     Task<Result<PagedResponse<FailureAnalysisSummary>>> GetFailuresAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize);
     Task<Result<PagedResponse<CallDetail>>> GetSlowCallsAsync(CallQuery filter);
     Task<Result<CallDetail>> GetCallAsync(string traceId);
+    Task<Result<PagedResponse<ApprovalEventSummary>>> GetMyApprovalEventsAsync(string? status, string? traceId, int page, int pageSize);
     Task<Result<PagedResponse<ApprovalEventSummary>>> GetApprovalEventsAsync(string? status, string? traceId, int page, int pageSize);
     Task<Result<PagedResponse<ResourceUsageRecord>>> GetResourceUsageAsync(string? resourceId, int page, int pageSize);
     Task<Result<string>> ExportCallsAsync(CallQuery filter);

@@ -17,6 +17,7 @@
 // Modified to cover configured personal-route cost selection and failover (2026-12-25).
 // Modified to require confirmed supplier policies for personal route targets (2026-12-31).
 // Modified to exercise call outcome filters and historical supplier names through HTTP (2026-12-31).
+// Modified to verify approval audit permissions and source policy metadata (2026-12-31).
 // Modified to cover streaming concurrency permit lifetime (2026-12-25).
 // Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
 // Modified to cover organization sync conflicts and departed users (2026-12-25).
@@ -1355,6 +1356,7 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
             var approval = new ApprovalEvent(Guid.NewGuid(), "approval", "source-1", employee.Id, employee.OrganizationId,
                 Guid.NewGuid(), trace.ToString(), "publish", "approved", now, "source", "hash");
             approval.Resolve("approved", null, "private-reason", now.AddSeconds(1));
+            approval.AttachMetadata(null, null, "low", null, "source-policy", "v2");
             await unitOfWork.Repository<ApprovalEvent>().AddAsync(approval);
             for (var index = 0; index < 501; index++)
             {
@@ -1404,6 +1406,20 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         var legacyCsv = await client.GetStringAsync("/api/v1/me/usage/export" + filter);
         Assert.Contains("chat", legacyCsv);
         Assert.DoesNotContain("Build", legacyCsv);
+
+        var ownApprovals = await client.GetFromJsonAsync<PagedResponse<ApprovalEventSummary>>(
+            $"/api/v1/me/approval-events?traceId={trace}", ContractJson.DefaultOptions);
+        Assert.Equal("source-1", Assert.Single(ownApprovals!.Items).SourceApprovalId);
+        using var personalAudit = await client.GetAsync($"/v1/approval-events?traceId={trace}");
+        Assert.Equal(HttpStatusCode.Forbidden, personalAudit.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", (await LoginAsync(client, "dev-platform-admin")).AccessToken);
+        var audited = await client.GetFromJsonAsync<PagedResponse<ApprovalEventSummary>>(
+            $"/v1/approval-events?traceId={trace}", ContractJson.DefaultOptions);
+        var audit = Assert.Single(audited!.Items);
+        Assert.Equal(("source-1", "source-policy", "v2"), (audit.SourceApprovalId, audit.SourcePolicyId, audit.SourcePolicyVersion));
+        var adminPersonal = await client.GetFromJsonAsync<PagedResponse<ApprovalEventSummary>>(
+            $"/api/v1/me/approval-events?traceId={trace}", ContractJson.DefaultOptions);
+        Assert.Empty(adminPersonal!.Items);
 
         var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
         var paths = document.GetProperty("paths");

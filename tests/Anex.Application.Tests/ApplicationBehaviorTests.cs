@@ -27,6 +27,7 @@
 // Modified to verify migration impact, stale confirmations and member-only transfers (2026-12-31).
 // Modified to cover slow outcomes, scoped call filtering and full-period percentiles (2026-12-31).
 // Modified to cover renamed suppliers and unbounded call analysis (2026-12-31).
+// Modified to verify distinct personal and audit approval scopes (2026-12-31).
 // Modified to verify private activity, call summaries, filtering and export (2026-12-31).
 
 using System.Linq.Expressions;
@@ -636,10 +637,11 @@ public sealed class ApplicationBehaviorTests
         var approvals = (await telemetry.GetMyActivityAsync(new(), "approval")).Value;
         Assert.Null(approvals.SuccessRate);
         Assert.Equal(4, approvals.TodayCount);
-        var sourceChain = (await telemetry.GetApprovalEventsAsync(null, null, 1, 10)).Value;
+        var sourceChain = (await telemetry.GetMyApprovalEventsAsync(null, null, 1, 10)).Value;
         Assert.Equal(3, sourceChain.TotalCount);
         Assert.Null(Assert.Single(sourceChain.Items, item => item.Status == "requested").ResolvedAt);
-        Assert.Empty((await telemetry.GetApprovalEventsAsync(null, "other-trace", 1, 10)).Value.Items);
+        Assert.Empty((await telemetry.GetMyApprovalEventsAsync(null, "other-trace", 1, 10)).Value.Items);
+        Assert.True((await telemetry.GetApprovalEventsAsync(null, null, 1, 10)).IsFailure);
         var revoked = Assert.Single((await telemetry.GetMyActivityAsync(new(Outcome: "failed"), "approval")).Value.Records.Items);
         Assert.Equal("revoked", revoked.Result);
         var lint = Assert.Single((await telemetry.GetMyActivityAsync(new(TraceId: "lint"), "tool")).Value.Records.Items);
@@ -656,6 +658,33 @@ public sealed class ApplicationBehaviorTests
         Assert.Equal((15, new Money(2, "USD"), "logical-chat"), (model.Tokens, model.Cost, model.ResourceId));
         Assert.Equal("invalid-event-type", (await telemetry.GetMyActivityAsync(new(), "unknown")).Error?.Code);
         Assert.Equal("invalid-call-status", (await telemetry.ExportMyActivityAsync(new(Status: "pending"))).Error?.Code);
+    }
+
+    [Fact]
+    public async Task ApprovalAuditUsesTheAuditGrantAndOrganizationScopeWithoutChangingPersonalVisibility()
+    {
+        var fixture = new Fixture();
+        var employee = fixture.EmployeeContext();
+        var organization = employee.OrganizationId!.Value;
+        var telemetry = fixture.GetService<TelemetryService>(_ => { });
+        foreach (var org in new[] { organization, Guid.NewGuid() })
+        {
+            await fixture.UnitOfWork.Repository<ApprovalEvent>().AddAsync(new ApprovalEvent(Guid.NewGuid(), org.ToString(),
+                "approval", org == organization ? employee.SubjectId : Guid.NewGuid(), org, employee.SessionId!.Value,
+                "shared-trace", "publish", "approved",
+                fixture.Clock.UtcNow, "source", "hash"));
+        }
+
+        var auditor = employee with { Permissions = [Anex.Domain.Permissions.AuditRead], OrganizationScope = [organization] };
+        fixture.Permissions.Current = auditor;
+        var visible = await telemetry.GetApprovalEventsAsync("approved", "shared-trace", 1, 10);
+        Assert.Equal(organization.ToString(), Assert.Single(visible.Value.Items).OrgNodeId);
+        Assert.Single((await telemetry.GetMyApprovalEventsAsync(null, null, 1, 10)).Value.Items);
+        fixture.Permissions.Current = auditor with { WorkloadIdentityId = Guid.NewGuid(), Scope = DataScopeKind.Workload };
+        Assert.True((await telemetry.GetApprovalEventsAsync(null, null, 1, 10)).IsFailure);
+        fixture.Permissions.Current = auditor with { Permissions = [Anex.Domain.Permissions.PlatformAdmin], OrganizationScope = [] };
+        Assert.Equal(2, (await telemetry.GetApprovalEventsAsync(null, null, 1, 10)).Value.TotalCount);
+        Assert.Empty((await telemetry.GetApprovalEventsAsync("requested", null, 1, 10)).Value.Items);
     }
 
     [Fact]
@@ -723,7 +752,7 @@ public sealed class ApplicationBehaviorTests
         Assert.Contains("mine", csv);
         Assert.DoesNotContain("owner", csv);
         Assert.DoesNotContain("other-workload", csv);
-        Assert.Empty((await telemetry.GetApprovalEventsAsync(null, null, 1, 50)).Value.Items);
+        Assert.Empty((await telemetry.GetMyApprovalEventsAsync(null, null, 1, 50)).Value.Items);
     }
 
     [Fact]

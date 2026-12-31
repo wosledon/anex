@@ -15,6 +15,7 @@
 // Modified to scope sign-out-others to the current employee session (2026-12-31).
 // Modified to search the current user's paged call history (2026-12-31).
 // Modified to publish personal activity and filtered CSV endpoints (2026-12-31).
+// Modified to separate personal approval history from organization audit access (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Application.Cost;
@@ -170,10 +171,12 @@ public sealed class EmployeeController(IAuthenticationService authentication, IC
     public Task<ActionResult> RevokeOthersAsync() => Handle(authentication.RevokeOtherSessionsAsync());
 
     [HttpGet("me/approval-events")]
+    [ProducesResponseType(typeof(PagedResponse<ApprovalEventSummary>), StatusCodes.Status200OK)]
     public Task<ActionResult> ApprovalsAsync([FromQuery] string? status, [FromQuery] string? traceId,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetApprovalEventsAsync(status, traceId, page, pageSize));
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetMyApprovalEventsAsync(status, traceId, page, pageSize));
 
     [HttpGet("/v1/approval-events")]
+    [ProducesResponseType(typeof(PagedResponse<ApprovalEventSummary>), StatusCodes.Status200OK)]
     public Task<ActionResult> ApprovalsV1Async([FromQuery] string? status, [FromQuery] string? traceId,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetApprovalEventsAsync(status, traceId, page, pageSize));
 

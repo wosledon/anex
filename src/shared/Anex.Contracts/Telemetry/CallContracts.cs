@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to share the call list and analysis filters (2026-12-31).
+// Modified to retain the reported policy identity for approval audit queries (2026-12-31).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -160,4 +161,6 @@ public sealed record ApprovalEventSummary(
     [property: JsonPropertyName("requestedAt")] DateTimeOffset RequestedAt,
     [property: JsonPropertyName("resolvedAt")] DateTimeOffset? ResolvedAt,
     [property: JsonPropertyName("sourceSystem")] string SourceSystem,
-    [property: JsonPropertyName("signatureOrHash")] string SignatureOrHash);
+    [property: JsonPropertyName("signatureOrHash")] string SignatureOrHash,
+    [property: JsonPropertyName("sourcePolicyId")] string? SourcePolicyId = null,
+    [property: JsonPropertyName("sourcePolicyVersion")] string? SourcePolicyVersion = null);

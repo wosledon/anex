@@ -16,6 +16,7 @@
 // Modified to page call records in the database before mapping DTOs (2026-12-29).
 // Modified to distinguish slow calls from failures and share scoped analytics filters (2026-12-31).
 // Modified to honor independent outcomes, date bounds and supplier snapshots (2026-12-31).
+// Modified to scope approval audits independently from personal history (2026-12-31).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -325,25 +326,32 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
             return Task.FromResult(ToCallDetail(call, false));
         }, Anex.Domain.Permissions.CallRead);
 
+    public Task<Result<PagedResponse<ApprovalEventSummary>>> GetMyApprovalEventsAsync(string? status, string? traceId, int page, int pageSize) =>
+        ExecuteAsync(() =>
+        {
+            var query = UnitOfWork.Repository<ApprovalEvent>().Query();
+            query = Permissions.Current.EmployeeId is { } employee
+                ? query.Where(e => e.EmployeeId == employee) : query.Where(_ => false);
+            return ApprovalPageAsync(query, status, traceId, page, pageSize);
+        });
+
     public Task<Result<PagedResponse<ApprovalEventSummary>>> GetApprovalEventsAsync(string? status, string? traceId, int page, int pageSize) =>
         ExecuteAsync(() =>
         {
             var context = Permissions.Current;
-            var query = UnitOfWork.Repository<ApprovalEvent>().Query()
-                .Where(e => context.WorkloadIdentityId == null && e.EmployeeId == context.SubjectId);
+            if (context.WorkloadIdentityId is not null) throw new UnauthorizedAccessException();
+            var query = UnitOfWork.Repository<ApprovalEvent>().Query();
+            if (!context.IsPlatformAdmin) query = query.Where(e => context.OrganizationScope.Contains(e.OrganizationId));
+            return ApprovalPageAsync(query, status, traceId, page, pageSize);
+        }, Anex.Domain.Permissions.AuditRead);
 
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                query = query.Where(e => e.Status == status);
-            }
-
-            if (!string.IsNullOrWhiteSpace(traceId))
-            {
-                query = query.Where(e => e.TraceId == traceId);
-            }
-
-            return PageAsync(query.OrderByDescending(e => e.RequestedAt).ThenByDescending(e => e.Id), page, pageSize, ToApprovalSummary);
-        });
+    private static Task<PagedResponse<ApprovalEventSummary>> ApprovalPageAsync(IQueryable<ApprovalEvent> query,
+        string? status, string? traceId, int page, int pageSize)
+    {
+        if (!string.IsNullOrWhiteSpace(status)) query = query.Where(e => e.Status == status);
+        if (!string.IsNullOrWhiteSpace(traceId)) query = query.Where(e => e.TraceId == traceId);
+        return PageAsync(query.OrderByDescending(e => e.RequestedAt).ThenByDescending(e => e.Id), page, pageSize, ToApprovalSummary);
+    }
 
     public Task<Result<PagedResponse<ResourceUsageRecord>>> GetResourceUsageAsync(string? resourceId, int page, int pageSize) =>
         ExecuteAsync(() =>
@@ -698,7 +706,8 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
     private static ApprovalEventSummary ToApprovalSummary(ApprovalEvent approval) =>
         new(approval.EventId, approval.SourceApprovalId, approval.TraceId, approval.EmployeeId.ToString(), approval.OrganizationId.ToString(),
             approval.ToolName, approval.McpServer, approval.McpTool, approval.RiskLevel, approval.Status, approval.ApproverId,
-            approval.Reason, approval.RequestedAt, approval.ResolvedAt, approval.SourceSystem, approval.SignatureOrHash);
+            approval.Reason, approval.RequestedAt, approval.ResolvedAt, approval.SourceSystem, approval.SignatureOrHash,
+            approval.SourcePolicyId, approval.SourcePolicyVersion);
 
     private static decimal Percentile(IQueryable<decimal> orderedDurations, long count, decimal percentile)
     {
