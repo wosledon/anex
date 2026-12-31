@@ -12,6 +12,7 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to center status chips and action buttons in panel headers (2026-12-23).
 // Modified to keep panel header actions from shrinking and wrapping (2026-12-23).
+// Modified to support compact activity headers without losing the mobile action (2026-12-31).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -24,6 +25,7 @@ export function Panel({
   title,
   description,
   actions,
+  inlineActions = false,
   children,
   sx,
   bodySx,
@@ -32,6 +34,7 @@ export function Panel({
   title?: string
   description?: string
   actions?: ReactNode
+  inlineActions?: boolean
   children: ReactNode
   sx?: object
   bodySx?: object
@@ -55,9 +58,9 @@ export function Panel({
     >
       {title || actions ? (
         <Stack
-          direction={{ xs: 'column', sm: 'row' }}
+          direction={inlineActions ? 'row' : { xs: 'column', sm: 'row' }}
           justifyContent="space-between"
-          alignItems={{ sm: 'center' }}
+          alignItems={inlineActions ? 'center' : { sm: 'center' }}
           spacing={1.5}
           sx={{
             px: { xs: 2, sm: 2.5, md: 3 },
@@ -93,7 +96,7 @@ export function Panel({
           ) : null}
         </Stack>
       ) : null}
-      <Box sx={{ p: bodySx ? undefined : { xs: 2, sm: 2.5, md: 3 }, flexGrow: 1, ...bodySx }}>{children}</Box>
+      <Box sx={{ p: bodySx ? undefined : { xs: 2, sm: 2.5, md: 3 }, flexGrow: 1, minWidth: 0, ...bodySx }}>{children}</Box>
     </Box>
   )
 }

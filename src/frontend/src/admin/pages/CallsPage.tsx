@@ -10,249 +10,153 @@
 // limitations under the License.
 // Modified to keep analysis tabs reachable on narrow screens (2026-12-29).
 // Modified to space detail values and align drawer headings (2026-12-30).
-import { useI18n } from '../../shared/i18n'
+// Modified to align scoped analytics, filters, CSV and route evidence (2026-12-31).
+// Modified to preserve all-time and slow filters across model choices and exports (2026-12-31).
 
-import { useMemo, useState } from 'react'
-import { useTheme } from '@mui/material/styles'
+import { useId, useState } from 'react'
+import { keepPreviousData } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import Stack from '@mui/material/Stack'
+import useMediaQuery from '@mui/material/useMediaQuery'
 import Typography from '@mui/material/Typography'
 import Tabs from '@mui/material/Tabs'
 import Tab from '@mui/material/Tab'
 import Box from '@mui/material/Box'
-import { BarChart } from '@mui/x-charts/BarChart'
-import { chartNoDataSlots } from '../../components/ui/ChartNoDataOverlay'
-import { AppDataGrid, type GridColDef } from '../../components/ui/AppDataGrid'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { MetricRail } from '../../components/ui/MetricRail'
 import { AppButton } from '../../components/ui/AppButton'
+import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { StatusChip } from '../../components/ui/StatusChip'
-import { LoadingState, ErrorState, EmptyState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
-import { FilterBar } from '../../shared/components/FilterBar'
+import { FilterBar, type SelectFilter } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
 import { DetailField } from '../../shared/components/DetailField'
+import { useActivityPage, useActivityQuery, type ActivityQuery, type CallTab } from '../../shared/components/useActivityQuery'
+import { exportActivity } from '../../shared/api/client'
 import { useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
-import { currency, downloadCsv, formatDate, number, percent } from '../../shared/format'
-import type { CallView, QueryPage } from '../../shared/api/view-models'
+import { currency, formatDate, number } from '../../shared/format'
+import { copyTextToClipboard } from '../../shared/clipboard'
+import { useI18n } from '../../shared/i18n'
+import { useAuth } from '../../shared/auth'
+import { canAny } from '../../shared/permissions'
+import type { CallAnalyticsView, CallView, ModelUsageView, OrganizationView, QueryPage, SupplierView } from '../../shared/api/view-models'
 import { tokens } from '../../theme/tokens'
+import { CallMetrics, CallRows, ModelRows } from '../components/CallResults'
+
+function selectedOption(options: SelectFilter['options'], value: string) {
+  return value && !options.some((option) => option.value === value) ? [{ value, label: value }, ...options] : options
+}
+
+function CallFilters({ activity, modelNames }: { activity: ActivityQuery; modelNames: string[] }) {
+  const { t } = useI18n()
+  const { user } = useAuth()
+  const panelId = useId()
+  const [expanded, setExpanded] = useState(Boolean(activity.organizationId || activity.supplierId))
+  const organizations = useApiQuery<QueryPage<OrganizationView>>(queryKeys.admin('organizations', 'call-filters'),
+    '/api/v1/admin/organizations?pageSize=500', { enabled: canAny(user, ['organizations:manage', 'users:manage']) })
+  const suppliers = useApiQuery<QueryPage<SupplierView>>(queryKeys.admin('suppliers', 'call-filters'),
+    '/api/v1/admin/suppliers?pageSize=500', { enabled: canAny(user, ['suppliers:read', 'suppliers:manage']) })
+  const optionsQuery = new URLSearchParams(activity.query)
+  optionsQuery.delete('model')
+  optionsQuery.delete('outcome')
+  if (activity.tab !== 'slow') optionsQuery.delete('status')
+  const modelOptions = useApiQuery<QueryPage<ModelUsageView>>(queryKeys.admin('calls', `model-options:${optionsQuery}`),
+    `/api/v1/admin/calls/models?${optionsQuery}&pageSize=100`, { enabled: activity.tab !== 'models' })
+  const models = (modelOptions.data?.items.map((row) => row.model) ?? modelNames).map((name) => ({ value: name, label: name }))
+  const filters: SelectFilter[] = [
+    { name: 'range', label: t('Time range'), value: activity.range, width: 155,
+      onChange: (value) => activity.setFilter('range', value), options: [
+        { value: '24h', label: t('Last 24 hours') }, { value: '7d', label: t('Last 7 days') },
+        { value: '30d', label: t('Last 30 days') }, { value: 'all', label: t('All time') },
+      ] },
+  ]
+  if (activity.tab !== 'failures') filters.push({
+    name: activity.statusKey, label: activity.statusKey === 'outcome' ? t('Outcome') : t('Status'), value: activity.status,
+    emptyLabel: activity.statusKey === 'outcome' ? t('All outcomes') : t('All statuses'),
+    onChange: (value) => activity.setFilter(activity.statusKey, value), options: [
+      { value: 'success', label: t('Success') }, { value: 'failed', label: t('Failed') },
+      ...(activity.tab === 'slow' ? [] : [{ value: 'slow', label: t('Slow (≥10 s)') }]),
+    ],
+  })
+  filters.push({ name: 'model', label: t('Model'), value: activity.model, width: 175, emptyLabel: t('All models'),
+    options: selectedOption(models, activity.model), onChange: (value) => activity.setFilter('model', value) })
+  return (
+    <Stack spacing={2}>
+      <FilterBar compact search={activity.search} searchLabel="Actor, trace, model or supplier" onSearchChange={activity.setSearch}
+        filters={filters} onReset={activity.reset} actions={
+          <AppButton variant="text" color="inherit" aria-expanded={expanded} aria-controls={panelId} onClick={() => setExpanded(!expanded)}>
+            {t('More filters')}
+          </AppButton>
+        } />
+      <Box id={panelId} hidden={!expanded}>
+        {expanded ? <FilterBar compact searchLabel="Exact Trace ID" search={new URLSearchParams(activity.query).get('traceId') ?? ''}
+          onSearchChange={(value) => activity.setFilter('traceId', value)} filters={[
+            { name: 'organizationId', label: t('Organization'), value: activity.organizationId, width: 190, emptyLabel: t('All organizations'),
+              options: selectedOption((organizations.data?.items ?? []).map(({ id, name }) => ({ value: id, label: name })), activity.organizationId),
+              onChange: (value) => activity.setFilter('organizationId', value) },
+            { name: 'supplierId', label: t('Final supplier'), value: activity.supplierId, width: 190, emptyLabel: t('All suppliers'),
+              options: selectedOption((suppliers.data?.items ?? []).map(({ id, name }) => ({ value: id, label: name })), activity.supplierId),
+              onChange: (value) => activity.setFilter('supplierId', value) },
+          ]} /> : null}
+      </Box>
+    </Stack>
+  )
+}
 
 export function CallsPage() {
-  const { t } = useI18n()
-
-  const theme = useTheme()
-  const [tab, setTab] = useState('details')
-  const [search, setSearch] = useState('')
-  const [status, setStatus] = useState('')
-  const [model, setModel] = useState('')
+  const { t, locale } = useI18n()
+  const narrow = useMediaQuery('(max-width: 480px)')
+  const fitTabs = locale === 'zh-CN' && narrow
+  const { showSnackbar } = useSnackbar()
+  const activity = useActivityQuery('admin')
+  const { tab, query } = activity
   const [selected, setSelected] = useState<CallView | null>(null)
-  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<CallView>>(
-    queryKeys.admin('calls'),
-    '/api/v1/admin/calls',
-  )
-
-  const rows = useMemo(() => {
-    if (!data) return []
-    return data.items.filter((call) => {
-      const matchesSearch =
-        !search ||
-        [call.actor, call.organization, call.traceId, call.model, call.supplier].some((value) =>
-          value.toLowerCase().includes(search.toLowerCase()),
-        )
-      const matchesStatus = !status || call.status === status
-      const matchesModel = !model || call.model === model
-      return (
-        matchesSearch &&
-        matchesStatus &&
-        matchesModel &&
-        (tab !== 'failures' || call.status === 'failed') &&
-        (tab !== 'slow' || call.status === 'slow')
-      )
-    })
-  }, [data, search, status, model, tab])
-
-  const columns: GridColDef<CallView>[] = [
-    { field: 'occurredAt', headerName: t('Time'), width: 150, valueFormatter: (value) => formatDate(String(value)) },
-    { field: 'actor', headerName: t('Employee / workload'), width: 210 },
-    { field: 'organization', headerName: t('Organization / service'), width: 190 },
-    {
-      field: 'model',
-      headerName: t('Model'),
-      width: 170,
-      renderCell: ({ value }) => (
-        <Box component="code" sx={{ fontFamily: tokens.font.mono }}>
-          {value}
-        </Box>
-      ),
-    },
-    { field: 'supplier', headerName: t('Final supplier'), width: 170 },
-    {
-      field: 'status',
-      headerName: t('Status'),
-      width: 110,
-      renderCell: ({ value }) => <StatusChip label={t(String(value))} />,
-    },
-    {
-      field: 'tokens',
-      headerName: t('Tokens'),
-      width: 100,
-      type: 'number',
-      valueFormatter: (value) => number(Number(value)),
-    },
-    {
-      field: 'cost',
-      headerName: t('Est. cost'),
-      width: 110,
-      type: 'number',
-      valueFormatter: (value) => currency.format(Number(value)),
-    },
-    {
-      field: 'latency',
-      headerName: t('Latency'),
-      width: 110,
-      type: 'number',
-      valueFormatter: (value) => `${number(Number(value))} ms`,
-    },
-    {
-      field: 'traceId',
-      headerName: t('Trace ID'),
-      width: 175,
-      renderCell: ({ value }) => (
-        <Box component="code" sx={{ fontFamily: tokens.font.mono }}>
-          {value}
-        </Box>
-      ),
-    },
-  ]
-
-  if (isLoading) return <LoadingState label={t('Loading call records…')} />
-  if (isError || !data) return <ErrorState onRetry={() => void refetch()} />
-
-  const failed = data.items.filter((call) => call.status === 'failed')
-  const slow = data.items.filter((call) => call.status === 'slow')
-  const models = [...new Set(data.items.map((call) => call.model))]
-
+  const summary = useApiQuery<CallAnalyticsView>(queryKeys.admin('calls', `summary:${query}`),
+    `/api/v1/admin/calls/analytics?${query}`, { enabled: !activity.debouncing, placeholderData: keepPreviousData })
+  const page = useActivityPage<QueryPage<CallView>>(activity, tab !== 'models')
+  const models = useActivityPage<QueryPage<ModelUsageView>>(activity, tab === 'models')
+  const current = tab === 'models' ? models : page
+  const refresh = () => {
+    if (activity.range !== 'all' && activity.refreshWindow()) return
+    void summary.refetch()
+    void current.refetch()
+  }
+  const tabs = { details: t('Request details'), failures: t('Failure analysis'), slow: t('Slow requests'), models: t('Model usage') }
+  const description = tab === 'models' ? t('Call volume, reliability and latency by logical model.')
+    : tab === 'slow' ? t('Calls taking at least 10 seconds, longest first. Open a row to inspect its outcome.')
+    : tab === 'failures' ? t('Failed requests, including timeouts and rejected calls.')
+    : t('Open a request to inspect its route, usage and Trace ID.')
   return (
     <>
-      <PageHeader
-        title={t('Call analysis')}
-        description={t(
-          'Trace every model request from gateway policy to final supplier. Raw prompts and responses are not retained.',
-        )}
-        actions={
-          <AppButton
-            variant="outlined"
-            onClick={() => {
-              downloadCsv('anex-calls.csv', rows)
-            }}
-          >
-            {t('Export results')}
-          </AppButton>
-        }
-      />
-      <MetricRail
-        metrics={[
-          { label: t('Requests'), value: number(data.items.length), detail: t('Current filtered window') },
-          {
-            label: t('Success rate'),
-            value: percent(100 - (failed.length / data.items.length) * 100),
-            tone: 'positive',
-          },
-          {
-            label: t('Failures'),
-            value: failed.length,
-            detail: failed[0]?.errorCode ?? 'No failures',
-            tone: failed.length ? 'warning' : 'default',
-          },
-          {
-            label: t('P95 latency'),
-            value: `${number([...data.items].sort((a, b) => b.latency - a.latency)[2]?.latency ?? 0)} ms`,
-            detail: t('{count} slow requests', { count: slow.length }),
-          },
-        ]}
-      />
-      <Box sx={{ mt: 2.5, mb: 2 }}>
-        <Tabs
-          value={tab}
-          onChange={(_event, value) => setTab(value)}
-          variant="scrollable"
-          allowScrollButtonsMobile
-          aria-label={t('Call analysis views')}
-        >
-          <Tab label={t('Request details')} value="details" />
-          <Tab label={t('Failure analysis')} value="failures" />
-          <Tab label={t('Slow requests')} value="slow" />
-          <Tab label={t('Model usage')} value="models" />
-        </Tabs>
+      <PageHeader title={t('Call analysis')}
+        description={t('Trace every model request from gateway policy to final supplier. Raw prompts and responses are not retained.')}
+        actions={tab === 'models' ? undefined : <AppButton variant="outlined"
+          disabled={activity.debouncing || page.isPlaceholderData || !page.data?.total}
+          onClick={async () => {
+            await exportActivity('/api/v1/admin/calls/export', new URLSearchParams(query))
+            showSnackbar(t('Call records exported.'))
+          }}>{t('Export results')}</AppButton>} />
+      <Box aria-busy={activity.debouncing || summary.isPlaceholderData}>
+        <CallMetrics activity={activity} summary={summary} />
       </Box>
-      {tab === 'models' ? (
-        <Panel title={t('Model usage')} description={t('Call volume, reliability and latency by logical model.')}>
-          <BarChart
-            slots={chartNoDataSlots}
-            height={340}
-            series={[
-              {
-                data: models.map((name) => data.items.filter((call) => call.model === name).length),
-                label: t('Requests'),
-                color: theme.palette.primary.main,
-              },
-            ]}
-            xAxis={[{ scaleType: 'band', data: models }]}
-            margin={{ left: 50, right: 20, top: 20, bottom: 70 }}
-          />
-        </Panel>
-      ) : (
-        <Panel
-          title={t('Requests')}
-          bodySx={{ p: 0 }}
-          actions={
-            <Box sx={{ width: '100%', px: 2.5, pt: 2 }}>
-              <FilterBar
-                search={search}
-                onSearchChange={setSearch}
-                searchLabel={t('Actor, trace, model or supplier')}
-                filters={[
-                  {
-                    name: 'status',
-                    label: t('Status'),
-                    value: status,
-                    onChange: setStatus,
-                    options: [
-                      { value: 'success', label: t('Success') },
-                      { value: 'failed', label: t('Failed') },
-                      { value: 'slow', label: t('Slow') },
-                    ],
-                  },
-                  {
-                    name: 'model',
-                    label: t('Model'),
-                    value: model,
-                    onChange: setModel,
-                    options: models.map((name) => ({ value: name, label: name })),
-                  },
-                ]}
-              />
-            </Box>
-          }
-        >
-          {rows.length === 0 ? (
-            <EmptyState
-              title={t('No calls match these filters')}
-              detail={t('Reset the filters or widen the time range.')}
-            />
-          ) : (
-            <AppDataGrid
-              rows={rows}
-              columns={columns}
-              onRowClick={(row) => setSelected(row.row)}
-              getRowId={(row) => row.id}
-              density="compact"
-              sx={{ border: 0, borderRadius: 0 }}
-            />
-          )}
-        </Panel>
-      )}
+      <Tabs value={tab} onChange={(_event, value: CallTab) => activity.setTab(value)} variant="scrollable"
+        allowScrollButtonsMobile={!fitTabs} aria-label={t('Call analysis views')}
+        sx={{ mt: 2, mb: 2, ...(fitTabs ? { '& .MuiTab-root': { flex: 1, minWidth: 0, px: 0.5, whiteSpace: 'nowrap' } } : {}) }}>
+        {(Object.keys(tabs) as CallTab[]).map((key) => <Tab key={key} id={`call-tab-${key}`} aria-controls="call-results" value={key} label={tabs[key]} />)}
+      </Tabs>
+      <Panel inlineActions title={tabs[tab]} description={description} actions={<AppButton variant="text" size="small" onClick={refresh}
+        loading={current.isFetching || summary.isFetching} disabled={activity.debouncing}>{t('Refresh')}</AppButton>}>
+        <Stack role="tabpanel" id="call-results" aria-labelledby={`call-tab-${tab}`} spacing={2.5} sx={{ minWidth: 0 }}>
+          <CallFilters activity={activity} modelNames={(tab === 'models' ? models : page).data?.items.map((row) => row.model) ?? []} />
+          {tab === 'models' ? <ModelRows activity={activity} page={models} />
+            : <CallRows activity={activity} page={page} onSelect={setSelected} />}
+          {summary.data ? <Typography variant="caption" color="text.secondary">
+            {t('Filtered total: {cost} · P50 {p50} ms · P99 {p99} ms', {
+              cost: currency.format(summary.data.cost, summary.data.currency), p50: number(summary.data.p50), p99: number(summary.data.p99),
+            })}
+          </Typography> : null}
+        </Stack>
+      </Panel>
       <DetailDrawer
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
@@ -261,37 +165,49 @@ export function CallsPage() {
       >
         {selected ? (
           <Stack spacing={2.5}>
-            <Stack direction="row" spacing={1}>
-              <StatusChip label={t(String(selected.status))} />
-              <StatusChip label={t('{count} retries', { count: selected.retries })} tone="info" />
+            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+              <StatusChip label={selected.status === 'failed' ? t('Failed') : t('Success')} />
+              {selected.latency >= 10_000 ? <StatusChip label={t('Slow (≥10 s)')} tone="warning" /> : null}
+              <AppButton size="small" variant="text" onClick={async () => {
+                const copied = await copyTextToClipboard(selected.traceId)
+                showSnackbar(t(copied ? 'Trace ID copied.' : 'Copy failed. Select the Trace ID and copy it manually.'), copied ? 'success' : 'error')
+              }}>{t('Copy Trace ID')}</AppButton>
             </Stack>
             <Box>
               <Typography variant="h4" component="h3">{t('Request metadata')}</Typography>
-              <DetailField label="Actor:" color="text.secondary">
-                {selected.actor}
-              </DetailField>
-              <DetailField label="Organization:" color="text.secondary">
-                {selected.organization}
-              </DetailField>
-              <DetailField label="Time:" color="text.secondary">
-                {formatDate(selected.occurredAt)}
-              </DetailField>
-              <DetailField label="Final supplier:" color="text.secondary">
-                {selected.supplier}
-              </DetailField>
+              <DetailField label="Actor:" color="text.secondary">{selected.actor}</DetailField>
+              <DetailField label="Organization:" color="text.secondary">{selected.organization}</DetailField>
+              <DetailField label="Time:" color="text.secondary">{formatDate(selected.occurredAt)}</DetailField>
+              <DetailField label="Protocol:" color="text.secondary">{selected.protocol || '—'}</DetailField>
+              <DetailField label="HTTP status:" color="text.secondary">{selected.httpStatus ?? '—'}</DetailField>
+              <DetailField label="Final supplier:" color="text.secondary">{selected.supplier}</DetailField>
+              {selected.upstreamModel && selected.upstreamModel !== selected.model ? (
+                <DetailField label="Upstream model:" color="text.secondary">{selected.upstreamModel}</DetailField>
+              ) : null}
               <DetailField label="Tokens:" color="text.secondary">
-                {number(selected.tokens)} {t('· Cost:')} {currency.format(selected.cost)} {t('· Latency:')}{' '}
+                {number(selected.tokens)} {t('· Cost:')} {currency.format(selected.cost, selected.currency)} {t('· Latency:')}{' '}
                 {number(selected.latency)} ms
               </DetailField>
+              <DetailField label="First token:" color="text.secondary">
+                {selected.firstTokenLatency == null ? '—' : `${number(selected.firstTokenLatency)} ms`}
+              </DetailField>
+              <DetailField label="Retries:" color="text.secondary">{number(selected.retries)} · {t('Failovers:')} {number(selected.failovers ?? 0)}</DetailField>
             </Box>
             <Box>
               <Typography variant="h4" component="h3">{t('Route decision')}</Typography>
-              <Typography variant="body2" color="text.secondary">
-                {t('Matched lowest-latency policy after health screening.')}{' '}
-                {selected.retries > 0
-                  ? `${selected.retries} retry attempt(s) were made before the final result.`
-                  : 'No retry was required.'}
+              {selected.route?.routeDefinitionId ? (
+                <DetailField label="Route:" color="text.secondary">
+                  {selected.route.routeDefinitionId}{selected.route.routeDefinitionVersion != null ? ` · v${selected.route.routeDefinitionVersion}` : ''}
+                </DetailField>
+              ) : null}
+              <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                {selected.route?.explanation || t('No route explanation was recorded.')}
               </Typography>
+              {selected.route?.pathNodeIds?.length ? (
+                <Box component="code" sx={{ display: 'block', mt: 1, fontFamily: tokens.font.mono, overflowWrap: 'anywhere' }}>
+                  {selected.route.pathNodeIds.join(' → ')}
+                </Box>
+              ) : null}
             </Box>
             {selected.errorCode ? (
               <Box>
@@ -310,7 +226,7 @@ export function CallsPage() {
               </AppButton>
               <AppButton
                 component={Link}
-                to={`/admin/audit-logs?trace=${selected.traceId}`}
+                to={`/admin/audit-logs?trace=${encodeURIComponent(selected.traceId)}`}
                 onClick={() => setSelected(null)}
                 size="small"
               >

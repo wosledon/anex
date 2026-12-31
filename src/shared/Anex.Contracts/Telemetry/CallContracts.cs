@@ -8,6 +8,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to share the call list and analysis filters (2026-12-31).
+// Modified to retain the reported policy identity for approval audit queries (2026-12-31).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -50,6 +52,19 @@ public sealed record ResourceUsageReference(
     [property: JsonPropertyName("resourceType")] string ResourceType,
     [property: JsonPropertyName("contentHash")] string? ContentHash);
 
+public sealed record CallQuery(
+    [property: JsonPropertyName("organizationId")] string? OrganizationId = null,
+    [property: JsonPropertyName("model")] string? Model = null,
+    [property: JsonPropertyName("supplierId")] string? SupplierId = null,
+    [property: JsonPropertyName("status")] string? Status = null,
+    [property: JsonPropertyName("outcome")] string? Outcome = null,
+    [property: JsonPropertyName("traceId")] string? TraceId = null,
+    [property: JsonPropertyName("from")] DateTimeOffset? From = null,
+    [property: JsonPropertyName("to")] DateTimeOffset? To = null,
+    [property: JsonPropertyName("page")] int Page = 1,
+    [property: JsonPropertyName("pageSize")] int PageSize = 50,
+    [property: JsonPropertyName("search")] string? Search = null);
+
 public sealed record CallDetail(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("traceId")] string TraceId,
@@ -76,7 +91,10 @@ public sealed record CallDetail(
     [property: JsonPropertyName("cost")] Money Cost,
     [property: JsonPropertyName("routeDecision")] Anex.Contracts.Routing.RouteDecisionTrace? RouteDecision,
     [property: JsonPropertyName("resources")] IReadOnlyList<ResourceUsageReference> Resources,
-    [property: JsonPropertyName("error")] CallError? Error = null);
+    [property: JsonPropertyName("error")] CallError? Error = null,
+    [property: JsonPropertyName("employeeName")] string? EmployeeName = null,
+    [property: JsonPropertyName("organizationName")] string? OrganizationName = null,
+    [property: JsonPropertyName("supplierName")] string? SupplierName = null);
 
 public sealed record CallAnalyticsSummary(
     [property: JsonPropertyName("requestCount")] long RequestCount,
@@ -92,7 +110,8 @@ public sealed record CallAnalyticsSummary(
     [property: JsonPropertyName("p95DurationMilliseconds")] decimal P95DurationMilliseconds,
     [property: JsonPropertyName("p99DurationMilliseconds")] decimal P99DurationMilliseconds,
     [property: JsonPropertyName("timeoutCount")] long TimeoutCount,
-    [property: JsonPropertyName("slowRequestRate")] decimal SlowRequestRate);
+    [property: JsonPropertyName("slowRequestRate")] decimal SlowRequestRate,
+    [property: JsonPropertyName("slowRequestCount")] long SlowRequestCount = 0);
 
 public sealed record ModelUsageSummary(
     [property: JsonPropertyName("modelId")] string ModelId,
@@ -142,4 +161,7 @@ public sealed record ApprovalEventSummary(
     [property: JsonPropertyName("requestedAt")] DateTimeOffset RequestedAt,
     [property: JsonPropertyName("resolvedAt")] DateTimeOffset? ResolvedAt,
     [property: JsonPropertyName("sourceSystem")] string SourceSystem,
-    [property: JsonPropertyName("signatureOrHash")] string SignatureOrHash);
+    [property: JsonPropertyName("signatureOrHash")] string SignatureOrHash,
+    [property: JsonPropertyName("sourcePolicyId")] string? SourcePolicyId = null,
+    [property: JsonPropertyName("sourcePolicyVersion")] string? SourcePolicyVersion = null,
+    [property: JsonPropertyName("employeeName")] string? EmployeeName = null);

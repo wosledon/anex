@@ -13,6 +13,7 @@
 // Modified to prevent mobile filter fields from stretching over the results (2026-12-30).
 // Modified to allow atomic reset of URL-backed filters (2026-12-31).
 // Modified to preserve user-provided organization labels while translating system copy (2026-12-31).
+// Modified to give empty filters explicit labels and flexible sizing (2026-12-31).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -26,6 +27,8 @@ export type SelectFilter = {
   label: string
   value: string
   options: { value: string; label: ReactNode }[]
+  emptyLabel?: string
+  width?: number
   onChange: (value: string) => void
 }
 
@@ -36,7 +39,9 @@ export function FilterBar({
   filters,
   actions,
   onReset,
+  compact = false,
 }: {
+  compact?: boolean
   search?: string
   searchLabel?: string
   onSearchChange?: (value: string) => void
@@ -58,6 +63,16 @@ export function FilterBar({
           flexGrow: { xs: 0, sm: 1 },
           flexBasis: { xs: 'auto', sm: 280 },
         },
+        ...(compact ? {
+          '@media (max-width: 599.95px)': {
+            display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', rowGap: 1.5,
+            '& > .MuiStack-root': { gridColumn: '1 / -1' },
+          },
+          '@media (min-width: 380px) and (max-width: 599.95px)': {
+            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 2,
+            '& > .MuiFormControl-root:nth-of-type(4):last-of-type': { gridColumn: '1 / -1' },
+          },
+        } : {}),
       }}
     >
       {onSearchChange ? (
@@ -66,7 +81,7 @@ export function FilterBar({
           onChange={(event) => onSearchChange(event.target.value)}
           label={t(searchLabel ?? t('Search'))}
           fullWidth={false}
-          sx={{ width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 240 } }}
+          sx={{ width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 240 }, gridColumn: compact ? '1 / -1' : undefined }}
         />
       ) : null}
       {filters?.map((filter) => (
@@ -75,9 +90,11 @@ export function FilterBar({
           label={t(filter.label)}
           value={filter.value}
           onChange={(event) => filter.onChange(event.target.value)}
-          options={filter.options}
+          options={filter.emptyLabel && !filter.options.some((option) => option.value === '')
+            ? [{ value: '', label: filter.emptyLabel }, ...filter.options]
+            : filter.options}
           fullWidth={false}
-          sx={{ width: { xs: '100%', sm: 148 }, minWidth: 0 }}
+          sx={{ width: { xs: '100%', sm: filter.width ?? 148 }, minWidth: 0 }}
         />
       ))}
       <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: { md: 0 }, flexShrink: 0, alignSelf: { sm: 'flex-end' } }} flexWrap="wrap">

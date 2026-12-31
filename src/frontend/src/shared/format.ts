@@ -8,6 +8,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to preserve sub-cent usage costs and provide a CSV download target (2026-12-31).
+// Modified to keep formula-like text inert in audit CSV exports (2026-12-31).
 
 import { getLocale, localeTag } from './i18n'
 
@@ -23,7 +25,8 @@ export function money(value: number, currencyCode = 'CNY', locale = getLocale())
   return new Intl.NumberFormat(localeTag(locale), {
     style: 'currency',
     currency: currencyCode,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: Math.abs(value) > 0 && Math.abs(value) < 0.01 ? 2 : undefined,
+    maximumFractionDigits: Math.abs(value) > 0 && Math.abs(value) < 0.01 ? 8 : 2,
   }).format(value)
 }
 
@@ -65,14 +68,22 @@ export function formatDateOnly(value: string, locale = getLocale()) {
   }).format(date)
 }
 
+export function csvLine(values: unknown[]) {
+  return values.map((value) => {
+    const text = String(value ?? '')
+    const safe = typeof value === 'string' && /^[=+\-@]/.test(text.trimStart()) ? `'${text}` : text
+    return `"${safe.replaceAll('"', '""')}"`
+  }).join(',')
+}
+
 export function downloadCsv(filename: string, rows: Record<string, unknown>[]) {
   if (rows.length === 0) return
   const headers = Object.keys(rows[0])
-  const escape = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
-  const csv = [
-    headers.map(escape).join(','),
-    ...rows.map((row) => headers.map((header) => escape(row[header])).join(',')),
-  ].join('\n')
+  const csv = [csvLine(headers), ...rows.map((row) => csvLine(headers.map((header) => row[header])))].join('\n')
+  downloadFile(filename, csv)
+}
+
+export function downloadFile(filename: string, csv: string) {
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))
   const anchor = document.createElement('a')
   anchor.href = url

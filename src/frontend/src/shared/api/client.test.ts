@@ -9,6 +9,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to cover authorization-code form encoding (2026-12-29).
+// Modified to verify authenticated CSV text and filtered downloads (2026-12-31).
+// Modified to cover scoped approval view adaptation through the live client (2026-12-31).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -48,6 +50,45 @@ describe('API client', () => {
     )
     const headers = vi.mocked(fetch).mock.calls[0]?.[1]?.headers as Headers
     expect(headers.get('Authorization')).toBe('Bearer access-token')
+  })
+
+  it('uses the approval view adapter on the authenticated audit route', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    vi.mocked(fetch).mockResolvedValue(jsonResponse({
+      totalCount: 1,
+      items: [{ eventId: 'event-1', traceId: 'trace-1', status: 'requested', signatureOrHash: '' }],
+    }))
+    const { apiRequest } = await import('./client')
+    await expect(apiRequest('/v1/approval-events?traceId=trace-1&page=1')).resolves.toMatchObject({
+      total: 1, items: [{ id: 'event-1', result: 'pending', integrity: 'missing' }],
+    })
+    expect(fetch).toHaveBeenCalledWith('http://api.test/v1/approval-events?traceId=trace-1&page=1', expect.objectContaining({ credentials: 'include' }))
+  })
+
+  it('downloads filtered CSV as text with the same authentication and refresh flow', async () => {
+    vi.stubEnv('VITE_API_MODE', 'live')
+    const format = await import('../format')
+    const download = vi.spyOn(format, 'downloadFile').mockImplementation(() => {})
+    try {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(jsonResponse({}, 401))
+        .mockResolvedValueOnce(jsonResponse({ accessToken: 'renewed' }))
+        .mockResolvedValueOnce(new Response('traceId,status\nabc,success\n', { headers: { 'Content-Type': 'text/csv' } }))
+      const { exportActivity, setAccessToken } = await import('./client')
+      setAccessToken('expired')
+      await exportActivity('/api/v1/admin/calls/export', new URLSearchParams({ status: 'success', search: 'a b' }))
+      const [url, init] = vi.mocked(fetch).mock.calls[2]
+      expect(url).toBe('http://api.test/api/v1/admin/calls/export?status=success&search=a+b')
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer renewed')
+      expect(download).toHaveBeenCalledWith('anex-calls.csv', 'traceId,status\nabc,success\n')
+    } finally {
+      download.mockRestore()
+    }
+  })
+
+  it('quotes formula-like audit text without changing numeric CSV values', async () => {
+    const { csvLine } = await import('../format')
+    expect(csvLine(['  =tool("write")', -2])).toBe(`"'  =tool(""write"")","-2"`)
   })
 
   it('preserves form encoding for authorization-code exchange', async () => {

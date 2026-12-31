@@ -20,16 +20,22 @@
 // Modified to match case-insensitive offer IDs and prevent rapid mock organization collisions (2026-12-31).
 // Modified to preview and apply distinct employee transfers and organization subtree moves (2026-12-31).
 // Modified to model individual sign-outs, other sessions and device-wide revocation (2026-12-31).
+// Modified to return native employee model test responses (2026-12-31).
+// Modified to honor scoped call filters, server pagination and filtered exports (2026-12-31).
+// Modified to exercise all-time requests and fast results near the slow threshold (2026-12-31).
+// Modified to provide scoped approval audit fixtures and reported source evidence (2026-12-31).
 
 import type { components } from '../api-schema'
 import { collectDescendants } from '../organization-tree'
 import type {
+  ActivityPageView,
   AlertView,
   ApiKeyView,
   ApprovalEventView,
   AssetView,
   AuditView,
   BudgetView,
+  CallAnalyticsView,
   CallView,
   ConfigReleaseView,
   CostRowView,
@@ -39,6 +45,7 @@ import type {
   EmployeeModelView,
   EmployeeOverviewView,
   IdentityProviderView,
+  ModelUsageView,
   ModelView,
   OrganizationView,
   OverviewView,
@@ -306,20 +313,30 @@ const trend: TrendPoint[] = Array.from({ length: 14 }, (_, index) => ({
 
 const calls: CallView[] = Array.from({ length: 24 }, (_, index) => ({
   id: `call-${index + 1}`,
-  occurredAt: iso(20, 13 - (index % 8), 54 - (index % 40)),
+  occurredAt: new Date(Date.UTC(2026, 11, 20, 13, 54 - index * 2)).toISOString(),
   actor:
     index % 5 === 0 ? `workload:revenue-ops-${index % 3}` : ['Lin Wei', 'Chen Yu', 'Sofia Martins', '王岚'][index % 4],
   organization: ['Platform Engineering', 'Data Intelligence', 'Customer Operations', 'Security'][index % 4],
-  model: employeeModels[index % employeeModels.length].code,
+  organizationId: ['org-platform', 'org-data', 'org-ops', 'org-security'][index % 4],
+  model: models[index % models.length].code,
   supplier: suppliers[index % suppliers.length].name,
-  status: index % 11 === 0 ? 'failed' : index % 7 === 0 ? 'slow' : 'success',
+  supplierId: suppliers[index % suppliers.length].id,
+  protocol: models[index % models.length].protocol,
+  currency: 'CNY',
+  route: {
+    routeDefinitionId: `route-${index % 2 ? 'atlas' : 'aurora'}`, routeDefinitionVersion: 42,
+    pathNodeIds: ['request', `route-${index % 2 ? 'atlas' : 'aurora'}`, `model-${index % models.length + 1}`, suppliers[index % suppliers.length].id],
+    explanation: index % 2 ? 'Highest priority supplier available' : 'Primary route selected',
+  },
+  status: index % 11 === 0 ? 'failed' : index % 7 === 0 || index === 8 ? 'slow' : 'success',
   tokens: 1400 + ((index * 811) % 14000),
   cost: 0.18 + ((index * 37) % 260) / 100,
-  latency: 420 + ((index * 173) % 2600),
+  latency: index % 11 === 0 ? 12_400 : index === 14 ? 9_999 : index % 7 === 0 || index === 8 ? 10_000 : 420 + ((index * 173) % 2600),
   traceId: `01K8X${String(index + 1).padStart(10, '0')}`,
   errorCode: index % 11 === 0 ? 'upstream_rate_limited' : undefined,
   retries: index % 11 === 0 ? 2 : index % 7 === 0 ? 1 : 0,
 }))
+calls.push({ ...calls[0], id: 'call-archive', occurredAt: iso(12, 13, 54), traceId: '01K8XARCHIVE01' })
 
 let routeGraph: RouteGraphView = {
   routeId: 'route-aurora',
@@ -1212,17 +1229,6 @@ const audit: AuditView[] = [
     type: 'management',
   },
   {
-    id: 'audit-3',
-    occurredAt: iso(20, 12, 58),
-    actor: 'tool:code-cli',
-    event: 'Approval resolved',
-    object: 'repository.write',
-    result: 'success',
-    traceId: '01K8XAPR00001',
-    integrity: 'verified',
-    type: 'approval',
-  },
-  {
     id: 'audit-4',
     occurredAt: iso(20, 11, 24),
     actor: 'Chen Yu',
@@ -1268,7 +1274,7 @@ const employeeOverview: EmployeeOverviewView = {
 
 const usage: UsageView[] = Array.from({ length: 18 }, (_, index) => ({
   id: `usage-${index + 1}`,
-  occurredAt: iso(20, 13 - (index % 6), 58 - (index % 45)),
+  occurredAt: new Date(Date.UTC(2026, 11, 20, 13, 58 - index)).toISOString(),
   resource:
     index % 4 === 1
       ? 'Code review assistant'
@@ -1278,10 +1284,11 @@ const usage: UsageView[] = Array.from({ length: 18 }, (_, index) => ({
           ? 'repository.write approval'
           : employeeModels[index % employeeModels.length].code,
   type: (['model', 'tool', 'mcp', 'approval'] as const)[index % 4],
-  status: index % 9 === 0 ? 'failed' : 'success',
-  tokens: 240 + ((index * 389) % 6200),
-  cost: 0.01 + ((index * 7) % 90) / 100,
-  latency: 180 + ((index * 97) % 1700),
+  status: index % 4 === 3 ? (index % 9 === 0 ? 'rejected' : 'approved') : index % 9 === 0 ? 'failed' : 'success',
+  tokens: index % 4 === 0 ? 240 + ((index * 389) % 6200) : 0,
+  cost: index % 4 === 0 ? 0.01 + ((index * 7) % 90) / 100 : null,
+  currency: 'CNY',
+  latency: index % 9 === 0 ? 10_500 : 180 + ((index * 97) % 1700),
   traceId: `01K8XUSE${String(index + 1).padStart(5, '0')}`,
   resourceId: index % 4 === 0 ? undefined : `res-${(index % 6) + 1}`,
   version: index % 4 === 0 ? undefined : `v${(index % 3) + 1}.${index % 5}`,
@@ -1295,10 +1302,15 @@ const approvals: ApprovalEventView[] = [
     tool: 'repository.write',
     result: 'approved',
     approver: 'Lin Wei',
+    employee: 'Lin Wei',
+    sourceSystem: 'code-cli',
+    sourcePolicyId: 'repository-write',
+    sourcePolicyVersion: 'v2',
+    reason: 'Reviewed change',
     requestedAt: iso(20, 13, 18),
     resolvedAt: iso(20, 13, 19),
-    traceId: '01K8XAPR00001',
-    integrity: 'verified',
+    traceId: usage[3].traceId,
+    integrity: 'reported',
   },
   {
     id: 'approval-2',
@@ -1306,10 +1318,15 @@ const approvals: ApprovalEventView[] = [
     tool: 'mcp.filesystem.write',
     result: 'rejected',
     approver: 'Lin Wei',
+    employee: 'Lin Wei',
+    sourceSystem: 'code-cli',
+    sourcePolicyId: 'filesystem-write',
+    sourcePolicyVersion: 'v3',
+    reason: 'Outside the workspace',
     requestedAt: iso(20, 12, 42),
     resolvedAt: iso(20, 12, 43),
     traceId: '01K8XAPR00002',
-    integrity: 'verified',
+    integrity: 'reported',
   },
   {
     id: 'approval-3',
@@ -1317,10 +1334,14 @@ const approvals: ApprovalEventView[] = [
     tool: 'shell.execute',
     result: 'expired',
     approver: '—',
+    employee: 'Lin Wei',
+    sourceSystem: 'code-cli',
+    sourcePolicyId: 'shell-execute',
+    sourcePolicyVersion: 'v1',
     requestedAt: iso(20, 11, 30),
     resolvedAt: iso(20, 11, 35),
     traceId: '01K8XAPR00003',
-    integrity: 'verified',
+    integrity: 'reported',
   },
 ]
 
@@ -1637,6 +1658,113 @@ function executeMigration({ previewId, confirmationToken }: Schema['ExecuteOrgan
     migrationId: crypto.randomUUID(), executedAt: new Date().toISOString(),
     affectedOrganizationCount: affectedOrganizations, affectedEmployeeCount: employees.length,
   }
+}
+
+function pageRows<T>(rows: T[], params: URLSearchParams) {
+  const page = Math.max(1, Number(params.get('page') ?? 1))
+  const pageSize = Math.min(500, Math.max(1, Number(params.get('pageSize') ?? 50)))
+  return { items: rows.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total: rows.length }
+}
+
+function matchingCalls(params: URLSearchParams) {
+  const search = params.get('search')?.trim().toLowerCase()
+  const status = params.get('status')
+  const outcome = params.get('outcome')
+  const model = params.get('model')
+  const supplier = params.get('supplierId')
+  const organization = params.get('organizationId')
+  const from = Date.parse(params.get('from') ?? '')
+  const to = Date.parse(params.get('to') ?? '')
+  const trace = params.get('traceId')
+  const rows = calls.filter((call) => {
+    const timestamp = Date.parse(call.occurredAt)
+    const result = call.status === 'failed' ? 'failed' : 'success'
+    const slow = call.latency >= 10_000
+    return (!search || [call.actor, call.traceId, call.model, call.supplier, call.organization].some((text) => text.toLowerCase().includes(search))) &&
+      (!model || call.model === model) && (!supplier || call.supplierId === supplier) && (!trace || call.traceId === trace) &&
+      (!organization || call.organizationId === organization) && !(timestamp < from) && !(timestamp >= to) &&
+      (!outcome || outcome === result) && (!status || status === result || (status === 'slow' && slow))
+  })
+  return status === 'slow' ? rows.sort((a, b) => b.latency - a.latency) : rows
+}
+
+function callSummary(rows: CallView[]): CallAnalyticsView {
+  const count = rows.length
+  const durations = rows.map((call) => call.latency).sort((a, b) => a - b)
+  const percentile = (rank: number) => durations[Math.ceil(rank * count) - 1] ?? 0
+  const successes = rows.filter((call) => call.status !== 'failed').length
+  const slow = rows.filter((call) => call.latency >= 10_000).length
+  return {
+    requests: count, successes, failures: count - successes, successRate: count ? successes / count * 100 : 0,
+    slow, slowRate: count ? slow / count * 100 : 0, p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99),
+    tokens: rows.reduce((sum, call) => sum + call.tokens, 0), cost: rows.reduce((sum, call) => sum + call.cost, 0), currency: 'CNY',
+  }
+}
+
+function modelUsage(rows: CallView[], params: URLSearchParams) {
+  const groups = new Map<string, CallView[]>()
+  for (const row of rows) {
+    const group = groups.get(row.model) ?? []
+    group.push(row)
+    groups.set(row.model, group)
+  }
+  const summaries = [...groups.values()].sort((a, b) => b.length - a.length).map((group): ModelUsageView => {
+    const successes = group.filter((call) => call.status !== 'failed').length
+    return {
+      id: models.find((model) => model.code === group[0].model)?.id ?? group[0].model, model: group[0].model,
+      calls: group.length, callers: new Set(group.map((row) => row.actor)).size, successRate: successes / group.length * 100,
+      averageLatency: group.reduce((sum, call) => sum + call.latency, 0) / group.length,
+      cost: group.reduce((sum, call) => sum + call.cost, 0), currency: 'CNY',
+    }
+  })
+  return pageRows(summaries, params)
+}
+
+function usageRows(params: URLSearchParams, applyOutcome = true) {
+  const search = params.get('search')?.trim().toLowerCase()
+  const status = params.get('status')
+  const type = params.get('eventType')
+  const model = params.get('model')
+  const trace = params.get('traceId')
+  const from = Date.parse(params.get('from') ?? '')
+  const to = Date.parse(params.get('to') ?? '')
+  return usage.filter((row) => {
+    const timestamp = Date.parse(row.occurredAt)
+    const success = row.status === 'approved' ? 'success' : ['rejected', 'expired', 'revoked', 'cancelled'].includes(row.status) ? 'failed' : row.status
+    return (!search || [row.resource, row.resourceId, row.traceId].some((text) => text?.toLowerCase().includes(search))) &&
+      (!trace || trace === row.traceId) && (!type || type === row.type) && (!model || (row.type === 'model' && row.resource === model)) &&
+      !(timestamp < from) && !(timestamp >= to) && (!applyOutcome || !status || status === success || (status === 'slow' && row.latency >= 10_000))
+  })
+}
+
+function activitySummary(params: URLSearchParams): ActivityPageView {
+  const completed = usageRows(params, false).filter((row) => row.type !== 'approval')
+  const today = usage.filter((row) => row.type !== 'approval' && row.occurredAt.startsWith('2026-12-20'))
+  const successes = completed.filter((row) => row.status === 'success').length
+  return {
+    ...pageRows(usageRows(params), params), todayCount: today.length,
+    successRate: completed.length ? successes / completed.length * 100 : null,
+    todayCost: today.reduce((sum, row) => sum + (row.cost ?? 0), 0), currency: 'CNY',
+  }
+}
+
+function activityCsv(rows: (CallView | UsageView)[], personal: boolean) {
+  const escape = (value: string | number | null) => {
+    const text = String(value ?? '')
+    const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+    return `"${safe.replaceAll('"', '""')}"`
+  }
+  const headers = personal ? 'traceId,occurredAt,type,resource,resourceId,version,result,durationMs,tokens,cost,currency'
+    : 'traceId,occurredAt,model,protocol,status,durationMs,inputTokens,outputTokens,cost,currency'
+  const lines = rows.map((row) => {
+    const values = 'model' in row ? [
+      row.traceId, row.occurredAt, row.model, row.protocol ?? '', row.status === 'failed' ? 'failure' : 'success', row.latency, '', '', row.cost, row.currency ?? 'CNY',
+    ] : [
+      row.traceId, row.occurredAt, row.type, row.resource, row.resourceId ?? '', row.version ?? '', row.status, row.latency, row.tokens || null, row.cost, row.cost == null ? '' : row.currency ?? 'CNY',
+    ]
+    return values.map(escape).join(',')
+  })
+  return [headers, ...lines].join('\n') + '\n'
 }
 
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
@@ -2400,6 +2528,47 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     adjustMembershipTotals(current.organizationId, undefined)
     return { id, deleted: true } as T
   }
+  if (method === 'POST' && ['/v1/chat/completions', '/v1/responses', '/v1/messages', '/v1/embeddings', '/v1/rerank'].includes(url.pathname)) {
+    const { model } = JSON.parse(String(init.body ?? '{}')) as { model: string }
+    const traceId = new Headers(init.headers).get('X-Trace-Id')
+    if (traceId && /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(traceId) && !usage.some((row) => row.traceId === traceId)) {
+      const retrieval = url.pathname === '/v1/embeddings' || url.pathname === '/v1/rerank'
+      usage.unshift({
+        id: `usage-${traceId}`, occurredAt: new Date().toISOString(), resource: model, resourceId: model,
+        type: 'model', status: 'success', tokens: retrieval ? 12 : 16, cost: 0.001, currency: 'CNY', latency: 84, traceId,
+      })
+    }
+    if (url.pathname === '/v1/embeddings') {
+      return {
+        object: 'list', model, data: [{ object: 'embedding', index: 0, embedding: [0.1, 0.2, 0.3] }],
+        usage: { prompt_tokens: 12, total_tokens: 12 },
+      } as T
+    }
+    if (url.pathname === '/v1/rerank') {
+      return {
+        id: 'rerank-mock', object: 'list', model, results: [{ index: 0, relevance_score: 0.9 }, { index: 1, relevance_score: 0.4 }],
+        usage: { input_tokens: 12, total_tokens: 12 },
+      } as T
+    }
+    if (url.pathname === '/v1/messages') {
+      return {
+        id: 'msg-mock', type: 'message', role: 'assistant', model, content: [{ type: 'text', text: 'Mock response.' }],
+        stop_reason: 'end_turn', usage: { input_tokens: 12, output_tokens: 4 },
+      } as T
+    }
+    if (url.pathname === '/v1/responses') {
+      return {
+        id: 'resp-mock', object: 'response', status: 'completed', model,
+        output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Mock response.' }] }],
+        usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+      } as T
+    }
+    return {
+      id: 'chatcmpl-mock', object: 'chat.completion', model,
+      choices: [{ index: 0, message: { role: 'assistant', content: 'Mock response.' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+    } as T
+  }
   if (method !== 'GET' && method !== 'HEAD') {
     return { ok: true, id: `created-${Date.now()}` } as T
   }
@@ -2452,8 +2621,27 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       payload = rangeOverview
       break
     case '/api/v1/admin/calls':
-      payload = { items: calls, total: calls.length }
+    case '/api/v1/admin/calls/slow': {
+      const filters = new URLSearchParams(url.searchParams)
+      if (url.pathname.endsWith('/slow')) filters.set('status', 'slow')
+      payload = pageRows(matchingCalls(filters), filters)
       break
+    }
+    case '/api/v1/admin/calls/analytics':
+      payload = callSummary(matchingCalls(url.searchParams))
+      break
+    case '/api/v1/admin/calls/models':
+      payload = modelUsage(matchingCalls(url.searchParams), url.searchParams)
+      break
+    case '/api/v1/admin/calls/export':
+      return activityCsv(matchingCalls(url.searchParams), false) as T
+    case '/api/v1/me/activity':
+      payload = activitySummary(url.searchParams)
+      break
+    case '/api/v1/me/activity/export':
+      return activityCsv(usageRows(url.searchParams), true) as T
+    case '/api/v1/me/usage/export':
+      return activityCsv(usageRows(url.searchParams).filter((row) => row.type === 'model'), true) as T
     case '/api/v1/admin/suppliers':
       payload = { items: suppliers, total: suppliers.length }
       break
@@ -2693,11 +2881,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       }
       break
     case '/api/v1/admin/audit-logs':
-      payload = {
-        items: audit,
-        total: audit.length,
-        integrity: { algorithm: 'SHA-256', verified: 99.98, lastArchive: iso(20, 3) },
-      }
+      payload = { items: audit, total: audit.length }
       break
     case '/api/v1/admin/workloads':
       payload = {
@@ -2827,16 +3011,23 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       })), total: personalSuppliers.length }
       break
     case '/api/v1/me/usage':
-      payload = { items: usage, total: usage.length }
+      payload = pageRows(usageRows(url.searchParams).filter((row) => row.type === 'model'), url.searchParams)
       break
     case '/api/v1/me/approval-events':
-      payload = { items: approvals, total: approvals.length }
+    case '/v1/approval-events': {
+      const trace = url.searchParams.get('traceId')
+      const status = url.searchParams.get('status')
+      const rows = approvals.filter((event) => (!trace || event.traceId === trace) &&
+        (!status || (event.result === 'pending' ? 'requested' : event.result) === status))
+      payload = pageRows(rows, url.searchParams)
       break
+    }
     case '/api/v1/me/quotas':
       payload = {
         quotas: [
           {
             id: 'eq-1',
+            subjectType: 'employee',
             scope: 'Personal tokens',
             dimension: 'tokens' as const,
             used: 1420000,
@@ -2847,6 +3038,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
           },
           {
             id: 'eq-2',
+            subjectType: 'employee',
             scope: 'Personal requests',
             dimension: 'requests' as const,
             used: 1840,

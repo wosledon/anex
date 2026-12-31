@@ -19,10 +19,13 @@
 // Modified to check complete administrator directories and independent sync history (2026-12-31).
 // Modified to verify paginated device sessions and nullable MFA evidence (2026-12-31).
 // Modified to avoid inferring an active session from the first device in a page (2026-12-31).
+// Modified to verify call status, latency boundaries and report currency (2026-12-31).
+// Modified to verify scoped source approval evidence without claiming verification (2026-12-31).
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
 import type {
+  ActivityPageView,
   CallView,
   DeviceView,
   EmployeeModelView,
@@ -123,7 +126,7 @@ const request = async <T>(path: string): Promise<T> => {
 }
 
 describe('live API adapters', () => {
-  it('maps call DTOs and resolves scoped reference names', async () => {
+  it('maps call DTOs and falls back to recorded IDs when display names are unavailable', async () => {
     const result = await adaptLiveResponse<QueryPage<CallView>>(
       '/api/v1/admin/calls',
       {
@@ -150,13 +153,55 @@ describe('live API adapters', () => {
       request,
     )
     expect(result.items[0]).toMatchObject({
-      actor: 'Lin Wei',
-      organization: 'Engineering',
-      supplier: 'Northstar',
+      actor: 'user-1',
+      organization: 'org-1',
+      supplier: 'sup-1',
       status: 'success',
       tokens: 1200,
       cost: 0.12,
     })
+  })
+
+  it('never turns a slow failure into a successful call', async () => {
+    const row = {
+      id: 'call', occurredAt: '2026-12-20T00:00:00Z', orgNodeId: 'org-1', logicalModel: 'model',
+      status: 'failed', durationMilliseconds: '10000', cost: { amount: '0.00001', currency: 'USD' },
+      error: { code: 'timeout' }, failoverCount: 2, timeToFirstTokenMilliseconds: null,
+      routeDecision: { explanation: 'Priority rule matched' },
+    }
+    const result = await adaptLiveResponse<QueryPage<CallView>>('/api/v1/admin/calls', {
+      items: [row, { ...row, status: 'succeeded', error: null }], totalCount: 2,
+    }, request)
+    expect(result.items[0]).toMatchObject({
+      status: 'failed', errorCode: 'timeout', latency: 10_000, cost: 0.00001, currency: 'USD',
+      failovers: 2, firstTokenLatency: null, route: { explanation: 'Priority rule matched' },
+    })
+    expect(result.items[1].status).toBe('slow')
+  })
+
+  it('uses scoped call labels without requesting administrative directories', async () => {
+    const unrelated = vi.fn()
+    const result = await adaptLiveResponse<QueryPage<CallView>>('/api/v1/admin/calls', {
+      items: [{ id: 'c', occurredAt: '2026-12-20T10:00:00Z', logicalModel: 'model', employeeId: 'e',
+        employeeName: 'Employee', orgNodeId: 'org', organizationName: 'Support', supplierId: 's',
+        supplierName: 'Approved provider', status: 'succeeded', durationMilliseconds: 100,
+        cost: { amount: 0, currency: 'CNY' } }], totalCount: 1,
+    }, (path) => {
+      unrelated(path)
+      return request(path)
+    })
+    expect(unrelated).not.toHaveBeenCalled()
+    expect(result.items[0]).toMatchObject({ actor: 'Employee', organization: 'Support', supplier: 'Approved provider' })
+  })
+
+  it('keeps daily totals and nullable personal activity usage separate from source decisions', async () => {
+    const result = await adaptLiveResponse<ActivityPageView>('/api/v1/me/activity', {
+      records: { items: [{ id: 'a', occurredAt: '2026-12-20T00:00:00Z', traceId: 'trace', type: 'approval',
+        resource: 'Publish', result: 'pending', tokens: 0, cost: null, durationMilliseconds: 0, resourceId: 'source' }], totalCount: 1 },
+      todayCount: 3, successRate: 0.5, todayCost: { amount: '0.00001', currency: 'USD' },
+    }, request)
+    expect(result).toMatchObject({ todayCount: 3, successRate: 50, todayCost: 0.00001, currency: 'USD', total: 1,
+      items: [{ status: 'pending', cost: null, type: 'approval', resourceId: 'source' }] })
   })
 
   it('maps organization metadata, user role ids and permission role options', async () => {
@@ -1152,7 +1197,25 @@ describe('live API adapters', () => {
         },
         request,
       ),
-    ).resolves.toMatchObject({ items: [{ tool: 'shell', result: 'approved', integrity: 'verified' }] })
+    ).resolves.toMatchObject({ items: [{ tool: 'shell', result: 'approved', integrity: 'reported' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/v1/approval-events?traceId=trace-2&page=1',
+        {
+          totalCount: 1,
+          items: [{
+            eventId: 'event-2', employeeId: 'user-1', employeeName: 'Lin Wei', sourceApprovalId: 'approval-2', traceId: 'trace-2',
+            toolName: 'publish', mcpServer: 'docs', mcpTool: 'write', status: 'revoked', approverId: 'reviewer',
+            requestedAt: '2026-12-20T00:00:00Z', resolvedAt: '2026-12-20T00:01:00Z', reason: 'Access changed',
+            sourceSystem: 'code-cli', sourcePolicyId: 'publish', sourcePolicyVersion: 'v2', signatureOrHash: 'reported-hash',
+          }],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ total: 1, items: [{
+      result: 'revoked', employee: 'Lin Wei', sourceSystem: 'code-cli', sourcePolicyId: 'publish', sourcePolicyVersion: 'v2',
+      approver: 'reviewer', reason: 'Access changed', integrity: 'reported',
+    }] })
     await expect(
       adaptLiveResponse<unknown>(
         '/api/v1/me/quotas',
@@ -1173,7 +1236,7 @@ describe('live API adapters', () => {
         },
         request,
       ),
-    ).resolves.toMatchObject({ quotas: [{ dimension: 'tokens', used: 250, total: 1000 }] })
+    ).resolves.toMatchObject({ quotas: [{ subjectType: 'employee', dimension: 'tokens', used: 250, total: 1000 }] })
     await expect(
       adaptLiveResponse<unknown>(
         '/api/v1/me/devices',

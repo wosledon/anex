@@ -10,10 +10,13 @@
 // limitations under the License.
 // Modified to preserve explicit request content types and form encoding (2026-12-29).
 // Modified to report expired sessions and distinguish refresh outcomes (2026-12-30).
+// Modified to download filtered CSV exports with the shared authenticated client (2026-12-31).
+// Modified to adapt the scoped approval audit endpoint through the authenticated client (2026-12-31).
 
 import { mockRequest } from './mock-data'
 import { adaptLiveResponse } from './live-adapter'
 import { getLocale, translate } from '../i18n'
+import { downloadFile } from '../format'
 
 export type ApiProblem = {
   title?: string
@@ -82,7 +85,7 @@ export function getAccessToken() {
 }
 
 const apiBase = import.meta.env.VITE_API_BASE_URL ?? ''
-const useMockApi = import.meta.env.VITE_API_MODE !== 'live'
+export const isMockApi = import.meta.env.VITE_API_MODE !== 'live'
 type RefreshOutcome = { token: string | null; sessionExpired: boolean }
 let refreshPromise: Promise<RefreshOutcome> | null = null
 
@@ -119,7 +122,7 @@ export async function refreshAccessToken() {
 
 async function requestRaw<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
-  headers.set('Accept', 'application/json')
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
   if (
     init.body &&
     !(init.body instanceof FormData) &&
@@ -167,16 +170,24 @@ async function requestRaw<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(translate(fallback, getLocale()), response.status, traceId ?? problem.traceId)
   }
   if (response.status === 204) return undefined as T
+  if (headers.get('Accept') === 'text/csv') return (await response.text()) as T
   return (await response.json()) as T
 }
 
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (useMockApi) return mockRequest<T>(path, init)
+  if (isMockApi) return mockRequest<T>(path, init)
   const payload = await requestRaw<unknown>(path, init)
   const method = (init.method ?? 'GET').toUpperCase()
+  if (new Headers(init.headers).get('Accept') === 'text/csv') return payload as T
   const isViewEndpoint =
-    method === 'GET' && path.startsWith('/api/v1/') && !path.includes('/auth/') && path !== '/api/v1/me/permissions'
+    method === 'GET' && ((path.startsWith('/api/v1/') && !path.includes('/auth/') && path !== '/api/v1/me/permissions') ||
+      path.split('?')[0] === '/v1/approval-events')
   return isViewEndpoint ? adaptLiveResponse<T>(path, payload, requestRaw) : (payload as T)
+}
+
+export async function exportActivity(path: '/api/v1/admin/calls/export' | '/api/v1/me/activity/export' | '/api/v1/me/usage/export', filters: URLSearchParams) {
+  const csv = await apiRequest<string>(`${path}?${filters}`, { headers: { Accept: 'text/csv' } })
+  downloadFile(path.includes('/admin/') ? 'anex-calls.csv' : path.includes('/activity/') ? 'anex-activity.csv' : 'anex-usage.csv', csv)
 }
 
 export async function exchangeAuthorizationCode(code: string, verifier: string, redirectUri: string) {

@@ -14,9 +14,11 @@
 // Modified to translate authentication provider and password sign-in copy (2026-12-24).
 // Modified to translate device authorization copy (2026-12-25).
 // Modified to translate keyboard instructions, audit filters and personal route management (2026-12-31).
+// Modified to include employee model discovery and native test feedback (2026-12-31).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhExtra } from './zh-extra'
+import { employeeModelsZh } from './employee-models-zh'
 
 export type Locale = 'en' | 'zh-CN'
 
@@ -507,7 +509,7 @@ function interpolate(template: string, variables?: Record<string, string | numbe
 }
 
 export function translate(source: string, locale: Locale = activeLocale, variables?: Record<string, string | number>) {
-  return interpolate(locale === 'zh-CN' ? (zh[source] ?? zhExtra[source] ?? source) : source, variables)
+  return interpolate(locale === 'zh-CN' ? (zh[source] ?? zhExtra[source] ?? employeeModelsZh[source] ?? source) : source, variables)
 }
 
 export function LocaleProvider({ children }: { children: ReactNode }) {

@@ -10,7 +10,9 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to accept SQLite's exponent notation for small decimal aggregates (2026-12-31).
 
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -134,8 +136,8 @@ public sealed class PostgresDatabaseProvider : IDatabaseProvider
 public sealed class DecimalStringConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<decimal, string>
 {
     public DecimalStringConverter() : base(
-        value => value.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        value => decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture))
+        value => value.ToString(CultureInfo.InvariantCulture),
+        value => decimal.Parse(value, NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture))
     {
     }
 }
@@ -143,8 +145,8 @@ public sealed class DecimalStringConverter : Microsoft.EntityFrameworkCore.Stora
 public sealed class NullableDecimalStringConverter : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<decimal?, string>
 {
     public NullableDecimalStringConverter() : base(
-        value => value.HasValue ? value.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : null!,
-        value => string.IsNullOrEmpty(value) ? null : decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture))
+        value => value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : null!,
+        value => string.IsNullOrEmpty(value) ? null : decimal.Parse(value, NumberStyles.Number | NumberStyles.AllowExponent, CultureInfo.InvariantCulture))
     {
     }
 }

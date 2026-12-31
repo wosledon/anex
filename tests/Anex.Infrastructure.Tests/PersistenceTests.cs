@@ -20,6 +20,7 @@
 // Modified to verify throttled session activity persistence (2026-12-29).
 // Modified to verify auxiliary file keyset pagination translation (2026-12-30).
 // Modified to verify nullable session evidence and stable ordering in both providers (2026-12-31).
+// Modified to cover very small model costs in SQLite usage summaries (2026-12-31).
 
 using Anex.Application.Common;
 using Anex.Application.Cost;
@@ -70,6 +71,14 @@ public sealed class PersistenceTests
             context.Users.Add(user);
             await context.SaveChangesAsync();
             Assert.Single(await context.Users.ToArrayAsync());
+
+            var now = DateTimeOffset.UtcNow;
+            var call = new CallRecord(Guid.NewGuid(), "small-cost", ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+            call.SetIdentity(user.Id, null, null, organization.Id);
+            call.RecordUsage(1, 1, 0, 0, 0.00002m, "CNY");
+            context.CallRecords.Add(call);
+            await context.SaveChangesAsync();
+            Assert.Equal(0.00002m, await context.CallRecords.SumAsync(item => (decimal?)item.NormalizedCost));
 
             var invalid = new User(Guid.NewGuid(), "invalid", "Invalid", "invalid@example.invalid", Guid.NewGuid());
             context.Users.Add(invalid);

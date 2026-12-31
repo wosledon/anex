@@ -13,6 +13,9 @@
 // Modified to publish personal routing and supplier response schemas (2026-12-31).
 // Modified to describe supplier writes and health probe results in OpenAPI (2026-12-31).
 // Modified to scope sign-out-others to the current employee session (2026-12-31).
+// Modified to search the current user's paged call history (2026-12-31).
+// Modified to publish personal activity and filtered CSV endpoints (2026-12-31).
+// Modified to separate personal approval history from organization audit access (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Application.Cost;
@@ -50,7 +53,7 @@ public sealed class EmployeeController(IAuthenticationService authentication, IC
         if (models.IsFailure) return Handle(models);
         var routes = await routing.GetPersonalRoutesAsync(1, 100);
         if (routes.IsFailure) return Handle(routes);
-        var calls = await telemetry.GetMyCallsAsync(null, null, 1, 5);
+        var calls = await telemetry.GetMyCallsAsync(new CallQuery(PageSize: 5));
         if (calls.IsFailure) return Handle(calls);
         var quotas = await costs.GetMyQuotaUsageAsync();
         if (quotas.IsFailure) return Handle(quotas);
@@ -130,12 +133,24 @@ public sealed class EmployeeController(IAuthenticationService authentication, IC
     public Task<ActionResult> TestSupplierAsync(string id) => Handle(catalog.TestPersonalSupplierAsync(id));
 
     [HttpGet("me/usage")]
-    public Task<ActionResult> UsageAsync([FromQuery] string? status, [FromQuery] string? eventType,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetMyCallsAsync(status, eventType, page, pageSize));
+    [ProducesResponseType(typeof(PagedResponse<CallDetail>), StatusCodes.Status200OK)]
+    public Task<ActionResult> UsageAsync([FromQuery] CallQuery filter, [FromQuery(Name = "eventType")] string? eventType = null) =>
+        Handle(telemetry.GetMyCallsAsync(filter, eventType));
 
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/csv")]
     [HttpGet("me/usage/export")]
-    public Task<ActionResult> ExportUsageAsync() => FileCsv(telemetry.ExportCallsAsync(null, null), "anex-usage.csv");
+    public Task<ActionResult> ExportUsageAsync([FromQuery] CallQuery filter) =>
+        FileCsv(telemetry.ExportMyCallsAsync(filter), "anex-usage.csv");
+
+    [HttpGet("me/activity")]
+    [ProducesResponseType(typeof(PersonalActivityPage), StatusCodes.Status200OK)]
+    public Task<ActionResult> ActivityAsync([FromQuery] CallQuery filter, [FromQuery(Name = "eventType")] string? eventType = null) =>
+        Handle(telemetry.GetMyActivityAsync(filter, eventType));
+
+    [HttpGet("me/activity/export")]
+    [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/csv")]
+    public Task<ActionResult> ExportActivityAsync([FromQuery] CallQuery filter, [FromQuery(Name = "eventType")] string? eventType = null) =>
+        FileCsv(telemetry.ExportMyActivityAsync(filter, eventType), "anex-activity.csv");
 
     [HttpGet("me/quotas")]
     public Task<ActionResult> QuotasAsync() => Handle(costs.GetMyQuotaUsageAsync());
@@ -156,10 +171,12 @@ public sealed class EmployeeController(IAuthenticationService authentication, IC
     public Task<ActionResult> RevokeOthersAsync() => Handle(authentication.RevokeOtherSessionsAsync());
 
     [HttpGet("me/approval-events")]
+    [ProducesResponseType(typeof(PagedResponse<ApprovalEventSummary>), StatusCodes.Status200OK)]
     public Task<ActionResult> ApprovalsAsync([FromQuery] string? status, [FromQuery] string? traceId,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetApprovalEventsAsync(status, traceId, page, pageSize));
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetMyApprovalEventsAsync(status, traceId, page, pageSize));
 
     [HttpGet("/v1/approval-events")]
+    [ProducesResponseType(typeof(PagedResponse<ApprovalEventSummary>), StatusCodes.Status200OK)]
     public Task<ActionResult> ApprovalsV1Async([FromQuery] string? status, [FromQuery] string? traceId,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetApprovalEventsAsync(status, traceId, page, pageSize));
 

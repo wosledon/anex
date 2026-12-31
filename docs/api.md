@@ -174,6 +174,8 @@ aud, exp, iat, jti, auth_time, amr
 | GET | `/api/v1/admin/calls/{traceId}` |
 | GET | `/api/v1/admin/developer-portal` |
 
+调用明细、统计分析、模型用量、慢请求列表和 CSV 导出共用查询字段：`from`（含）、`to`（不含）、`organizationId`、`model`、`supplierId`、`status`、`outcome`、`traceId`、`search`。`search` 不区分大小写，匹配调用人、组织、模型、供应商或 Trace ID 的一部分；供应商改名后，调用时的名称快照和当前名称均可命中；`traceId` 仍为精确匹配。`status=success`、`failed` 按调用结果筛选，`status=slow` 按总耗时至少 10 秒筛选，不改变成功或失败状态。慢请求列表始终保留至少 10 秒的条件，可用 `outcome=success` 或 `outcome=failed` 进一步区分结果。未传时间范围时，以上接口查询全部可见记录，管理端界面默认选择最近 7 天。列表支持 `page` 和 `pageSize`，`totalCount` 为应用筛选后的总数；CSV 包含全部匹配记录。`slowRequestRate` 使用与慢请求列表相同的 10 秒边界。汇总按报告币种使用已锁定金额；原记账币种不同的记录按调用时生效的汇率换算。明细的 `employeeName`、`organizationName` 和 `supplierName` 为当前可见记录的显示名，员工视图不返回供应商名称。
+
 `/api/v1/admin/overview` 接受可选的 `from`、`to` ISO 8601 时间参数，概览 KPI 与模型排行使用同一时间范围。未提供时返回全部可用统计。
 
 ### 4.2 供应商与模型
@@ -338,6 +340,8 @@ aud, exp, iat, jti, auth_time, amr
 | POST | `/api/v1/me/suppliers/{id}/test` |
 | GET | `/api/v1/me/usage` |
 | GET | `/api/v1/me/usage/export` |
+| GET | `/api/v1/me/activity` |
+| GET | `/api/v1/me/activity/export` |
 | GET | `/api/v1/me/quotas` |
 | GET | `/api/v1/me/budgets` |
 | GET | `/api/v1/me/devices` |
@@ -347,6 +351,10 @@ aud, exp, iat, jti, auth_time, amr
 | GET | `/v1/approval-events` |
 | GET | `/api/v1/me/help` |
 | GET | `/api/v1/cli/connector/status` |
+
+`/me/activity` 返回 `records` 分页对象以及 `todayCount`、`successRate`、`todayCost`。按 `eventType=model|tool|mcp|approval`、`search`、`traceId`、`model`、`from`、`to`、`status`、`outcome`、`page`、`pageSize` 查询；`/me/activity/export` 使用相同条件导出全部匹配记录。`/me/usage` 和 `/me/usage/export` 保留模型调用语义。个人活动只限当前身份，工作负载不能继承所有者的员工事件。`/me/approval-events` 仅返回本人的来源审批事件；`/v1/approval-events` 是独立的审计查询，需要 `audit:read`，非平台管理员只能读取授权组织范围内的事件，工作负载不能查询。两者均可按 Trace ID 精确查询，返回来源策略 ID 和版本（如有）；审计查询为可见记录附带 `employeeName`，无需加载用户目录；`requested` 显示为待处理，Anex 不推断审批结果。
+
+UTC 当日调用量与预估成本包含本人模型、工具和 MCP 终态调用，成本只累计模型；不受列表条件、结果筛选或分页影响。成功率覆盖筛选后的全部已完成非审批调用，排除审批并忽略状态筛选，无样本时为 `null`。明细 `cost` 为 `null` 表示没有费用记录。
 
 员工接口不得返回公司路由映射、真实上游供应商、组织路由策略、公司调用量或公司成本。个人供应商凭据只写不可读。
 

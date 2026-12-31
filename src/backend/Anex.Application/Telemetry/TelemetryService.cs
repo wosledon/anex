@@ -14,6 +14,9 @@
 // Modified to aggregate costs in the configured base currency with locked historical rates (2026-12-25).
 // Modified to persist reservation links for reliable expiry settlement (2026-12-29).
 // Modified to page call records in the database before mapping DTOs (2026-12-29).
+// Modified to distinguish slow calls from failures and share scoped analytics filters (2026-12-31).
+// Modified to honor independent outcomes, date bounds and supplier snapshots (2026-12-31).
+// Modified to scope approval audits independently from personal history (2026-12-31).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -39,7 +42,7 @@ using WorkspaceContextContract = Anex.Contracts.Telemetry.WorkspaceContext;
 
 namespace Anex.Application.Telemetry;
 
-public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
+public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
     IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
     IOutboxWriter outbox, IResourceUsageCollector resourceUsage, ICurrencyConverter converter)
     : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), ITelemetryService
@@ -142,127 +145,162 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
             return new OperationResponse(Guid.NewGuid().ToString(), "Accepted");
         }, Anex.Domain.Permissions.WorkspaceReport);
 
-    public Task<Result<PagedResponse<CallDetail>>> GetMyCallsAsync(string? status, string? eventType, int page, int pageSize) =>
+    private IQueryable<CallRecord> MyCalls(CallQuery filter)
+    {
+        var context = Permissions.Current;
+        IQueryable<CallRecord> query = UnitOfWork.Repository<CallRecord>().Query();
+        query = context.WorkloadIdentityId is { } workloadId
+            ? query.Where(c => c.WorkloadIdentityId == workloadId)
+            : query.Where(c => c.EmployeeId == context.SubjectId);
+        if (filter.From > filter.To)
+        {
+            throw new ApplicationException(400, "invalid-period", "The start must precede the end of the period.");
+        }
+        if (filter.From is { } from) query = query.Where(c => c.StartedAt >= from);
+        if (filter.To is { } to) query = query.Where(c => c.StartedAt < to);
+        query = FilterCallStatusAndOutcome(query, filter);
+        if (!string.IsNullOrWhiteSpace(filter.Model)) query = query.Where(c => c.ModelCode == filter.Model);
+        if (!string.IsNullOrWhiteSpace(filter.TraceId)) query = query.Where(c => c.TraceId == filter.TraceId);
+        if (!string.IsNullOrWhiteSpace(filter.Search))
+        {
+            var term = filter.Search.Trim().ToLowerInvariant();
+            query = query.Where(c => c.ModelCode.ToLower().Contains(term) || c.TraceId.ToLower().Contains(term) ||
+                (c.ResourceId != null && c.ResourceId.ToLower().Contains(term)));
+        }
+        return query;
+    }
+
+    public Task<Result<PagedResponse<CallDetail>>> GetMyCallsAsync(CallQuery filter, string? eventType = null) =>
         ExecuteAsync(() =>
         {
-            var context = Permissions.Current;
-            IQueryable<CallRecord> query = UnitOfWork.Repository<CallRecord>().Query();
-            if (context.WorkloadIdentityId is { } workloadId)
-            {
-                query = query.Where(c => c.WorkloadIdentityId == workloadId);
-            }
-            else
-            {
-                query = query.Where(c => c.EmployeeId == context.SubjectId);
-            }
-
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                query = query.Where(c => c.Success == status.Equals("success", StringComparison.OrdinalIgnoreCase));
-            }
-
-            return PageAsync(query.OrderByDescending(c => c.StartedAt), page, pageSize, c => ToCallDetail(c, true));
+            var query = MyCalls(filter);
+            if (eventType?.Trim().ToLowerInvariant() is "tool" or "mcp" or "approval") query = query.Where(_ => false);
+            return PageAsync(CallRows(OrderCalls(query, filter), employeeView: true), filter.Page, filter.PageSize,
+                row => ToCallDetail(row, true));
         });
 
-    public Task<Result<PagedResponse<CallDetail>>> GetCallsAsync(string? organizationId, string? model,
-        string? supplierId, string? status, string? traceId, DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize) =>
+    private const long SlowThresholdMs = 10_000;
+
+    private static IOrderedQueryable<CallRecord> OrderCalls(IQueryable<CallRecord> calls, CallQuery filter) =>
+        string.Equals(filter.Status?.Trim(), "slow", StringComparison.OrdinalIgnoreCase)
+            ? calls.OrderByDescending(c => c.DurationMs).ThenByDescending(c => c.Id)
+            : calls.OrderByDescending(c => c.StartedAt).ThenByDescending(c => c.Id);
+
+    private static IQueryable<CallRecord> FilterCallStatus(IQueryable<CallRecord> query, string? status) =>
+        status?.Trim().ToLowerInvariant() switch
+        {
+            null or "" => query,
+            "success" or "succeeded" => query.Where(c => c.Success),
+            "failed" or "failure" => query.Where(c => !c.Success),
+            "slow" => query.Where(c => c.DurationMs >= SlowThresholdMs),
+            _ => throw new ApplicationException(400, "invalid-call-status", "Choose success, failed or slow.")
+        };
+
+    private static IQueryable<CallRecord> FilterCallStatusAndOutcome(IQueryable<CallRecord> query, CallQuery filter)
+    {
+        query = FilterCallStatus(query, filter.Status);
+        return filter.Outcome is { } outcome
+            ? outcome.Trim().ToLowerInvariant() switch
+            {
+                "success" or "succeeded" => query.Where(c => c.Success),
+                "failed" or "failure" => query.Where(c => !c.Success),
+                _ => throw new ApplicationException(400, "invalid-call-outcome", "Choose success or failed.")
+            }
+            : query;
+    }
+
+    private IQueryable<CallRecord> FilteredCalls(CallQuery filter)
+    {
+        if (filter.From > filter.To)
+        {
+            throw new ApplicationException(400, "invalid-period", "The start must precede the end of the period.");
+        }
+
+        var query = ScopedCalls(filter.From ?? DateTimeOffset.MinValue, filter.To ?? DateTimeOffset.MaxValue, filter.OrganizationId);
+        query = FilterCallStatusAndOutcome(query, filter);
+        if (!string.IsNullOrWhiteSpace(filter.Model)) query = query.Where(c => c.ModelCode == filter.Model);
+        if (!string.IsNullOrWhiteSpace(filter.SupplierId))
+        {
+            var supplierId = ParseId(filter.SupplierId);
+            query = query.Where(c => c.SupplierId == supplierId);
+        }
+        if (!string.IsNullOrWhiteSpace(filter.TraceId)) query = query.Where(c => c.TraceId == filter.TraceId);
+        if (!string.IsNullOrWhiteSpace(filter.Search))
+        {
+            var term = filter.Search.Trim().ToLowerInvariant();
+            query = query.Where(c => c.TraceId.ToLower().Contains(term) || c.ModelCode.ToLower().Contains(term) ||
+                (c.SupplierName != null && c.SupplierName.ToLower().Contains(term)) ||
+                (c.EmployeeId.HasValue && UnitOfWork.Repository<User>().Query().Any(u =>
+                    u.Id == c.EmployeeId && u.DisplayName.ToLower().Contains(term))) ||
+                UnitOfWork.Repository<Organization>().Query().Any(o =>
+                    o.Id == c.OrganizationId && o.Name.ToLower().Contains(term)) ||
+                (c.SupplierId.HasValue && UnitOfWork.Repository<Anex.Domain.Catalog.Supplier>().Query().Any(s =>
+                    s.Id == c.SupplierId && s.Name.ToLower().Contains(term))));
+        }
+        return query;
+    }
+
+    public Task<Result<PagedResponse<CallDetail>>> GetCallsAsync(CallQuery filter) =>
         ExecuteAsync(() =>
         {
-            Permissions.Current.Require(Anex.Domain.Permissions.CallRead);
-            var context = Permissions.Current;
-            IQueryable<CallRecord> query = UnitOfWork.Repository<CallRecord>().Query();
-            if (context.WorkloadIdentityId is { } workload)
-            {
-                query = query.Where(c => c.WorkloadIdentityId == workload);
-            }
-            else if (!context.IsPlatformAdmin)
-            {
-                var ids = VisibleOrganizationIdsAsync().GetAwaiter().GetResult();
-                query = query.Where(c => ids.Contains(c.OrganizationId) || c.EmployeeId == context.SubjectId);
-            }
-
-            if (!string.IsNullOrWhiteSpace(organizationId))
-            {
-                var orgId = ParseId(organizationId);
-                context.RequireOrganization(orgId);
-                query = query.Where(c => c.OrganizationId == orgId);
-            }
-
-            if (!string.IsNullOrWhiteSpace(model))
-            {
-                query = query.Where(c => c.ModelCode == model);
-            }
-
-            if (!string.IsNullOrWhiteSpace(supplierId))
-            {
-                query = query.Where(c => c.SupplierId == ParseId(supplierId));
-            }
-
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                query = query.Where(c => c.Success == status.Equals("success", StringComparison.OrdinalIgnoreCase));
-            }
-
-            if (!string.IsNullOrWhiteSpace(traceId))
-            {
-                query = query.Where(c => c.TraceId == traceId);
-            }
-
-            if (from is { } start)
-            {
-                query = query.Where(c => c.StartedAt >= start);
-            }
-
-            if (to is { } end)
-            {
-                query = query.Where(c => c.StartedAt < end);
-            }
-
-            if (context.Roles?.Contains("SecurityAuditor") == true && !context.IsPlatformAdmin &&
-                context.Roles?.Contains("OrganizationAdmin") != true)
-            {
-                var securityTraces = UnitOfWork.Repository<SecurityEvent>().Query()
-                    .Where(e => context.OrganizationScope.Contains(e.OrganizationId)).Select(e => e.TraceId).ToArray();
-                query = query.Where(c => securityTraces.Contains(c.TraceId));
-            }
-
-            return PageAsync(query.OrderByDescending(c => c.StartedAt), page, pageSize, c => ToCallDetail(c, false));
+            var calls = OrderCalls(FilteredCalls(filter), filter);
+            return PageAsync(CallRows(calls, employeeView: false), filter.Page, filter.PageSize, row => ToCallDetail(row, false));
         }, Anex.Domain.Permissions.CallRead);
 
-    public Task<Result<CallAnalyticsSummary>> GetAnalyticsAsync(DateTimeOffset? from, DateTimeOffset? to, string? organizationId) =>
-        ExecuteAsync(() =>
+    public Task<Result<CallAnalyticsSummary>> GetAnalyticsAsync(CallQuery filter) =>
+        ExecuteAsync(async () =>
         {
-            Permissions.Current.Require(Anex.Domain.Permissions.CallRead);
-            var calls = ScopedCalls(from ?? Clock.UtcNow.AddDays(-7), to ?? Clock.UtcNow, organizationId).ToArray();
-            var count = calls.Length;
-            var success = calls.Count(c => c.Success);
-            var durations = calls.Select(c => (decimal)c.DurationMs).OrderBy(d => d).ToArray();
+            var calls = FilteredCalls(filter);
+            var totals = calls.GroupBy(_ => 1).Select(group => new
+            {
+                Count = group.LongCount(),
+                Success = group.LongCount(c => c.Success),
+                Input = group.Sum(c => c.InputTokens),
+                Output = group.Sum(c => c.OutputTokens),
+                Cached = group.Sum(c => c.CachedInputTokens),
+                Timeouts = group.LongCount(c => c.TimedOut),
+                Slow = group.LongCount(c => c.DurationMs >= SlowThresholdMs)
+            }).SingleOrDefault();
+            var count = totals?.Count ?? 0;
+            var success = totals?.Success ?? 0;
+            var durations = calls.OrderBy(c => c.DurationMs).Select(c => (decimal)c.DurationMs);
             var reportCurrency = converter.DefaultCurrency;
-            var cost = calls.Sum(c => CallCost(c, reportCurrency));
-            var average = count == 0 ? 0 : durations.Average();
-            return Task.FromResult(new CallAnalyticsSummary(count, success, count - success,
-                count == 0 ? 0 : (decimal)success / count,
-                calls.Sum(c => c.InputTokens), calls.Sum(c => c.OutputTokens), calls.Sum(c => c.CachedInputTokens),
-                new Money(cost, reportCurrency), average, Percentile(durations, 0.50m), Percentile(durations, 0.95m),
-                Percentile(durations, 0.99m), calls.Count(c => c.TimedOut),
-                count == 0 ? 0 : (decimal)calls.Count(c => c.DurationMs > 10000) / count));
+            var cost = ReportCost(calls, reportCurrency);
+            return await Task.FromResult(new CallAnalyticsSummary(count, success, count - success, count == 0 ? 0 : (decimal)success / count,
+                totals?.Input ?? 0, totals?.Output ?? 0, totals?.Cached ?? 0, new Money(cost, reportCurrency),
+                count == 0 ? 0 : durations.Average(), Percentile(durations, count, 0.50m), Percentile(durations, count, 0.95m),
+                Percentile(durations, count, 0.99m), totals?.Timeouts ?? 0, count == 0 ? 0 : (decimal)(totals?.Slow ?? 0) / count,
+                totals?.Slow ?? 0));
         }, Anex.Domain.Permissions.CallRead);
 
-    public Task<Result<PagedResponse<ModelUsageSummary>>> GetModelUsageAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize) =>
-        ExecuteAsync(() =>
+    public Task<Result<PagedResponse<ModelUsageSummary>>> GetModelUsageAsync(CallQuery filter) =>
+        ExecuteAsync(async () =>
         {
-            Permissions.Current.Require(Anex.Domain.Permissions.CallRead);
+            var calls = FilteredCalls(filter);
+            var models = calls.GroupBy(c => c.ModelCode).Select(group => new
+            {
+                Model = group.Key,
+                Count = group.LongCount(),
+                Callers = group.Select(c => c.EmployeeId ?? c.WorkloadIdentityId).Distinct().LongCount(),
+                Success = group.LongCount(c => c.Success),
+                Average = (decimal)group.Average(c => c.DurationMs)
+            }).OrderByDescending(m => m.Count).ThenBy(m => m.Model);
+            var page = await PageAsync(models, filter.Page, filter.PageSize);
+            var codes = page.Items.Select(m => m.Model).ToArray();
+            var ids = UnitOfWork.Repository<ModelDefinition>().Query().Where(m => codes.Contains(m.Code))
+                .Select(m => new { m.Id, m.Code }).ToArray().ToLookup(m => m.Code, m => m.Id.ToString());
             var reportCurrency = converter.DefaultCurrency;
-            var models = ScopedCalls(from ?? Clock.UtcNow.AddDays(-7), to ?? Clock.UtcNow, null).ToArray()
-                .GroupBy(c => c.ModelCode).Select(group =>
-                {
-                    var definition = UnitOfWork.Repository<ModelDefinition>().Query().FirstOrDefault(m => m.Code == group.Key);
-                    return new ModelUsageSummary(definition?.Id.ToString() ?? group.Key, group.Key, group.LongCount(),
-                        group.Select(c => c.EmployeeId ?? c.WorkloadIdentityId).Distinct().Count(),
-                        group.Count(c => c.Success) / (decimal)group.LongCount(), (decimal)group.Average(c => c.DurationMs),
-                        new Money(group.Sum(c => CallCost(c, reportCurrency)), reportCurrency));
-                }).AsQueryable();
-            return PageAsync(models.OrderByDescending(m => m.CallCount), page, pageSize);
+            var pageCalls = calls.Where(c => codes.Contains(c.ModelCode));
+            var costs = pageCalls.Where(c => c.BaseCurrency == reportCurrency).GroupBy(c => c.ModelCode)
+                .Select(g => new { Model = g.Key, Cost = g.Sum(c => c.NormalizedCost) }).ToDictionary(g => g.Model, g => g.Cost);
+            foreach (var call in HistoricalCosts(pageCalls, reportCurrency).ToArray())
+            {
+                costs[call.Model] = costs.GetValueOrDefault(call.Model) + CallCost(call, reportCurrency);
+            }
+            return new PagedResponse<ModelUsageSummary>(page.Items.Select(m => new ModelUsageSummary(
+                ids[m.Model].Count() == 1 ? ids[m.Model].Single() : m.Model, m.Model, m.Count, m.Callers,
+                (decimal)m.Success / m.Count, m.Average, new Money(costs.GetValueOrDefault(m.Model), reportCurrency)))
+                .ToArray(), page.Page, page.PageSize, page.TotalCount);
         }, Anex.Domain.Permissions.CallRead);
 
     public Task<Result<PagedResponse<FailureAnalysisSummary>>> GetFailuresAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize) =>
@@ -276,46 +314,52 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
             return PageAsync(failures.OrderByDescending(f => f.Count), page, pageSize);
         }, Anex.Domain.Permissions.CallRead);
 
-    public Task<Result<PagedResponse<CallDetail>>> GetSlowCallsAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize) =>
-        ExecuteAsync(() =>
-        {
-            Permissions.Current.Require(Anex.Domain.Permissions.CallRead);
-            return PageAsync(ScopedCalls(from ?? Clock.UtcNow.AddDays(-7), to ?? Clock.UtcNow, null)
-                .Where(c => c.DurationMs >= 10000).OrderByDescending(c => c.DurationMs).ToArray()
-                .Select(c => ToCallDetail(c, false)).AsQueryable(), page, pageSize);
-        }, Anex.Domain.Permissions.CallRead);
+    public Task<Result<PagedResponse<CallDetail>>> GetSlowCallsAsync(CallQuery filter) =>
+        GetCallsAsync(filter with { Status = "slow" });
 
     public Task<Result<CallDetail>> GetCallAsync(string traceId) =>
         ExecuteAsync(() =>
         {
             Permissions.Current.Require(Anex.Domain.Permissions.CallRead);
-            var call = ScopedCalls(DateTimeOffset.MinValue, DateTimeOffset.MaxValue, null).SingleOrDefault(c => c.TraceId == traceId)
-                       ?? throw new KeyNotFoundException();
+            var calls = ScopedCalls(DateTimeOffset.MinValue, DateTimeOffset.MaxValue, null).Where(c => c.TraceId == traceId);
+            var call = CallRows(calls, employeeView: false).SingleOrDefault() ?? throw new KeyNotFoundException();
             return Task.FromResult(ToCallDetail(call, false));
         }, Anex.Domain.Permissions.CallRead);
+
+    public Task<Result<PagedResponse<ApprovalEventSummary>>> GetMyApprovalEventsAsync(string? status, string? traceId, int page, int pageSize) =>
+        ExecuteAsync(() =>
+        {
+            var query = UnitOfWork.Repository<ApprovalEvent>().Query();
+            query = Permissions.Current.EmployeeId is { } employee
+                ? query.Where(e => e.EmployeeId == employee) : query.Where(_ => false);
+            return ApprovalPageAsync(query, status, traceId, page, pageSize);
+        });
 
     public Task<Result<PagedResponse<ApprovalEventSummary>>> GetApprovalEventsAsync(string? status, string? traceId, int page, int pageSize) =>
         ExecuteAsync(() =>
         {
             var context = Permissions.Current;
-            IQueryable<ApprovalEvent> query = UnitOfWork.Repository<ApprovalEvent>().Query();
-            if (!context.IsPlatformAdmin)
-            {
-                query = query.Where(e => e.EmployeeId == context.SubjectId || context.OrganizationScope.Contains(e.OrganizationId));
-            }
+            if (context.WorkloadIdentityId is not null) throw new UnauthorizedAccessException();
+            var query = UnitOfWork.Repository<ApprovalEvent>().Query();
+            if (!context.IsPlatformAdmin) query = query.Where(e => context.OrganizationScope.Contains(e.OrganizationId));
+            return ApprovalPageAsync(query, status, traceId, page, pageSize, includeEmployeeNames: true);
+        }, Anex.Domain.Permissions.AuditRead);
 
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                query = query.Where(e => e.Status == status);
-            }
-
-            if (!string.IsNullOrWhiteSpace(traceId))
-            {
-                query = query.Where(e => e.TraceId == traceId);
-            }
-
-            return PageAsync(query.OrderByDescending(e => e.RequestedAt).ToArray().Select(ToApprovalSummary).AsQueryable(), page, pageSize);
+    private Task<PagedResponse<ApprovalEventSummary>> ApprovalPageAsync(IQueryable<ApprovalEvent> query,
+        string? status, string? traceId, int page, int pageSize, bool includeEmployeeNames = false)
+    {
+        if (!string.IsNullOrWhiteSpace(status)) query = query.Where(e => e.Status == status);
+        if (!string.IsNullOrWhiteSpace(traceId)) query = query.Where(e => e.TraceId == traceId);
+        var ordered = query.OrderByDescending(e => e.RequestedAt).ThenByDescending(e => e.Id);
+        if (!includeEmployeeNames) return PageAsync(ordered, page, pageSize, row => ToApprovalSummary(row));
+        var users = UnitOfWork.Repository<User>().Query();
+        var rows = ordered.Select(e => new
+        {
+            Event = e,
+            EmployeeName = users.Where(u => u.Id == e.EmployeeId).Select(u => u.DisplayName).FirstOrDefault()
         });
+        return PageAsync(rows, page, pageSize, row => ToApprovalSummary(row.Event, row.EmployeeName));
+    }
 
     public Task<Result<PagedResponse<ResourceUsageRecord>>> GetResourceUsageAsync(string? resourceId, int page, int pageSize) =>
         ExecuteAsync(() =>
@@ -345,20 +389,41 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
             }).AsQueryable(), page, pageSize);
         });
 
-    public Task<Result<string>> ExportCallsAsync(DateTimeOffset? from, DateTimeOffset? to) =>
+    public Task<Result<string>> ExportMyCallsAsync(CallQuery filter) =>
+        ExecuteAsync(() => Task.FromResult(ExportCsv(MyCalls(filter), filter)));
+
+    public Task<Result<string>> ExportCallsAsync(CallQuery filter) =>
         ExecuteAsync(() =>
         {
-            Permissions.Current.Require(Anex.Domain.Permissions.CallRead);
-            var csv = new StringBuilder("traceId,occurredAt,model,protocol,status,durationMs,inputTokens,outputTokens,cost,currency\n");
-            foreach (var call in ScopedCalls(from ?? Clock.UtcNow.AddDays(-7), to ?? Clock.UtcNow, null).ToArray())
-            {
-                csv.AppendLine(Anex.Application.Common.CsvEncoder.Line(call.TraceId, call.StartedAt.ToString("O"), call.ModelCode, call.Protocol,
-                    call.Success ? "success" : "failure", call.DurationMs, call.InputTokens, call.OutputTokens,
-                    call.EstimatedCost, call.Currency));
-            }
-
-            return Task.FromResult(csv.ToString());
+            var calls = FilteredCalls(filter);
+            return Task.FromResult(ExportCsv(calls, filter));
         }, Anex.Domain.Permissions.CallRead);
+
+    private static string ExportCsv(IQueryable<CallRecord> calls, CallQuery filter)
+    {
+        var rows = OrderCalls(calls, filter).Select(c => new
+        {
+            c.TraceId,
+            c.StartedAt,
+            c.ModelCode,
+            c.Protocol,
+            c.Success,
+            c.DurationMs,
+            c.InputTokens,
+            c.OutputTokens,
+            Cost = c.SupplierReportedCost ?? c.EstimatedCost,
+            c.Currency
+        });
+        var csv = new StringBuilder("traceId,occurredAt,model,protocol,status,durationMs,inputTokens,outputTokens,cost,currency\n");
+        foreach (var call in rows)
+        {
+            csv.AppendLine(Anex.Application.Common.CsvEncoder.Line(call.TraceId, call.StartedAt.ToString("O"), call.ModelCode, call.Protocol,
+                call.Success ? "success" : "failure", call.DurationMs, call.InputTokens, call.OutputTokens,
+                call.Cost, call.Currency));
+        }
+
+        return csv.ToString();
+    }
 
     public Task<Result<CallDetail>> RecordCallAsync(CallRecordInput input) =>
         ExecuteAsync(async () =>
@@ -369,7 +434,7 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
                     .FirstOrDefault(item => item.ReservationId == reservationId);
                 if (existing is not null)
                 {
-                    return ToCallDetail(existing, false);
+                    return ToCallDetail(new CallRow(existing, null, null, null), false);
                 }
             }
 
@@ -399,7 +464,7 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
                     employeeId = input.EmployeeId,
                     workloadIdentityId = input.WorkloadIdentityId
                 });
-                return Result.Success(ToCallDetail(call, false));
+                return Result.Success(ToCallDetail(new CallRow(call, null, null, null), false));
             });
             if (result.IsFailure)
             {
@@ -564,24 +629,50 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
         return result;
     }
 
-    private decimal CallCost(CallRecord call, string targetCurrency) =>
-        string.Equals(call.BaseCurrency, targetCurrency, StringComparison.OrdinalIgnoreCase)
-            ? call.NormalizedCost
-            : converter.Convert(call.NormalizedCost, call.BaseCurrency, targetCurrency, call.StartedAt)
+    private static IQueryable<CallAmount> HistoricalCosts(IQueryable<CallRecord> calls, string currency) =>
+        calls.Where(c => c.BaseCurrency != currency).Select(c => new CallAmount(c.ModelCode, c.NormalizedCost, c.BaseCurrency, c.StartedAt));
+
+    private decimal ReportCost(IQueryable<CallRecord> calls, string currency)
+    {
+        var current = calls.Where(c => c.BaseCurrency == currency).Sum(c => (decimal?)c.NormalizedCost) ?? 0m;
+        var previous = HistoricalCosts(calls, currency).ToArray();
+        return previous.Aggregate(current, (total, call) => total + CallCost(call, currency));
+    }
+
+    private sealed record CallAmount(string Model, decimal Amount, string BaseCurrency, DateTimeOffset StartedAt);
+
+    private decimal CallCost(CallAmount call, string targetCurrency) =>
+        converter.Convert(call.Amount, call.BaseCurrency, targetCurrency, call.StartedAt)
               ?? throw new ApplicationException(409, "exchange-rate-missing",
                   $"No exchange rate from {call.BaseCurrency} to {targetCurrency} is effective at {call.StartedAt:O}.");
 
-    private static CallDetail ToCallDetail(CallRecord call, bool employeeView) =>
-        new(call.Id.ToString(), call.TraceId, call.StartedAt, call.EmployeeId is null ? CallerType.Workload : CallerType.Employee,
+    private sealed record CallRow(CallRecord Call, string? EmployeeName, string? OrganizationName, string? SupplierName);
+
+    private IQueryable<CallRow> CallRows(IQueryable<CallRecord> calls, bool employeeView)
+    {
+        var users = UnitOfWork.Repository<User>().Query();
+        var organizations = UnitOfWork.Repository<Organization>().Query();
+        return calls.Select(call => new CallRow(call,
+            users.Where(user => user.Id == call.EmployeeId).Select(user => user.DisplayName).FirstOrDefault(),
+            organizations.Where(org => org.Id == call.OrganizationId).Select(org => org.Name).FirstOrDefault(),
+            employeeView || call.SupplierId == Guid.Empty ? null : call.SupplierName));
+    }
+
+    private static CallDetail ToCallDetail(CallRow row, bool employeeView)
+    {
+        var call = row.Call;
+        return new(call.Id.ToString(), call.TraceId, call.StartedAt, call.EmployeeId is null ? CallerType.Workload : CallerType.Employee,
             call.EmployeeId?.ToString(), call.WorkloadIdentityId?.ToString(), call.OrganizationId.ToString(), call.SessionId?.ToString(),
             call.DeviceId, call.WorkspaceId, call.AgentId, call.ModelCode,
             employeeView ? call.ModelCode : call.UpstreamModelId, employeeView ? Guid.Empty.ToString() : call.SupplierId?.ToString() ?? string.Empty,
             call.Protocol.ToString(), call.Success ? CallStatus.Succeeded : call.Cancelled ? CallStatus.Cancelled : call.TimedOut ? CallStatus.TimedOut : CallStatus.Failed,
             call.StatusCode, call.DurationMs, call.FirstTokenLatencyMs, call.RetryCount, call.FailoverCount,
             new TokenUsage(call.InputTokens, call.OutputTokens, call.InputTokens + call.OutputTokens, call.CachedInputTokens, 0, call.ReasoningTokens),
-            new Money(call.SupplierReportedCost ?? call.EstimatedCost, call.Currency), employeeView ? null : ToRouteDecision(call.RouteDecisionJson, call.TraceId), [],
+            new Money(call.SupplierReportedCost ?? call.EstimatedCost, call.Currency), employeeView ? null : ToRouteDecision(call.RouteDecisionJson, call.TraceId),
+            call.ResourceId is null ? [] : [new ResourceUsageReference(call.ResourceId, call.ResourceVersion ?? "", "model", null)],
             call.Success ? null : new CallError(call.ErrorCode ?? "upstream-error", "The model invocation failed.", call.ErrorCategory,
-                call.StatusCode is 429 or >= 500, call.StatusCode));
+                call.StatusCode is 429 or >= 500, call.StatusCode), row.EmployeeName, row.OrganizationName, row.SupplierName);
+    }
 
     private static Anex.Contracts.Routing.RouteDecisionTrace? ToRouteDecision(string? json, string traceId)
     {
@@ -620,20 +711,16 @@ public sealed class TelemetryService(IUnitOfWork unitOfWork, IPermissionContextA
         }
     }
 
-    private static ApprovalEventSummary ToApprovalSummary(ApprovalEvent approval) =>
+    private static ApprovalEventSummary ToApprovalSummary(ApprovalEvent approval, string? employeeName = null) =>
         new(approval.EventId, approval.SourceApprovalId, approval.TraceId, approval.EmployeeId.ToString(), approval.OrganizationId.ToString(),
             approval.ToolName, approval.McpServer, approval.McpTool, approval.RiskLevel, approval.Status, approval.ApproverId,
-            approval.Reason, approval.RequestedAt, approval.ResolvedAt, approval.SourceSystem, approval.SignatureOrHash);
+            approval.Reason, approval.RequestedAt, approval.ResolvedAt, approval.SourceSystem, approval.SignatureOrHash,
+            approval.SourcePolicyId, approval.SourcePolicyVersion, employeeName);
 
-    private static decimal Percentile(IReadOnlyList<decimal> values, decimal percentile)
+    private static decimal Percentile(IQueryable<decimal> orderedDurations, long count, decimal percentile)
     {
-        if (values.Count == 0)
-        {
-            return 0;
-        }
-
-        var index = (int)Math.Ceiling((percentile * values.Count) - 1);
-        return values[Math.Clamp(index, 0, values.Count - 1)];
+        var index = checked((int)Math.Ceiling(percentile * count) - 1);
+        return index < 0 ? 0 : orderedDurations.Skip(index).FirstOrDefault();
     }
 
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
