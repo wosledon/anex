@@ -13,6 +13,7 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to translate authentication provider and password sign-in copy (2026-12-24).
 // Modified to translate device authorization copy (2026-12-25).
+// Modified to translate keyboard instructions for record details (2026-12-31).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhExtra } from './zh-extra'
@@ -286,6 +287,10 @@ const zh: Record<string, string> = {
   'Test connection': '测试连接',
   'Test model': '测试模型',
   'Use in route': '用于路由',
+  'Press Enter or Space on a cell to open its details.': '在单元格上按 Enter 或空格键查看详情。',
+  'No audit records match these filters': '没有符合筛选条件的审计记录',
+  'No audit records yet': '暂无审计记录',
+  'Clear filters': '清除筛选',
   'View models': '查看模型',
   'View approval audit': '查看审批审计',
   'Open diagnostics': '打开诊断',

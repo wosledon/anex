@@ -11,6 +11,7 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified to prevent narrow-screen filter columns from overflowing (2026-12-29).
 // Modified to prevent mobile filter fields from stretching over the results (2026-12-30).
+// Modified to allow atomic reset of URL-backed filters (2026-12-31).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -33,12 +34,14 @@ export function FilterBar({
   onSearchChange,
   filters,
   actions,
+  onReset,
 }: {
   search?: string
   searchLabel?: string
   onSearchChange?: (value: string) => void
   filters?: SelectFilter[]
   actions?: ReactNode
+  onReset?: () => void
 }) {
   const { t } = useI18n()
   const hasActiveFilters = Boolean(search) || Boolean(filters?.some((filter) => Boolean(filter.value)))
@@ -84,6 +87,7 @@ export function FilterBar({
             color="inherit"
             disabled={!hasActiveFilters}
             onClick={() => {
+              if (onReset) return onReset()
               onSearchChange?.('')
               filters?.forEach((filter) => filter.onChange(''))
             }}

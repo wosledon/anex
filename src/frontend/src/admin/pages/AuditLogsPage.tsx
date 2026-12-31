@@ -9,9 +9,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to space detail values (2026-12-30).
+// Modified to preserve audit drill-down filters in the URL (2026-12-31).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { PageHeader } from '../../components/ui/PageHeader'
@@ -19,7 +21,7 @@ import { AppDataGrid, type GridColDef } from '../../components/ui/AppDataGrid'
 import { AppButton } from '../../components/ui/AppButton'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { MetricRail } from '../../components/ui/MetricRail'
-import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
+import { EmptyState, LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
 import { FilterBar } from '../../shared/components/FilterBar'
 import { DetailDrawer } from '../../shared/components/DetailDrawer'
@@ -35,9 +37,25 @@ type AuditResponse = QueryPage<AuditView> & { integrity: { algorithm: string; ve
 export function AuditLogsPage() {
   const { t } = useI18n()
 
-  const [search, setSearch] = useState('')
-  const [type, setType] = useState('')
-  const [result, setResult] = useState('')
+  const [params, setParams] = useSearchParams()
+  const search = params.get('trace') ?? ''
+  const auditType = params.get('type')
+  const auditResult = params.get('result')
+  const type = auditType === 'management' || auditType === 'approval' ? auditType : ''
+  const result = auditResult === 'success' || auditResult === 'failed' ? auditResult : ''
+  const setFilter = (key: 'trace' | 'type' | 'result', value: string) => {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setParams(next, { replace: true })
+  }
+  const resetFilters = () => {
+    const next = new URLSearchParams(params)
+    next.delete('trace')
+    next.delete('type')
+    next.delete('result')
+    setParams(next, { replace: true })
+  }
   const [selected, setSelected] = useState<AuditView | null>(null)
   const { showSnackbar } = useSnackbar()
   const { data, isLoading, isError, refetch } = useApiQuery<AuditResponse>(
@@ -111,14 +129,15 @@ export function AuditLogsPage() {
       >
         <FilterBar
           search={search}
-          onSearchChange={setSearch}
+          onSearchChange={(value) => setFilter('trace', value)}
+          onReset={resetFilters}
           searchLabel={t('Actor, event, object or trace')}
           filters={[
             {
               name: 'type',
               label: t('Audit type'),
               value: type,
-              onChange: setType,
+              onChange: (value) => setFilter('type', value),
               options: [
                 { value: 'management', label: t('Management operations') },
                 { value: 'approval', label: t('Tool approval events') },
@@ -128,7 +147,7 @@ export function AuditLogsPage() {
               name: 'result',
               label: t('Result'),
               value: result,
-              onChange: setResult,
+              onChange: (value) => setFilter('result', value),
               options: [
                 { value: 'success', label: t('Success') },
                 { value: 'failed', label: t('Failed') },
@@ -140,8 +159,25 @@ export function AuditLogsPage() {
           <LoadingState />
         ) : isError || !data ? (
           <ErrorState onRetry={() => void refetch()} />
+        ) : rows.length === 0 ? (
+          <EmptyState
+            title={search || type || result ? 'No audit records match these filters' : 'No audit records yet'}
+            action={
+              search || type || result ? (
+                <AppButton variant="outlined" onClick={resetFilters}>
+                  {t('Clear filters')}
+                </AppButton>
+              ) : undefined
+            }
+          />
         ) : (
-          <AppDataGrid rows={rows} columns={columns} onRowClick={({ row }) => setSelected(row)} sx={{ mt: 2 }} />
+          <AppDataGrid
+            aria-label={t('Audit trail')}
+            rows={rows}
+            columns={columns}
+            onRowClick={({ row }) => setSelected(row)}
+            sx={{ mt: 2 }}
+          />
         )}
       </Panel>
       <DetailDrawer

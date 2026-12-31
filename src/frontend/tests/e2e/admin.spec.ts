@@ -19,6 +19,7 @@
 // Modified to verify narrow-screen tab-group reachability (2026-12-29).
 // Modified to cover existing-supplier model creation and admin unsaved-edit protection (2026-12-29).
 // Modified to cover mobile topbar readability and detail drawer spacing (2026-12-30).
+// Modified to cover audit drill-down filters from the overview and call details (2026-12-31).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -181,6 +182,20 @@ test('navigation parents expand without navigating and expose their pages as chi
   await expect(page.getByRole('heading', { name: 'Organizations & users' })).toBeVisible()
 })
 
+test('approval audit links prefill the filter and can be reset', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.getByRole('link', { name: 'View approval audit' }).click()
+  await expect(page).toHaveURL(/\/admin\/audit-logs\?type=approval$/)
+  await expect(page.getByRole('combobox', { name: 'Audit type' })).toHaveText('Tool approval events')
+  await expect(page.getByRole('grid').getByRole('row')).toHaveCount(2)
+  await expect(page.getByRole('gridcell', { name: 'Approval resolved' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Reset' }).click()
+  await expect(page).toHaveURL(/\/admin\/audit-logs$/)
+  await expect(page.getByRole('gridcell', { name: 'Organization budget updated' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Reset' })).toBeDisabled()
+})
+
 test('call analysis filters by Trace ID and opens request details', async ({ page }) => {
   await loginAs(page, 'admin')
   await page.getByRole('link', { name: 'Call analysis' }).click()
@@ -192,7 +207,14 @@ test('call analysis filters by Trace ID and opens request details', async ({ pag
   const drawer = page.locator('.MuiDrawer-paper').last()
   await expect(drawer).toContainText(/Actor: workload:revenue-ops-0/)
   await expect(drawer).toContainText(/Tokens: .* · Cost: /)
-  await expect(page.getByRole('link', { name: 'Audit records' })).toBeVisible()
+  await page.getByRole('link', { name: 'Audit records' }).click()
+  await expect(page.getByLabel('Actor, event, object or trace')).toHaveValue('01K8X0000000001')
+  await expect(page.getByText('No audit records match these filters')).toBeVisible()
+  await expect(page.getByRole('grid')).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByLabel('Actor, event, object or trace')).toHaveValue('01K8X0000000001')
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page.getByRole('gridcell', { name: 'Personal supplier credential rotated' })).toBeVisible()
 })
 
 test('routing DAG validates and simulates a request without an upstream call', async ({ page }) => {

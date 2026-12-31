@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
+// Modified to support keyboard activation of clickable detail rows (2026-12-31).
 
 import { DataGrid, type DataGridProps, type GridColDef, type GridValidRowModel } from '@mui/x-data-grid'
 import { enUS, zhCN } from '@mui/x-data-grid/locales'
@@ -37,6 +38,15 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
       {...props}
       columns={columns}
       rows={props.rows}
+      aria-label={props['aria-label'] ?? (props.onRowClick ? t('Records') : undefined)}
+      aria-description={props.onRowClick ? t('Press Enter or Space on a cell to open its details.') : undefined}
+      onCellKeyDown={(params, event, details) => {
+        props.onCellKeyDown?.(params, event, details)
+        if (!props.onRowClick || event.defaultPrevented || event.defaultMuiPrevented) return
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        if (!event.repeat) event.currentTarget.click()
+      }}
       density={props.density ?? 'compact'}
       rowHeight={props.rowHeight ?? 56}
       columnHeaderHeight={props.columnHeaderHeight ?? 44}
@@ -80,6 +90,7 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
           '& .MuiDataGrid-row:hover': {
             backgroundColor: tokens.color.accentSoft,
           },
+          ...(props.onRowClick ? { '& .MuiDataGrid-row': { cursor: 'pointer' } } : {}),
           '& .MuiDataGrid-row.Mui-selected': {
             backgroundColor: tokens.color.accentSoft,
           },

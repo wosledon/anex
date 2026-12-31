@@ -16,6 +16,7 @@
 // Modified to cover unsaved supplier and personal route discard protection (2026-12-29).
 // Modified to verify the underlying editor is hidden during discard confirmation (2026-12-29).
 // Modified to cover mobile filter geometry, detail spacing, help tab panels and DAG re-layout (2026-12-30).
+// Modified to cover keyboard navigation between usage details and the originating cell (2026-12-31).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -262,6 +263,27 @@ test('employee help localizes setup steps and common questions', async ({ page }
   await expect(page.getByText('安装 Anex IDE 插件。')).toBeVisible()
   await page.getByRole('tab', { name: 'ZCode' }).click()
   await expect(page.getByText(/每个会话随机生成的连接器凭据/)).toBeVisible()
+})
+
+test('keyboard users can inspect consecutive usage records and return to the same cell', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await page.goto('/employee/usage')
+  const cell = page.getByRole('gridcell', { name: 'Code review assistant' }).first()
+  await cell.focus()
+  await page.keyboard.press('Enter')
+  const drawer = page.getByRole('dialog', { name: 'Code review assistant' })
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toHaveAccessibleDescription('01K8XUSE00002')
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(cell).toBeFocused()
+
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Space')
+  const nextDrawer = page.getByRole('dialog', { name: 'Internal knowledge MCP' })
+  await expect(nextDrawer).toBeVisible()
+  await nextDrawer.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('gridcell', { name: 'Internal knowledge MCP' }).first()).toBeFocused()
 })
 
 test('employee usage records remain personal and filterable', async ({ page }) => {
