@@ -9,8 +9,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to forward router state when rendering a button as a link (2026-12-31).
+// Modified to retain duplicate-click protection throughout async handlers (2026-12-31).
 
-import { forwardRef, type MouseEvent, type ReactNode } from 'react'
+import { forwardRef, useState, type MouseEvent, type ReactNode } from 'react'
 import Button, { type ButtonProps } from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 import { useI18n } from '../../shared/i18n'
@@ -31,15 +32,22 @@ export const AppButton = forwardRef<HTMLButtonElement, AppButtonProps>(function 
 ) {
   const { t } = useI18n()
   const snackbar = useOptionalSnackbar()
+  const [pending, setPending] = useState(false)
   const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
+    if (!onClick || pending) return
+    const result: unknown = onClick(event)
+    if (!result || typeof (result as PromiseLike<unknown>).then !== 'function') return
+    setPending(true)
     try {
-      await onClick?.(event)
+      await result
     } catch (error) {
       if (!snackbar) throw error
       snackbar.showSnackbar(
         error instanceof Error ? error.message : t('The action could not be completed. Please try again.'),
         'error',
       )
+    } finally {
+      setPending(false)
     }
   }
   return (
@@ -47,9 +55,9 @@ export const AppButton = forwardRef<HTMLButtonElement, AppButtonProps>(function 
       {...props}
       onClick={handleClick}
       ref={ref}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
-      startIcon={loading ? <CircularProgress color="inherit" size={16} /> : startIcon}
+      disabled={disabled || loading || pending}
+      aria-busy={loading || pending || undefined}
+      startIcon={loading || pending ? <CircularProgress color="inherit" size={16} /> : startIcon}
     >
       {loading
         ? typeof loadingLabel === 'string'
