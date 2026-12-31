@@ -11,6 +11,7 @@
 // Modified to preserve explicit request content types and form encoding (2026-12-29).
 // Modified to report expired sessions and distinguish refresh outcomes (2026-12-30).
 // Modified to download filtered CSV exports with the shared authenticated client (2026-12-31).
+// Modified to adapt the scoped approval audit endpoint through the authenticated client (2026-12-31).
 
 import { mockRequest } from './mock-data'
 import { adaptLiveResponse } from './live-adapter'
@@ -179,7 +180,8 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   const method = (init.method ?? 'GET').toUpperCase()
   if (new Headers(init.headers).get('Accept') === 'text/csv') return payload as T
   const isViewEndpoint =
-    method === 'GET' && path.startsWith('/api/v1/') && !path.includes('/auth/') && path !== '/api/v1/me/permissions'
+    method === 'GET' && ((path.startsWith('/api/v1/') && !path.includes('/auth/') && path !== '/api/v1/me/permissions') ||
+      path.split('?')[0] === '/v1/approval-events')
   return isViewEndpoint ? adaptLiveResponse<T>(path, payload, requestRaw) : (payload as T)
 }
 

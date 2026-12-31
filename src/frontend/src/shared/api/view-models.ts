@@ -19,6 +19,7 @@
 // Modified to correlate migration impact with the employee who owns each session (2026-12-31).
 // Modified to distinguish session rows from revocable devices (2026-12-31).
 // Modified to separate call outcomes from latency and preserve currencies and route evidence (2026-12-31).
+// Modified to expose source evidence in scoped approval audit views (2026-12-31).
 
 import type { components } from '../api-schema'
 
@@ -447,7 +448,8 @@ export type ApprovalEventView = {
   resolvedAt?: string
   traceId: string
   integrity: 'reported' | 'missing'
-}
+  employee?: string
+} & Partial<Pick<components['schemas']['ApprovalEventSummary'], 'sourceSystem' | 'sourcePolicyId' | 'sourcePolicyVersion' | 'reason'>>
 
 export type OverviewMetrics = {
   requests: number

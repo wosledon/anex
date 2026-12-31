@@ -23,6 +23,7 @@
 // Modified to return native employee model test responses (2026-12-31).
 // Modified to honor scoped call filters, server pagination and filtered exports (2026-12-31).
 // Modified to exercise all-time requests and fast results near the slow threshold (2026-12-31).
+// Modified to provide scoped approval audit fixtures and reported source evidence (2026-12-31).
 
 import type { components } from '../api-schema'
 import { collectDescendants } from '../organization-tree'
@@ -1228,17 +1229,6 @@ const audit: AuditView[] = [
     type: 'management',
   },
   {
-    id: 'audit-3',
-    occurredAt: iso(20, 12, 58),
-    actor: 'tool:code-cli',
-    event: 'Approval resolved',
-    object: 'repository.write',
-    result: 'success',
-    traceId: '01K8XAPR00001',
-    integrity: 'verified',
-    type: 'approval',
-  },
-  {
     id: 'audit-4',
     occurredAt: iso(20, 11, 24),
     actor: 'Chen Yu',
@@ -1312,6 +1302,11 @@ const approvals: ApprovalEventView[] = [
     tool: 'repository.write',
     result: 'approved',
     approver: 'Lin Wei',
+    employee: 'Lin Wei',
+    sourceSystem: 'code-cli',
+    sourcePolicyId: 'repository-write',
+    sourcePolicyVersion: 'v2',
+    reason: 'Reviewed change',
     requestedAt: iso(20, 13, 18),
     resolvedAt: iso(20, 13, 19),
     traceId: usage[3].traceId,
@@ -1323,6 +1318,11 @@ const approvals: ApprovalEventView[] = [
     tool: 'mcp.filesystem.write',
     result: 'rejected',
     approver: 'Lin Wei',
+    employee: 'Lin Wei',
+    sourceSystem: 'code-cli',
+    sourcePolicyId: 'filesystem-write',
+    sourcePolicyVersion: 'v3',
+    reason: 'Outside the workspace',
     requestedAt: iso(20, 12, 42),
     resolvedAt: iso(20, 12, 43),
     traceId: '01K8XAPR00002',
@@ -1334,6 +1334,10 @@ const approvals: ApprovalEventView[] = [
     tool: 'shell.execute',
     result: 'expired',
     approver: '—',
+    employee: 'Lin Wei',
+    sourceSystem: 'code-cli',
+    sourcePolicyId: 'shell-execute',
+    sourcePolicyVersion: 'v1',
     requestedAt: iso(20, 11, 30),
     resolvedAt: iso(20, 11, 35),
     traceId: '01K8XAPR00003',
@@ -2877,11 +2881,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       }
       break
     case '/api/v1/admin/audit-logs':
-      payload = {
-        items: audit,
-        total: audit.length,
-        integrity: { algorithm: 'SHA-256', verified: 99.98, lastArchive: iso(20, 3) },
-      }
+      payload = { items: audit, total: audit.length }
       break
     case '/api/v1/admin/workloads':
       payload = {
@@ -3013,9 +3013,12 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     case '/api/v1/me/usage':
       payload = pageRows(usageRows(url.searchParams).filter((row) => row.type === 'model'), url.searchParams)
       break
-    case '/api/v1/me/approval-events': {
+    case '/api/v1/me/approval-events':
+    case '/v1/approval-events': {
       const trace = url.searchParams.get('traceId')
-      const rows = trace ? approvals.filter((event) => event.traceId === trace) : approvals
+      const status = url.searchParams.get('status')
+      const rows = approvals.filter((event) => (!trace || event.traceId === trace) &&
+        (!status || (event.result === 'pending' ? 'requested' : event.result) === status))
       payload = pageRows(rows, url.searchParams)
       break
     }

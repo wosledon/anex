@@ -20,6 +20,7 @@
 // Modified to load complete organization and user directories independently of sync history (2026-12-31).
 // Modified to page sessions by login ID and avoid claiming unreported MFA coverage (2026-12-31).
 // Modified to preserve call outcomes, currency and route evidence independently of latency (2026-12-31).
+// Modified to map generated approval responses and source evidence for scoped audits (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -1156,6 +1157,28 @@ function mapAlert(value: AlertWire): AlertView {
   }
 }
 
+function mapApproval(event: Schema['ApprovalEventSummary'], audit: boolean): ApprovalEventView {
+  const status = event.status.toLowerCase()
+  return {
+    id: event.eventId,
+    sourceApprovalId: event.sourceApprovalId,
+    tool: event.toolName || [event.mcpServer, event.mcpTool].filter(Boolean).join('/') || '—',
+    result: (status === 'requested' ? 'pending' : status) as ApprovalEventView['result'],
+    approver: event.approverId ?? '—',
+    requestedAt: event.requestedAt,
+    resolvedAt: event.resolvedAt ?? undefined,
+    traceId: event.traceId,
+    integrity: event.signatureOrHash ? 'reported' : 'missing',
+    ...(audit && {
+      employee: event.employeeName ?? event.employeeId,
+      sourceSystem: event.sourceSystem,
+      sourcePolicyId: event.sourcePolicyId ?? undefined,
+      sourcePolicyVersion: event.sourcePolicyVersion ?? undefined,
+      reason: event.reason ?? undefined,
+    }),
+  }
+}
+
 function mapAudit(value: AuditWire): AuditView {
   return {
     id: value.id,
@@ -1836,7 +1859,6 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       adapted = {
         items: items<AuditWire>(payload).map(mapAudit),
         total: numeric(record(payload).totalCount),
-        integrity: { algorithm: 'SHA-256', verified: 100, lastArchive: new Date().toISOString().slice(0, 10) },
       }
       break
     case '/api/v1/admin/developer-portal': {
@@ -1953,31 +1975,14 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       adapted = { items: items<CallWire>(payload).map(mapUsage), total: numeric(record(payload).totalCount) }
       break
     case '/api/v1/me/approval-events':
+    case '/v1/approval-events': {
+      const audit = url.pathname === '/v1/approval-events'
       adapted = {
-        items: items<{
-          eventId: string
-          sourceApprovalId: string
-          toolName: string
-          status: string
-          approverId?: string | null
-          requestedAt: string
-          resolvedAt?: string | null
-          traceId: string
-          signatureOrHash: string
-        }>(payload).map((event): ApprovalEventView => ({
-          id: event.eventId,
-          sourceApprovalId: event.sourceApprovalId,
-          tool: event.toolName,
-          result: (event.status.toLowerCase() === 'requested' ? 'pending' : event.status.toLowerCase()) as ApprovalEventView['result'],
-          approver: event.approverId ?? '—',
-          requestedAt: event.requestedAt,
-          resolvedAt: event.resolvedAt ?? undefined,
-          traceId: event.traceId,
-          integrity: event.signatureOrHash ? 'reported' : 'missing',
-        })),
+        items: items<Schema['ApprovalEventSummary']>(payload).map((event) => mapApproval(event, audit)),
         total: numeric(record(payload).totalCount),
       }
       break
+    }
     case '/api/v1/me/quotas':
       adapted = await adaptEmployeeQuotas(payload, request)
       break

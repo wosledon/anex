@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to keep activity filters, paging and CSV exports on the same query (2026-12-31).
 // Modified to retain slow thresholds and normalize legacy search parameters (2026-12-31).
+// Modified to isolate scoped approval audit queries from personal activity caches (2026-12-31).
 
 import { startTransition, useEffect, useMemo, useOptimistic, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -22,7 +23,7 @@ import { queryKeys } from '../api/queryKeys'
 
 export const activityRanges = { '24h': 1, '7d': 7, '30d': 30, all: 0 } as const
 export type ActivityRange = keyof typeof activityRanges
-export type ActivityArea = 'admin' | 'employee' | 'approvals'
+export type ActivityArea = 'admin' | 'employee' | 'approvals' | 'audit-approvals'
 export type CallTab = 'details' | 'failures' | 'slow' | 'models'
 const mockNow = Date.parse('2026-12-20T14:00:00Z')
 
@@ -38,16 +39,17 @@ export function useActivityQuery(area: ActivityArea) {
   const [draft, setDraft] = useState<string>()
   const [asOf, setAsOf] = useState(() => isMockApi ? mockNow : Date.now())
   useEffect(() => () => window.clearTimeout(timer.current), [])
-  const admin = area === 'admin'
-  const approvals = area === 'approvals'
-  const defaultRange = admin ? '7d' : 'all'
+  const admin = area === 'admin' || area === 'audit-approvals'
+  const audit = area === 'audit-approvals'
+  const approvals = area === 'approvals' || audit
+  const defaultRange = area === 'admin' ? '7d' : 'all'
   const requestedRange = visibleParams.get('range') ?? defaultRange
   const range: ActivityRange = Object.hasOwn(activityRanges, requestedRange) ? requestedRange as ActivityRange : defaultRange
   const requestedTab = visibleParams.get('tab')
   const tab: CallTab = requestedTab === 'models' || requestedTab === 'slow' || requestedTab === 'failures' || requestedTab === 'details'
     ? requestedTab : visibleParams.get('status') === 'slow' ? 'slow' : 'details'
   const statusKey = admin && tab === 'slow' ? 'outcome' : 'status'
-  const rawStatus = visibleParams.get('status') ?? ''
+  const rawStatus = visibleParams.get(audit ? 'result' : 'status') ?? ''
   const requestedStatus = approvals ? rawStatus : tab === 'failures' ? 'failed'
     : visibleParams.get(statusKey) ?? (tab === 'slow' && rawStatus === 'slow' ? '' : rawStatus)
   const status = approvals ? requestedStatus
@@ -58,7 +60,8 @@ export function useActivityQuery(area: ActivityArea) {
   const model = visibleParams.get('model') ?? ''
   const organizationId = admin ? visibleParams.get('organizationId') ?? '' : ''
   const supplierId = admin ? visibleParams.get('supplierId') ?? '' : ''
-  const traceId = visibleParams.get('traceId') ?? ''
+  const traceKey = audit ? 'trace' : 'traceId'
+  const traceId = visibleParams.get(traceKey) ?? ''
   const pageSize = positiveInt(visibleParams.get('pageSize'), 10, 100)
   const page = positiveInt(visibleParams.get('page'), 1, 1_000_000)
   const debouncing = draft !== undefined && draft !== (traceId || search)
@@ -66,7 +69,7 @@ export function useActivityQuery(area: ActivityArea) {
     const next = new URLSearchParams()
     if (approvals) {
       if (traceId) next.set('traceId', traceId)
-      if (status) next.set('status', status)
+      if (status) next.set('status', audit && status === 'pending' ? 'requested' : status)
       return next.toString()
     }
     const days = activityRanges[range]
@@ -85,10 +88,12 @@ export function useActivityQuery(area: ActivityArea) {
     } else if (status) next.set('status', status)
     if (type) next.set('eventType', type)
     return next.toString()
-  }, [approvals, asOf, range, search, traceId, model, organizationId, supplierId, status, tab, type])
-  const endpoint = approvals ? '/api/v1/me/approval-events' : !admin ? '/api/v1/me/activity'
-    : tab === 'models' ? '/api/v1/admin/calls/models' : tab === 'slow' ? '/api/v1/admin/calls/slow' : '/api/v1/admin/calls'
-  const filtered = Boolean(search || traceId || model || organizationId || supplierId || type || status || range !== defaultRange)
+  }, [approvals, audit, asOf, range, search, traceId, model, organizationId, supplierId, status, tab, type])
+  const callEndpoint = tab === 'models' ? '/api/v1/admin/calls/models' : tab === 'slow' ? '/api/v1/admin/calls/slow' : '/api/v1/admin/calls'
+  const endpoint = audit ? '/v1/approval-events' : approvals ? '/api/v1/me/approval-events'
+    : admin ? callEndpoint : '/api/v1/me/activity'
+  const filtered = Boolean(search || traceId || model || organizationId || supplierId || type || status || range !== defaultRange ||
+    (audit && visibleParams.get('type') === 'approval'))
   const update = (change: (next: URLSearchParams) => void, replace = false) => {
     window.clearTimeout(timer.current)
     setDraft(undefined)
@@ -100,7 +105,7 @@ export function useActivityQuery(area: ActivityArea) {
     change(next)
     startTransition(() => {
       setVisibleParams(next)
-      setParams(next, { replace })
+      setParams(next, { replace: replace || audit })
     })
   }
   const setFilter = (key: string, value: string) => update((next) => {
@@ -112,19 +117,13 @@ export function useActivityQuery(area: ActivityArea) {
   const setSearch = (value: string) => {
     window.clearTimeout(timer.current)
     setDraft(value)
-    if (!value || value === (traceId || search)) {
-      update((next) => {
-        next.delete('traceId')
-        next.delete('search')
-        if (value) next.set('search', value)
-      }, true)
-      return
-    }
-    timer.current = window.setTimeout(() => update((next) => {
+    const commit = () => update((next) => {
       next.delete('traceId')
-      if (value) next.set('search', value)
-      else next.delete('search')
-    }, true), 250)
+      next.delete(audit ? 'trace' : 'search')
+      if (value) next.set(audit ? 'trace' : 'search', value)
+    }, true)
+    if (!value || value === (traceId || search)) commit()
+    else timer.current = window.setTimeout(commit, 250)
   }
   const setTab = (value: CallTab) => update((next) => {
     if (value === 'details' && visibleParams.get('status') !== 'slow') next.delete('tab')
@@ -139,6 +138,10 @@ export function useActivityQuery(area: ActivityArea) {
     }
   })
   const reset = () => update((next) => {
+    if (audit) {
+      for (const key of ['trace', 'type', 'result']) next.delete(key)
+      return
+    }
     for (const key of ['search', 'traceId', 'range', 'model', 'status', 'outcome', 'organizationId', 'supplierId', 'eventType']) next.delete(key)
   })
   return {
@@ -160,7 +163,8 @@ export type ActivityQuery = ReturnType<typeof useActivityQuery>
 
 export function useActivityPage<T extends { items: unknown[]; total?: number }>(activity: ActivityQuery, enabled = true) {
   const { area, endpoint, page, pageSize, query, debouncing } = activity
-  const key = area === 'admin' ? queryKeys.admin('calls') : queryKeys.employee(area === 'approvals' ? 'approval-events' : 'usage')
+  const key = area === 'audit-approvals' ? queryKeys.admin('audit-logs')
+    : area === 'admin' ? queryKeys.admin('calls') : queryKeys.employee(area === 'approvals' ? 'approval-events' : 'usage')
   return useApiQuery<T>(
     [...key, endpoint, query, page, pageSize], `${endpoint}?${query}&page=${page}&pageSize=${pageSize}`,
     {

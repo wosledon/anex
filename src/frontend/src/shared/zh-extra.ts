@@ -13,6 +13,7 @@
 // Modified for the full-canvas routing DAG (2026-12-23).
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified to show only configured catalog entries (2026-12-23).
+// Modified to localize source approval evidence and outcome filters (2026-12-31).
 
 // Modified for organization and user CRUD and the responsive dialog system (2026-12-23).
 // Modified for built-in role localization (2026-12-23).
@@ -201,6 +202,8 @@ export const zhExtra: Record<string, string> = {
   'Apply approved node override rules': '应用已批准的节点覆盖规则',
   'Approval integrity': '审批完整性',
   Approved: '已批准',
+  Pending: '待处理',
+  Cancelled: '已取消',
   Asset: '资产',
   'Asset candidates': '资产候选',
   'Atlas Code 70B': 'Atlas Code 70B',
@@ -469,6 +472,7 @@ export const zhExtra: Record<string, string> = {
     '检查客户端会话、授权范围和短期凭据健康状态。撤销会立即使访问失效。',
   Integrity: '完整性',
   'Integrity:': '完整性：',
+  'Integrity reported': '已上报完整性信息',
   'Internal gateway address': '内部网关地址',
   Invited: '已邀请',
   'Last 30 days': '最近 30 天',
@@ -917,6 +921,10 @@ export const zhExtra: Record<string, string> = {
   'Soft thresholds trigger alerts. Hard limits reject traffic unless an organization explicitly configures notification-then-allow.':
     '软阈值触发告警。硬限制拒绝流量，除非组织明确配置通知后放行。',
   'Source approval ID:': '来源审批 ID：',
+  'Source system:': '来源系统：',
+  'Source policy:': '来源策略：',
+  'Reported reason:': '上报原因：',
+  'Employee:': '员工：',
   'Source signatures verified': '来源签名已验证',
   State: '状态',
   Status: '状态',

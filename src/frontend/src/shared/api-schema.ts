@@ -22806,7 +22806,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfApprovalEventSummary"];
+                        "application/json": components["schemas"]["PagedResponseOfApprovalEventSummary"];
+                        "text/json": components["schemas"]["PagedResponseOfApprovalEventSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -22907,7 +22911,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfApprovalEventSummary"];
+                        "application/json": components["schemas"]["PagedResponseOfApprovalEventSummary"];
+                        "text/json": components["schemas"]["PagedResponseOfApprovalEventSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -23249,6 +23257,29 @@ export interface components {
             /** Format: date-time */
             revokedAt?: null | string;
             revokedReason?: null | string;
+        };
+        ApprovalEventSummary: {
+            eventId: string;
+            sourceApprovalId: string;
+            traceId: string;
+            employeeId: string;
+            orgNodeId: string;
+            toolName: string;
+            mcpServer?: null | string;
+            mcpTool?: null | string;
+            riskLevel: string;
+            status: string;
+            approverId?: null | string;
+            reason?: null | string;
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            resolvedAt?: null | string;
+            sourceSystem: string;
+            signatureOrHash: string;
+            sourcePolicyId?: null | string;
+            sourcePolicyVersion?: null | string;
+            employeeName?: null | string;
         };
         /** @enum {string} */
         AssetLifecycleStatus: "active" | "inactive" | "migrated" | "archived" | "deleted";
@@ -24281,6 +24312,19 @@ export interface components {
         OverQuotaPolicy: "deny" | "queue" | "degrade" | "readOnly" | "notifyThenAllow";
         PagedResponseOfApiKeySummary: {
             items: components["schemas"]["ApiKeySummary"][];
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            /** Format: int64 */
+            totalCount: number | string;
+            /** Format: int32 */
+            totalPages?: number | string;
+            hasPrevious?: boolean;
+            hasNext?: boolean;
+        };
+        PagedResponseOfApprovalEventSummary: {
+            items: components["schemas"]["ApprovalEventSummary"][];
             /** Format: int32 */
             page: number | string;
             /** Format: int32 */

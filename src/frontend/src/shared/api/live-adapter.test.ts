@@ -20,6 +20,7 @@
 // Modified to verify paginated device sessions and nullable MFA evidence (2026-12-31).
 // Modified to avoid inferring an active session from the first device in a page (2026-12-31).
 // Modified to verify call status, latency boundaries and report currency (2026-12-31).
+// Modified to verify scoped source approval evidence without claiming verification (2026-12-31).
 
 import { describe, expect, it, vi } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -1197,6 +1198,24 @@ describe('live API adapters', () => {
         request,
       ),
     ).resolves.toMatchObject({ items: [{ tool: 'shell', result: 'approved', integrity: 'reported' }] })
+    await expect(
+      adaptLiveResponse<unknown>(
+        '/v1/approval-events?traceId=trace-2&page=1',
+        {
+          totalCount: 1,
+          items: [{
+            eventId: 'event-2', employeeId: 'user-1', employeeName: 'Lin Wei', sourceApprovalId: 'approval-2', traceId: 'trace-2',
+            toolName: 'publish', mcpServer: 'docs', mcpTool: 'write', status: 'revoked', approverId: 'reviewer',
+            requestedAt: '2026-12-20T00:00:00Z', resolvedAt: '2026-12-20T00:01:00Z', reason: 'Access changed',
+            sourceSystem: 'code-cli', sourcePolicyId: 'publish', sourcePolicyVersion: 'v2', signatureOrHash: 'reported-hash',
+          }],
+        },
+        request,
+      ),
+    ).resolves.toMatchObject({ total: 1, items: [{
+      result: 'revoked', employee: 'Lin Wei', sourceSystem: 'code-cli', sourcePolicyId: 'publish', sourcePolicyVersion: 'v2',
+      approver: 'reviewer', reason: 'Access changed', integrity: 'reported',
+    }] })
     await expect(
       adaptLiveResponse<unknown>(
         '/api/v1/me/quotas',

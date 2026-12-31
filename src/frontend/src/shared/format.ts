@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to preserve sub-cent usage costs and provide a CSV download target (2026-12-31).
+// Modified to keep formula-like text inert in audit CSV exports (2026-12-31).
 
 import { getLocale, localeTag } from './i18n'
 
@@ -67,14 +68,18 @@ export function formatDateOnly(value: string, locale = getLocale()) {
   }).format(date)
 }
 
+export function csvLine(values: unknown[]) {
+  return values.map((value) => {
+    const text = String(value ?? '')
+    const safe = typeof value === 'string' && /^[=+\-@]/.test(text.trimStart()) ? `'${text}` : text
+    return `"${safe.replaceAll('"', '""')}"`
+  }).join(',')
+}
+
 export function downloadCsv(filename: string, rows: Record<string, unknown>[]) {
   if (rows.length === 0) return
   const headers = Object.keys(rows[0])
-  const escape = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`
-  const csv = [
-    headers.map(escape).join(','),
-    ...rows.map((row) => headers.map((header) => escape(row[header])).join(',')),
-  ].join('\n')
+  const csv = [csvLine(headers), ...rows.map((row) => csvLine(headers.map((header) => row[header])))].join('\n')
   downloadFile(filename, csv)
 }
 
