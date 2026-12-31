@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to associate call records with usage reservations (2026-12-29).
+// Modified to apply common filters to call records and analysis (2026-12-31).
+// Modified to expose personal activity records and filtered exports (2026-12-31).
 
 using Anex.Contracts.Common;
 using Anex.Contracts.Telemetry;
@@ -28,17 +30,19 @@ public interface ITelemetryService
     Task<Result<EventBatchUploadResponse>> UploadEventsAsync(EventBatchUploadRequest request);
     Task<Result<OperationResponse>> HeartbeatAsync(ContextHeartbeatPayload payload);
     Task<Result<OperationResponse>> ContextChangedAsync(ContextChangedPayload payload);
-    Task<Result<PagedResponse<CallDetail>>> GetMyCallsAsync(string? status, string? eventType, int page, int pageSize);
-    Task<Result<PagedResponse<CallDetail>>> GetCallsAsync(string? organizationId, string? model, string? supplierId,
-        string? status, string? traceId, DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize);
-    Task<Result<CallAnalyticsSummary>> GetAnalyticsAsync(DateTimeOffset? from, DateTimeOffset? to, string? organizationId);
-    Task<Result<PagedResponse<ModelUsageSummary>>> GetModelUsageAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize);
+    Task<Result<PagedResponse<CallDetail>>> GetMyCallsAsync(CallQuery filter, string? eventType = null);
+    Task<Result<PersonalActivityPage>> GetMyActivityAsync(CallQuery filter, string? eventType = null);
+    Task<Result<PagedResponse<CallDetail>>> GetCallsAsync(CallQuery filter);
+    Task<Result<CallAnalyticsSummary>> GetAnalyticsAsync(CallQuery filter);
+    Task<Result<PagedResponse<ModelUsageSummary>>> GetModelUsageAsync(CallQuery filter);
     Task<Result<PagedResponse<FailureAnalysisSummary>>> GetFailuresAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize);
-    Task<Result<PagedResponse<CallDetail>>> GetSlowCallsAsync(DateTimeOffset? from, DateTimeOffset? to, int page, int pageSize);
+    Task<Result<PagedResponse<CallDetail>>> GetSlowCallsAsync(CallQuery filter);
     Task<Result<CallDetail>> GetCallAsync(string traceId);
     Task<Result<PagedResponse<ApprovalEventSummary>>> GetApprovalEventsAsync(string? status, string? traceId, int page, int pageSize);
     Task<Result<PagedResponse<ResourceUsageRecord>>> GetResourceUsageAsync(string? resourceId, int page, int pageSize);
-    Task<Result<string>> ExportCallsAsync(DateTimeOffset? from, DateTimeOffset? to);
+    Task<Result<string>> ExportCallsAsync(CallQuery filter);
+    Task<Result<string>> ExportMyCallsAsync(CallQuery filter);
+    Task<Result<string>> ExportMyActivityAsync(CallQuery filter, string? eventType = null);
     Task<Result<CallDetail>> RecordCallAsync(CallRecordInput input);
     Task<Result<Anex.Contracts.Telemetry.WorkspaceContext?>> GetWorkspaceAsync();
 }

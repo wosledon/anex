@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to verify the exact slow-request count in the analytics contract (2026-12-31).
 
 using System.Text.Json;
 using Anex.Contracts.Admin;
@@ -42,7 +43,8 @@ public sealed class AdminResponseContractTests
                 P95DurationMilliseconds: 900m,
                 P99DurationMilliseconds: 1_200m,
                 TimeoutCount: 1,
-                SlowRequestRate: 1m),
+                SlowRequestRate: 0.01m,
+                SlowRequestCount: 1),
             [],
             [],
             new ResourceUsageInsights(10, 8, 2, 3, [], []),
@@ -54,6 +56,7 @@ public sealed class AdminResponseContractTests
         var root = document.RootElement;
 
         Assert.Equal(100, root.GetProperty("analytics").GetProperty("requestCount").GetInt64());
+        Assert.Equal(1, root.GetProperty("analytics").GetProperty("slowRequestCount").GetInt64());
         Assert.Equal(0, root.GetProperty("topModels").GetArrayLength());
         Assert.Equal(0, root.GetProperty("suppliers").GetArrayLength());
         Assert.Equal(10, root.GetProperty("resourceInsights").GetProperty("observedResourceCount").GetInt32());

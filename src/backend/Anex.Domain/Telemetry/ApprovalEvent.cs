@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to retain revoked source decisions without inventing pending resolution times (2026-12-31).
 
 namespace Anex.Domain.Telemetry;
 
@@ -71,13 +72,13 @@ public sealed class ApprovalEvent : AggregateRoot
     public void Resolve(string status, string? approverId, string? reason, DateTimeOffset resolvedAt)
     {
         Status = ValidateStatus(status);
-        ApproverId = approverId;
-        Reason = reason;
-        ResolvedAt = resolvedAt;
+        ApproverId = Status == "requested" ? null : approverId;
+        Reason = Status == "requested" ? null : reason;
+        ResolvedAt = Status == "requested" ? null : resolvedAt;
     }
 
     private static string ValidateStatus(string status) =>
-        status.ToLowerInvariant() is "requested" or "approved" or "rejected" or "expired" or "cancelled"
+        status.ToLowerInvariant() is "requested" or "approved" or "rejected" or "expired" or "cancelled" or "revoked"
             ? status.ToLowerInvariant()
             : throw new ArgumentException("Unknown source approval status.", nameof(status));
 }

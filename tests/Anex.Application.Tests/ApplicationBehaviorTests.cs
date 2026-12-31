@@ -25,6 +25,8 @@
 // Modified to cover legacy route identity and compatible supplier protocols (2026-12-31).
 // Modified to exercise explicit personal supplier price inputs (2026-12-31).
 // Modified to verify migration impact, stale confirmations and member-only transfers (2026-12-31).
+// Modified to cover slow outcomes, scoped call filtering and full-period percentiles (2026-12-31).
+// Modified to verify private activity, call summaries, filtering and export (2026-12-31).
 
 using System.Linq.Expressions;
 using System.Net;
@@ -485,6 +487,229 @@ public sealed class ApplicationBehaviorTests
     }
 
     [Fact]
+    public async Task CallAnalysisKeepsSlowOutcomesAndFiltersBeforePagingAndPercentiles()
+    {
+        var fixture = new Fixture();
+        var employee = Guid.NewGuid();
+        var organization = Guid.NewGuid();
+        var supplier = Guid.NewGuid();
+        fixture.Permissions.Current = new PermissionContext(employee, organization, DataScopeKind.Organization,
+            [Anex.Domain.Permissions.CallRead], [organization]);
+        await fixture.UnitOfWork.Repository<User>().AddAsync(new User(employee, "user", "Lin Wei", "", organization));
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.Supplier>().AddAsync(new Anex.Domain.Catalog.Supplier(
+            supplier, "Northstar", Anex.Domain.ModelProtocol.OpenAiCompletions, new Uri("https://supplier.example"), "None"));
+        var telemetry = fixture.GetService<TelemetryService>(_ => { });
+        foreach (var (index, duration) in new[] { 200, 800, 10_000, 11_000 }.Select((duration, index) => (index, duration)))
+        {
+            var now = fixture.Clock.UtcNow.AddMinutes(-1);
+            var call = new CallRecord(Guid.NewGuid(), $"trace-{index}", Anex.Domain.ModelProtocol.OpenAiCompletions,
+                "review", index == 3 ? 500 : 200, now, now.AddMilliseconds(duration));
+            call.SetIdentity(employee, null, null, organization);
+            call.SetRoute(supplier, "Northstar", "review", "{}");
+            call.RecordUsage(10, 20, 0, 0, 0.25m, "CNY");
+            call.SetLatency(50, duration);
+            if (index == 3) call.SetFailure("upstream_error", "upstream", 2, 1, false, false);
+            await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(call);
+        }
+        var other = new CallRecord(Guid.NewGuid(), "excluded", Anex.Domain.ModelProtocol.OpenAiCompletions, "other",
+            200, fixture.Clock.UtcNow.AddHours(-1), fixture.Clock.UtcNow);
+        other.SetIdentity(Guid.NewGuid(), null, null, Guid.NewGuid());
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(other);
+
+        var summary = (await telemetry.GetAnalyticsAsync(new CallQuery(Search: "lin wei", PageSize: 1))).Value;
+        Assert.Equal(4, summary.RequestCount);
+        Assert.Equal(800m, summary.P50DurationMilliseconds);
+        Assert.Equal(11000m, summary.P95DurationMilliseconds);
+        Assert.Equal(11000m, summary.P99DurationMilliseconds);
+        Assert.Equal(0.5m, summary.SlowRequestRate);
+        Assert.Equal(1m, summary.EstimatedCost.Amount);
+        var model = Assert.Single((await telemetry.GetModelUsageAsync(new CallQuery(SupplierId: supplier.ToString()))).Value.Items);
+        Assert.Equal(4, model.CallCount);
+        Assert.Equal(1, model.ActiveCallerCount);
+        Assert.Equal(0.75m, model.SuccessRate);
+        Assert.Equal(1m, model.Cost.Amount);
+        var slow = await telemetry.GetSlowCallsAsync(new CallQuery(Page: 2, PageSize: 1));
+        Assert.Equal(2, slow.Value.TotalCount);
+        Assert.Equal("trace-2", Assert.Single(slow.Value.Items).TraceId);
+        var failed = await telemetry.GetCallsAsync(new CallQuery(Status: "failed", Search: "Northstar"));
+        Assert.Equal("trace-3", Assert.Single(failed.Value.Items).TraceId);
+        var own = await telemetry.GetMyCallsAsync(new CallQuery(Page: 1, PageSize: 1, Search: "TRACE-3"));
+        Assert.Equal("trace-3", Assert.Single(own.Value.Items).TraceId);
+        Assert.Empty((await telemetry.GetCallsAsync(new CallQuery(Search: "excluded"))).Value.Items);
+        Assert.Equal(0, (await telemetry.GetAnalyticsAsync(new CallQuery(Model: "none"))).Value.RequestCount);
+    }
+
+    [Fact]
+    public async Task PersonalActivityCombinesOwnedTerminalCallsAndApprovalsWithoutCountingRawEvents()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        var employee = context.SubjectId;
+        var organization = context.OrganizationId!.Value;
+        var now = fixture.Clock.UtcNow;
+        var telemetry = fixture.GetService<TelemetryService>(_ => { });
+        var calls = fixture.UnitOfWork.Repository<CallRecord>();
+        foreach (var (trace, age, status, cost, currency) in new[]
+        {
+            ("current", 0, 200, 2m, "USD"), ("upstream", 0, 502, 0.25m, "CNY"), ("previous", -1, 200, 9m, "CNY")
+        })
+        {
+            var at = now.AddDays(age);
+            var call = new CallRecord(Guid.NewGuid(), trace, Anex.Domain.ModelProtocol.OpenAiCompletions,
+                "logical-chat", status, at, at);
+            call.SetIdentity(employee, null, null, organization);
+            call.SetRoute(Guid.NewGuid(), "private-supplier", "private-upstream", "{}");
+            call.RecordUsage(10, 5, 0, 0, cost, currency, exchangeRate: currency == "USD" ? 7m : 1m, baseCurrency: "CNY");
+            call.SetLatency(0, status == 502 ? 10_000 : 25);
+            if (status == 502) call.SetFailure("upstream_error", "private-detail", 0, 0, false, false);
+            await calls.AddAsync(call);
+        }
+        var other = new CallRecord(Guid.NewGuid(), "other-call", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "other-model", 200, now, now);
+        other.SetIdentity(Guid.NewGuid(), null, null, organization);
+        await calls.AddAsync(other);
+        await fixture.UnitOfWork.Repository<ExchangeRate>().AddAsync(new ExchangeRate
+        {
+            BaseCurrency = "USD",
+            QuoteCurrency = "CNY",
+            Rate = 7m,
+            EffectiveAt = now.AddDays(-1)
+        });
+
+        async Task AddEvent(string type, string trace, string payload, int minutes, Guid? owner = null)
+        {
+            await fixture.UnitOfWork.Repository<UsageEvent>().AddAsync(new UsageEvent(Guid.NewGuid(), trace, 1, type,
+                now.AddMinutes(minutes), owner ?? employee, organization, context.SessionId!.Value, "device", trace, payload, "hash"));
+        }
+        await AddEvent(EventTypes.ToolCompleted, "compile", """{"tool_name":"Build","resource_id":"compiler","tool_version":"2","duration_milliseconds":10000}""", 1);
+        await AddEvent(EventTypes.McpToolFailed, "write", """{"server_id":"catalog","tool_name":"write","duration_milliseconds":50,"error_code":"denied","parameters":"private-payload"}""", 2);
+        await AddEvent(EventTypes.ToolFailed, "lint", """{"tool_name":"lint","duration_milliseconds":45,"error_code":"private-detail"}""", -1);
+        await AddEvent(EventTypes.McpToolCompleted, "read", """{"server_id":"catalog","tool_name":"read","duration_milliseconds":12}""", -2);
+        await AddEvent(EventTypes.ToolRequested, "request", "{}", 3);
+        await AddEvent(EventTypes.McpToolCalled, "start", "{}", 4);
+        await AddEvent(EventTypes.ToolCompleted, "other-tool", "{}", 5, Guid.NewGuid());
+        await fixture.UnitOfWork.Repository<ApprovalEvent>().AddAsync(new ApprovalEvent(Guid.NewGuid(), "other-approval", "other-source",
+            Guid.NewGuid(), organization, context.SessionId!.Value, "other-trace", "publish", "approved", now, "source", "hash"));
+        foreach (var status in new[] { "approved", "requested", "revoked" })
+        {
+            await AddEvent(EventTypes.ToolApprovalResolved, status, JsonSerializer.Serialize(new { status }), 6);
+            var approval = new ApprovalEvent(Guid.NewGuid(), status, $"source-{status}", employee, organization,
+                context.SessionId!.Value, status, "publish", status, now.AddMinutes(6), "source", "private-signature");
+            approval.Resolve(status, "private-approver", "private-reason", now.AddMinutes(7));
+            approval.AttachMetadata("docs", "fetch", "low", null, null, null);
+            await fixture.UnitOfWork.Repository<ApprovalEvent>().AddAsync(approval);
+        }
+
+        var page = (await telemetry.GetMyActivityAsync(new CallQuery(Page: 2, PageSize: 4))).Value;
+        Assert.Equal(10, page.Records.TotalCount);
+        Assert.Equal(4, page.Records.Items.Count);
+        Assert.Equal(4, page.TodayCount);
+        Assert.Equal(4m / 7, page.SuccessRate);
+        Assert.Equal(new Money(14.25m, "CNY"), page.TodayCost);
+        var json = JsonSerializer.Serialize(page);
+        Assert.DoesNotContain("private-", json);
+        Assert.DoesNotContain("other-", json);
+        Assert.DoesNotContain("parameters", json);
+
+        var approved = Assert.Single((await telemetry.GetMyActivityAsync(new(Status: "success"), "approval")).Value.Records.Items);
+        Assert.Equal(("approved", "docs/fetch", "source-approved"), (approved.Result, approved.Resource, approved.ResourceId));
+        var pending = Assert.Single((await telemetry.GetMyActivityAsync(new(Search: "SOURCE-REQUESTED"), "approval")).Value.Records.Items);
+        Assert.Equal(("pending", now.AddMinutes(6)), (pending.Result, pending.OccurredAt));
+        var approvals = (await telemetry.GetMyActivityAsync(new(), "approval")).Value;
+        Assert.Null(approvals.SuccessRate);
+        Assert.Equal(4, approvals.TodayCount);
+        var sourceChain = (await telemetry.GetApprovalEventsAsync(null, null, 1, 10)).Value;
+        Assert.Equal(3, sourceChain.TotalCount);
+        Assert.Null(Assert.Single(sourceChain.Items, item => item.Status == "requested").ResolvedAt);
+        Assert.Empty((await telemetry.GetApprovalEventsAsync(null, "other-trace", 1, 10)).Value.Items);
+        var revoked = Assert.Single((await telemetry.GetMyActivityAsync(new(Outcome: "failed"), "approval")).Value.Records.Items);
+        Assert.Equal("revoked", revoked.Result);
+        var lint = Assert.Single((await telemetry.GetMyActivityAsync(new(TraceId: "lint"), "tool")).Value.Records.Items);
+        Assert.Equal("invocation_failed", lint.ErrorCode);
+        var mcp = Assert.Single((await telemetry.GetMyActivityAsync(new(From: now, To: now.AddDays(1), Search: "CATALOG"), "mcp")).Value.Records.Items);
+        Assert.Equal(("failed", "catalog/write", "catalog", "denied", 50), (mcp.Result, mcp.Resource, mcp.ResourceId, mcp.ErrorCode, mcp.DurationMilliseconds));
+        Assert.Null(mcp.Cost);
+        var firstSlow = (await telemetry.GetMyActivityAsync(new(Status: "slow", PageSize: 1))).Value.Records;
+        var slow = (await telemetry.GetMyActivityAsync(new(Status: "slow", PageSize: 1, Page: 2))).Value.Records;
+        Assert.Equal(2, slow.TotalCount);
+        Assert.Equal((1, "compile"), (firstSlow.Page, Assert.Single(firstSlow.Items).TraceId));
+        Assert.Equal((2, "upstream"), (slow.Page, Assert.Single(slow.Items).TraceId));
+        var model = Assert.Single((await telemetry.GetMyActivityAsync(new(Model: "logical-chat", Status: "success", TraceId: "current"))).Value.Records.Items);
+        Assert.Equal((15, new Money(2, "USD"), "logical-chat"), (model.Tokens, model.Cost, model.ResourceId));
+        Assert.Equal("invalid-event-type", (await telemetry.GetMyActivityAsync(new(), "unknown")).Error?.Code);
+        Assert.Equal("invalid-call-status", (await telemetry.ExportMyActivityAsync(new(Status: "pending"))).Error?.Code);
+    }
+
+    [Fact]
+    public async Task PersonalActivityFiltersBeforePagingAndExportsEveryMatchingBatch()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        var telemetry = fixture.GetService<TelemetryService>(_ => { });
+        for (var index = 0; index <= 501; index++)
+        {
+            var trace = $"trace-{index:D3}";
+            var duration = index == 501 ? 9999 : 10000;
+            var usage = new UsageEvent(new Guid(index, 0, 0, new byte[8]), trace, 1, EventTypes.ToolFailed,
+                fixture.Clock.UtcNow, context.SubjectId, context.OrganizationId!.Value, context.SessionId!.Value,
+                "device", trace, JsonSerializer.Serialize(new { tool_name = "=build", duration_milliseconds = duration }), "hash");
+            await fixture.UnitOfWork.Repository<UsageEvent>().AddAsync(usage);
+        }
+        var filter = new CallQuery(Status: "slow", Search: "build", Page: 2, PageSize: 500);
+        var page = (await telemetry.GetMyActivityAsync(filter, "tool")).Value;
+        Assert.Equal(501, page.Records.TotalCount);
+        Assert.Equal("trace-000", Assert.Single(page.Records.Items).TraceId);
+        Assert.Equal(502, page.TodayCount);
+        Assert.Equal(0m, page.SuccessRate);
+        var export = await telemetry.ExportMyActivityAsync(filter with { Page = int.MaxValue }, "tool");
+        Assert.True(export.IsSuccess, export.Error?.ToString());
+        var lines = export.Value.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(502, lines.Length);
+        Assert.Contains("\"'=build\"", lines[1]);
+        Assert.Contains("trace-500", lines[1]);
+        Assert.Contains("trace-000", lines[^1]);
+        Assert.DoesNotContain("trace-501", export.Value);
+        Assert.Empty((await telemetry.GetMyActivityAsync(filter with { Page = int.MaxValue, PageSize = int.MaxValue }, "tool")).Value.Records.Items);
+    }
+
+    [Fact]
+    public async Task PersonalActivityWorkloadsNeverInheritTheOwnersEmployeeEvents()
+    {
+        var fixture = new Fixture();
+        var owner = fixture.EmployeeContext();
+        var workload = Guid.NewGuid();
+        fixture.Permissions.Current = owner with { Scope = DataScopeKind.Workload, WorkloadIdentityId = workload };
+        var now = fixture.Clock.UtcNow;
+        var telemetry = fixture.GetService<TelemetryService>(_ => { });
+        foreach (var (employeeId, workloadId, trace) in new (Guid?, Guid?, string)[]
+        {
+            (null, workload, "mine"), (null, Guid.NewGuid(), "other-workload"), (owner.SubjectId, null, "owner")
+        })
+        {
+            var call = new CallRecord(Guid.NewGuid(), trace, Anex.Domain.ModelProtocol.OpenAiCompletions, "model", 200, now, now);
+            call.SetIdentity(employeeId, workloadId, null, owner.OrganizationId!.Value);
+            await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(call);
+        }
+        await fixture.UnitOfWork.Repository<UsageEvent>().AddAsync(new UsageEvent(Guid.NewGuid(), "event", 1,
+            EventTypes.ToolCompleted, now, owner.SubjectId, owner.OrganizationId!.Value, owner.SessionId!.Value,
+            "device", "tool", "{}", "hash"));
+        await fixture.UnitOfWork.Repository<ApprovalEvent>().AddAsync(new ApprovalEvent(Guid.NewGuid(), "event", "source",
+            owner.SubjectId, owner.OrganizationId!.Value, owner.SessionId!.Value, "approval", "tool", "approved", now, "source", "hash"));
+
+        var page = (await telemetry.GetMyActivityAsync(new())).Value;
+        Assert.Equal("mine", Assert.Single(page.Records.Items).TraceId);
+        Assert.Equal(1, page.TodayCount);
+        Assert.Equal(1m, page.SuccessRate);
+        var csv = (await telemetry.ExportMyActivityAsync(new(Search: "mine"))).Value;
+        Assert.Contains("mine", csv);
+        Assert.DoesNotContain("owner", csv);
+        Assert.DoesNotContain("other-workload", csv);
+        Assert.Empty((await telemetry.GetApprovalEventsAsync(null, null, 1, 50)).Value.Items);
+    }
+
+    [Fact]
     public async Task EmployeeAndWorkloadUsageQueriesDoNotCompareNullableWorkloadIds()
     {
         var fixture = new Fixture();
@@ -509,15 +734,19 @@ public sealed class ApplicationBehaviorTests
         var telemetry = fixture.GetService<TelemetryService>(s => s.AddScoped<ITelemetryService, TelemetryService>());
         var costs = fixture.GetService<CostService>(s => s.AddScoped<ICostService, CostService>());
 
-        var calls = await telemetry.GetMyCallsAsync(null, null, 1, 50);
+        var calls = await telemetry.GetMyCallsAsync(new CallQuery());
         Assert.Equal("employee", Assert.Single(calls.Value.Items).TraceId);
+        Assert.Empty((await telemetry.GetMyCallsAsync(new CallQuery(), "tool")).Value.Items);
+        var export = await telemetry.ExportMyCallsAsync(new CallQuery());
+        Assert.Contains("employee", export.Value);
+        Assert.DoesNotContain("workload", export.Value);
         var quotas = await costs.GetMyQuotaUsageAsync();
         Assert.Equal(employeeId.ToString(), Assert.Single(quotas.Value.Items).SubjectId);
         Assert.Single((await costs.GetMyBudgetsAsync()).Value.Items);
 
         fixture.Permissions.Current = new PermissionContext(Guid.NewGuid(), organizationId, DataScopeKind.Workload,
             [Anex.Domain.Permissions.CallRead, Anex.Domain.Permissions.QuotaRead], [], workloadId);
-        var workloadCalls = await telemetry.GetMyCallsAsync(null, null, 1, 50);
+        var workloadCalls = await telemetry.GetMyCallsAsync(new CallQuery());
         Assert.Equal("workload", Assert.Single(workloadCalls.Value.Items).TraceId);
         Assert.Empty((await costs.GetMyBudgetsAsync()).Value.Items);
     }

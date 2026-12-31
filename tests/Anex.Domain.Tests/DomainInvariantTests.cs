@@ -15,6 +15,7 @@
 // Modified to cover fractional monetary and whole-number quota limits (2026-12-29).
 // Modified to cover pending reservation lease extension (2026-12-29).
 // Modified to verify immutable session authentication context during refresh (2026-12-31).
+// Modified to distinguish pending requests from recorded approval resolutions (2026-12-31).
 
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -45,6 +46,21 @@ public sealed class DomainInvariantTests
 
         Assert.True(Organization.WouldCreateCycle(root, grandchild, parents));
         Assert.False(Organization.WouldCreateCycle(grandchild, root, parents));
+    }
+
+    [Theory]
+    [InlineData("requested", false)]
+    [InlineData("approved", true)]
+    [InlineData("revoked", true)]
+    public void ApprovalRecordsOnlySourceReportedResolutions(string status, bool resolved)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var approval = new ApprovalEvent(Guid.NewGuid(), "event", "source-approval", Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), "trace", "tool", status, now, "tool-source", "hash");
+        approval.Resolve(status, "source-user", "source-reason", now.AddMinutes(1));
+        Assert.Equal(status, approval.Status);
+        Assert.Equal(resolved ? now.AddMinutes(1) : (DateTimeOffset?)null, approval.ResolvedAt);
+        Assert.Equal(resolved ? "source-user" : null, approval.ApproverId);
     }
 
     [Fact]

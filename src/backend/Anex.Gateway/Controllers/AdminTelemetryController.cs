@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to bind and describe filtered call analysis queries (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Application.Iam;
@@ -17,7 +18,9 @@ using Anex.Application.Resources;
 using Anex.Application.Security;
 using Anex.Application.Telemetry;
 using Anex.Contracts.Admin;
+using Anex.Contracts.Common;
 using Anex.Contracts.Security;
+using Anex.Contracts.Telemetry;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ApplicationException = Anex.Application.Common.ApplicationException;
@@ -33,9 +36,10 @@ public sealed class AdminTelemetryController(ITelemetryService telemetry, ICatal
     [ProducesResponseType(typeof(AdminOverviewResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult> OverviewAsync([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to)
     {
-        var analytics = await telemetry.GetAnalyticsAsync(from, to, null);
+        var filter = new CallQuery(From: from ?? DateTimeOffset.MinValue, To: to ?? DateTimeOffset.MaxValue, PageSize: 10);
+        var analytics = await telemetry.GetAnalyticsAsync(filter);
         if (analytics.IsFailure) return Handle(analytics);
-        var models = await telemetry.GetModelUsageAsync(from, to, 1, 10);
+        var models = await telemetry.GetModelUsageAsync(filter);
         if (models.IsFailure) return Handle(models);
         var suppliers = await catalog.GetSuppliersAsync(1, 100);
         if (suppliers.IsFailure) return Handle(suppliers);
@@ -48,31 +52,30 @@ public sealed class AdminTelemetryController(ITelemetryService telemetry, ICatal
     }
 
     [HttpGet("admin/calls")]
-    public Task<ActionResult> CallsAsync([FromQuery] string? organizationId, [FromQuery] string? model,
-        [FromQuery] string? supplierId, [FromQuery] string? status, [FromQuery] string? traceId,
-        [FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to, [FromQuery] int page = 1, [FromQuery] int pageSize = 50) =>
-        Handle(telemetry.GetCallsAsync(organizationId, model, supplierId, status, traceId, from, to, page, pageSize));
+    [ProducesResponseType(typeof(PagedResponse<CallDetail>), StatusCodes.Status200OK)]
+    public Task<ActionResult> CallsAsync([FromQuery] CallQuery filter) => Handle(telemetry.GetCallsAsync(filter));
 
     [HttpGet("admin/calls/analytics")]
-    public Task<ActionResult> AnalyticsAsync([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to,
-        [FromQuery] string? organizationId) => Handle(telemetry.GetAnalyticsAsync(from, to, organizationId));
+    [ProducesResponseType(typeof(CallAnalyticsSummary), StatusCodes.Status200OK)]
+    public Task<ActionResult> AnalyticsAsync([FromQuery] CallQuery filter) => Handle(telemetry.GetAnalyticsAsync(filter));
 
     [HttpGet("admin/calls/failures")]
+    [ProducesResponseType(typeof(PagedResponse<FailureAnalysisSummary>), StatusCodes.Status200OK)]
     public Task<ActionResult> FailuresAsync([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetFailuresAsync(from, to, page, pageSize));
 
     [HttpGet("admin/calls/slow")]
-    public Task<ActionResult> SlowAsync([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetSlowCallsAsync(from, to, page, pageSize));
+    [ProducesResponseType(typeof(PagedResponse<CallDetail>), StatusCodes.Status200OK)]
+    public Task<ActionResult> SlowAsync([FromQuery] CallQuery filter) => Handle(telemetry.GetSlowCallsAsync(filter with { Status = "slow" }));
 
     [HttpGet("admin/calls/models")]
-    public Task<ActionResult> ModelUsageAsync([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to,
-        [FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(telemetry.GetModelUsageAsync(from, to, page, pageSize));
+    [ProducesResponseType(typeof(PagedResponse<ModelUsageSummary>), StatusCodes.Status200OK)]
+    public Task<ActionResult> ModelUsageAsync([FromQuery] CallQuery filter) => Handle(telemetry.GetModelUsageAsync(filter));
 
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/csv")]
     [HttpGet("admin/calls/export")]
-    public Task<ActionResult> ExportAsync([FromQuery] DateTimeOffset? from, [FromQuery] DateTimeOffset? to) =>
-        FileCsv(telemetry.ExportCallsAsync(from, to), "anex-calls.csv");
+    public Task<ActionResult> ExportAsync([FromQuery] CallQuery filter) =>
+        FileCsv(telemetry.ExportCallsAsync(filter), "anex-calls.csv");
 
     [HttpGet("admin/calls/{traceId}")]
     public Task<ActionResult> CallAsync(string traceId) => Handle(telemetry.GetCallAsync(traceId));
@@ -85,7 +88,7 @@ public sealed class AdminTelemetryController(ITelemetryService telemetry, ICatal
         if (models.IsFailure) return Handle(models);
         var workloads = await authentication.GetWorkloadsAsync(1, 100);
         if (workloads.IsFailure) return Handle(workloads);
-        var calls = await telemetry.GetCallsAsync(null, null, null, null, null, null, null, 1, 20);
+        var calls = await telemetry.GetCallsAsync(new CallQuery(PageSize: 20));
         if (calls.IsFailure) return Handle(calls);
         var commands = new[] { "anex login", "anex token --print", "anex connect copilot", "anex connect zcode", "anex status", "anex doctor" };
         var protocols = new[] { "OpenAI Chat Completions", "OpenAI Responses", "Anthropic Messages", "Embeddings", "Rerank" };

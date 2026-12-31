@@ -10,11 +10,14 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to document the public names of bound call query properties (2026-12-31).
 
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Anex.Contracts.Telemetry;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
@@ -56,6 +59,23 @@ public sealed class ContractSchemaTransformer : IOpenApiDocumentTransformer
             }
         }
 
+        var queryNames = typeof(CallQuery).GetProperties().ToDictionary(property => property.Name,
+            property => property.GetCustomAttribute<JsonPropertyNameAttribute>()!.Name);
+        var callPaths = context.DescriptionGroups.SelectMany(group => group.Items)
+            .Where(description => description.ActionDescriptor.Parameters.Any(parameter => parameter.ParameterType == typeof(CallQuery)))
+            .Select(description => description.RelativePath?.TrimStart('/')).ToHashSet();
+        foreach (var (path, item) in document.Paths)
+        {
+            if (!callPaths.Contains(path.TrimStart('/')) || item.Operations is not { } operations) continue;
+            foreach (var parameter in operations.Values.SelectMany(operation => operation.Parameters ?? []).OfType<OpenApiParameter>())
+            {
+                if (parameter.In == ParameterLocation.Query && parameter.Name is { } name &&
+                    queryNames.TryGetValue(name, out var publicName))
+                {
+                    parameter.Name = publicName;
+                }
+            }
+        }
         return Task.CompletedTask;
     }
 

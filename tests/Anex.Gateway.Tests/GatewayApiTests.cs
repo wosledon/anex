@@ -29,6 +29,8 @@
 // Modified to verify scoped sign-in failure metrics exclude other authentication failures (2026-12-29).
 // Modified to cover admin-managed identity provider configuration and discovery (2026-12-25).
 // Modified to verify reviewed employee transfers and session invalidation (2026-12-31).
+// Modified to exercise call analysis and paging with gateway query binding (2026-12-31).
+// Modified to verify personal activity API binding, CSV export and model-only usage (2026-12-31).
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -1216,6 +1218,178 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         oldAccess.Headers.Authorization = new("Bearer", login.AccessToken);
         using var revoked = await client.SendAsync(oldAccess);
         Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Fact]
+    public async Task CallAnalysisAppliesScopedQueryParametersAndRejectsInvalidStatus()
+    {
+        using var factory = new GatewayFactory();
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-platform-admin");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        var started = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var trace = Guid.NewGuid().ToString();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = unitOfWork.Repository<User>().Query().Single(user => user.Subject == "dev-employee");
+            var supplier = unitOfWork.Repository<Anex.Domain.Catalog.Supplier>().Query().First();
+            var model = unitOfWork.Repository<ModelDefinition>().Query().Single(m => m.Code == "company-responses");
+            await unitOfWork.Repository<Anex.Domain.Cost.ExchangeRate>().AddAsync(new Anex.Domain.Cost.ExchangeRate
+            {
+                BaseCurrency = "EUR",
+                QuoteCurrency = "CNY",
+                Rate = 4m,
+                EffectiveAt = started.AddHours(-1)
+            });
+            foreach (var (index, latency) in new[] { 100, 10_000, 12_000 }.Index())
+            {
+                var at = started.AddSeconds(index);
+                var record = new CallRecord(Guid.NewGuid(), index == 1 ? trace : $"{trace}-{index}",
+                    Anex.Domain.ModelProtocol.OpenAiResponses, model.Code, index == 2 ? 500 : 200, at, at.AddMilliseconds(latency));
+                record.SetIdentity(employee.Id, null, null, employee.OrganizationId);
+                record.SetRoute(supplier.Id, supplier.Name, model.UpstreamModelId, "{}");
+                record.SetLatency(20, latency);
+                record.RecordUsage(100, 200, 0, 0, 1m, index switch { 1 => "CAD", 2 => "EUR", _ => "CNY" },
+                    exchangeRate: index switch { 1 => 7m, 2 => 2m, _ => 1m }, baseCurrency: index == 2 ? "EUR" : "CNY");
+                await unitOfWork.Repository<CallRecord>().AddAsync(record);
+            }
+            await unitOfWork.SaveChangesAsync();
+            var rows = unitOfWork.Repository<CallRecord>().Query().Where(c => c.TraceId.StartsWith(trace));
+            Assert.Equal(10m, rows.Sum(c => c.NormalizedCost));
+            Assert.Equal(8m, rows.Where(c => c.BaseCurrency == "CNY").Sum(c => c.NormalizedCost));
+        }
+        var from = Uri.EscapeDataString(started.AddMinutes(-1).ToString("O"));
+        var filter = $"?from={from}&traceId={trace}&pageSize=1";
+        var page = await client.GetFromJsonAsync<PagedResponse<CallDetail>>("/api/v1/admin/calls" + filter, ContractJson.DefaultOptions);
+        var call = Assert.Single(page!.Items);
+        Assert.Equal(trace, call.TraceId);
+        Assert.False(string.IsNullOrWhiteSpace(call.EmployeeName));
+        Assert.False(string.IsNullOrWhiteSpace(call.OrganizationName));
+        Assert.False(string.IsNullOrWhiteSpace(call.SupplierName));
+        var query = $"{filter.Replace($"traceId={trace}", "status=success&search=RESPONSES&model=company-responses")}&supplierId={call.SupplierId}";
+        using var summaryResponse = await client.GetAsync("/api/v1/admin/calls/analytics" + query);
+        Assert.True(summaryResponse.IsSuccessStatusCode, await summaryResponse.Content.ReadAsStringAsync());
+        var analytics = await summaryResponse.Content.ReadFromJsonAsync<CallAnalyticsSummary>(ContractJson.DefaultOptions);
+        Assert.Equal(2, analytics!.SuccessCount);
+        Assert.Equal(10000m, analytics.P95DurationMilliseconds);
+        Assert.Equal(1, analytics.SlowRequestCount);
+        Assert.Equal(8m, analytics.EstimatedCost.Amount);
+        using var modelResponse = await client.GetAsync("/api/v1/admin/calls/models" + query.Replace("status=success&", ""));
+        Assert.True(modelResponse.IsSuccessStatusCode, await modelResponse.Content.ReadAsStringAsync());
+        var models = await modelResponse.Content.ReadFromJsonAsync<PagedResponse<ModelUsageSummary>>(ContractJson.DefaultOptions);
+        var modelUsage = Assert.Single(models!.Items);
+        Assert.Equal(3, modelUsage.CallCount);
+        Assert.Equal(1, modelUsage.ActiveCallerCount);
+        Assert.Equal(16m, modelUsage.Cost.Amount);
+        var slow = await client.GetFromJsonAsync<PagedResponse<CallDetail>>("/api/v1/admin/calls/slow" + query, ContractJson.DefaultOptions);
+        Assert.Equal(2, slow!.TotalCount);
+        Assert.Equal($"{trace}-2", Assert.Single(slow.Items).TraceId);
+        var slowFailures = await client.GetFromJsonAsync<PagedResponse<CallDetail>>(
+            "/api/v1/admin/calls/slow" + query.Replace("status=success", "outcome=failed"), ContractJson.DefaultOptions);
+        Assert.Equal($"{trace}-2", Assert.Single(slowFailures!.Items).TraceId);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", (await LoginAsync(client, "dev-employee")).AccessToken);
+        var personal = await client.GetFromJsonAsync<PagedResponse<CallDetail>>("/api/v1/me/usage" + filter, ContractJson.DefaultOptions);
+        var ownCall = Assert.Single(personal!.Items);
+        Assert.Equal(trace, ownCall.TraceId);
+        Assert.Equal(Guid.Empty.ToString(), ownCall.SupplierId);
+        Assert.Null(ownCall.SupplierName);
+        Assert.Null(ownCall.RouteDecision);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        using var export = await client.GetAsync("/api/v1/admin/calls/export" + query);
+        export.EnsureSuccessStatusCode();
+        var csv = await export.Content.ReadAsStringAsync();
+        Assert.Contains(trace, csv);
+        Assert.DoesNotContain($"{trace}-2", csv);
+        using var invalid = await client.GetAsync("/api/v1/admin/calls?status=unknown");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact]
+    public async Task PersonalActivityApiBindsFiltersAndExportsAllPagesWhileUsageRemainsModelOnly()
+    {
+        var postgres = Environment.GetEnvironmentVariable("ANEX_TEST_POSTGRES_CONNECTION");
+        using var template = new GatewayFactory();
+        using var configured = string.IsNullOrWhiteSpace(postgres) ? null : template.WithWebHostBuilder(builder =>
+            builder.UseSetting("Database:Provider", "Postgres").UseSetting("Database:ConnectionString", postgres));
+        var factory = configured ?? template;
+        using var client = factory.CreateClient();
+        using var anonymous = await client.GetAsync("/api/v1/me/activity");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        var trace = TraceId.New();
+        var now = DateTimeOffset.UtcNow;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var provider = scope.ServiceProvider.GetRequiredService<IDatabaseStatus>().ProviderName;
+            Assert.Equal(string.IsNullOrWhiteSpace(postgres) ? "Sqlite" : "Postgres", provider, ignoreCase: true);
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var employee = unitOfWork.Repository<User>().Query().Single(u => u.Subject == "dev-employee");
+            var model = new CallRecord(Guid.NewGuid(), trace.ToString(), ModelProtocol.OpenAiCompletions, "chat", 200, now, now);
+            model.SetIdentity(employee.Id, null, null, employee.OrganizationId);
+            model.RecordUsage(7, 11, 0, 0, 0.5m, "CNY");
+            await unitOfWork.Repository<CallRecord>().AddAsync(model);
+            var approval = new ApprovalEvent(Guid.NewGuid(), "approval", "source-1", employee.Id, employee.OrganizationId,
+                Guid.NewGuid(), trace.ToString(), "publish", "approved", now, "source", "hash");
+            approval.Resolve("approved", null, "private-reason", now.AddSeconds(1));
+            await unitOfWork.Repository<ApprovalEvent>().AddAsync(approval);
+            for (var index = 0; index < 501; index++)
+            {
+                await unitOfWork.Repository<UsageEvent>().AddAsync(new UsageEvent(new Guid(index, 0, 0, new byte[8]),
+                    $"tool-{index}", 1, EventTypes.ToolCompleted, now.AddSeconds(2), employee.Id, employee.OrganizationId,
+                    Guid.NewGuid(), "device", trace.ToString(),
+                    """{"tool_name":"Build","duration_milliseconds":10001,"extra":"private-payload"}""", "hash"));
+            }
+            await unitOfWork.SaveChangesAsync();
+        }
+
+        var filter = $"?traceId={trace}&pageSize=1&page=2";
+        using var activity = await client.GetAsync("/api/v1/me/activity" + filter);
+        Assert.True(activity.IsSuccessStatusCode, await activity.Content.ReadAsStringAsync());
+        var pageJson = await activity.Content.ReadAsStringAsync();
+        Assert.Contains("\"items\":[{", pageJson);
+        var page = JsonSerializer.Deserialize<PersonalActivityPage>(pageJson, ContractJson.DefaultOptions);
+        Assert.Equal(503, page!.Records.TotalCount);
+        Assert.Single(page.Records.Items);
+        Assert.Equal(1m, page.SuccessRate);
+        Assert.DoesNotContain("private-", JsonSerializer.Serialize(page));
+        var tools = await client.GetFromJsonAsync<PersonalActivityPage>("/api/v1/me/activity" + filter +
+            "&eventType=tool&search=BUILD&status=slow", ContractJson.DefaultOptions);
+        Assert.Equal(501, tools!.Records.TotalCount);
+        var tool = Assert.Single(tools.Records.Items);
+        Assert.Equal((trace.ToString(), "Build", "tool", 10001), (tool.TraceId, tool.Resource, tool.Type, tool.DurationMilliseconds));
+        var modelPage = await client.GetFromJsonAsync<PersonalActivityPage>("/api/v1/me/activity" + filter.Replace("page=2", "page=1") +
+            "&eventType=model&status=success", ContractJson.DefaultOptions);
+        var modelRow = Assert.Single(modelPage!.Records.Items);
+        Assert.Equal((18, new Anex.Contracts.Common.Money(0.5m, "CNY")), (modelRow.Tokens, modelRow.Cost));
+        using var export = await client.GetAsync("/api/v1/me/activity/export" + filter + "&eventType=tool&search=build&status=slow");
+        export.EnsureSuccessStatusCode();
+        Assert.Equal("text/csv", export.Content.Headers.ContentType?.MediaType);
+        var csv = await export.Content.ReadAsStringAsync();
+        Assert.Equal(502, csv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.DoesNotContain("private-", csv);
+        Assert.DoesNotContain("source-1", csv);
+        var allCsv = await client.GetStringAsync("/api/v1/me/activity/export" + filter);
+        Assert.Equal(504, allCsv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Contains("\"source-1\"", allCsv);
+        Assert.Contains("\"chat\"", allCsv);
+        Assert.DoesNotContain("private-", allCsv);
+        using var invalid = await client.GetAsync("/api/v1/me/activity?eventType=invalid");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        var usage = await client.GetFromJsonAsync<PagedResponse<CallDetail>>("/api/v1/me/usage" + filter.Replace("page=2", "page=1"), ContractJson.DefaultOptions);
+        Assert.Equal(trace.ToString(), Assert.Single(usage!.Items).TraceId);
+        var legacyCsv = await client.GetStringAsync("/api/v1/me/usage/export" + filter);
+        Assert.Contains("chat", legacyCsv);
+        Assert.DoesNotContain("Build", legacyCsv);
+
+        var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var paths = document.GetProperty("paths");
+        var operation = paths.GetProperty("/api/v1/me/activity").GetProperty("get");
+        Assert.Contains("PersonalActivityPage", operation.GetProperty("responses").GetProperty("200").ToString());
+        Assert.Contains(operation.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "eventType");
+        var csvResponse = paths.GetProperty("/api/v1/me/activity/export").GetProperty("get").GetProperty("responses").GetProperty("200");
+        Assert.True(csvResponse.GetProperty("content").TryGetProperty("text/csv", out _));
     }
 
     [Fact]
