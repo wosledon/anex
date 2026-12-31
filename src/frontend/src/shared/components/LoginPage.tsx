@@ -16,9 +16,10 @@
 // Modified to keep single-argument provider authorization calls when no return path exists (2026-12-25).
 // Modified to add sign-in discovery recovery, per-provider progress, and safe return paths (2026-12-30).
 // Modified to compact the mobile layout and allow language switching before sign-in (2026-12-30).
+// Modified to restore the authorized route once, after publishing the new session (2026-12-31).
 
 import { useEffect, useState, type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -31,13 +32,7 @@ import { AppTextField } from '../../components/ui/AppTextField'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { useAuth, beginAuthorization, SESSION_EXPIRED_KEY } from '../auth'
 import { ApiError, apiRequest } from '../api/client'
-import {
-  canAccessRoute,
-  defaultRouteForUser,
-  demoAdmin,
-  demoEmployee,
-  safeReturnPath,
-} from '../permissions'
+import { canAccessRoute, defaultRouteForUser, safeReturnPath } from '../permissions'
 import { tokens } from '../../theme/tokens'
 import { useI18n } from '../i18n'
 import type { components } from '../api-schema'
@@ -194,7 +189,6 @@ function TracePreview() {
 export function LoginPage() {
   const { user, ready, loginDemo, loginDevelopment, loginWithPassword } = useAuth()
   const { t, locale, setLocale } = useI18n()
-  const navigate = useNavigate()
   const location = useLocation()
   const theme = useTheme()
   const [pendingProviderId, setPendingProviderId] = useState<string | null>(null)
@@ -238,8 +232,6 @@ export function LoginPage() {
   const enterDemo = (destination: 'admin' | 'employee') => {
     setSessionExpired(false)
     loginDemo(destination)
-    const demoUser = destination === 'admin' ? demoAdmin : demoEmployee
-    navigate(from && canAccessRoute(demoUser, from) ? from : defaultRouteForUser(demoUser), { replace: true })
   }
 
   const signIn = async (providerId: string) => {
@@ -265,8 +257,7 @@ export function LoginPage() {
     setAuthError('')
     setSessionExpired(false)
     try {
-      const signedInUser = await loginWithPassword(username, password)
-      navigate(from && canAccessRoute(signedInUser, from) ? from : defaultRouteForUser(signedInUser), { replace: true })
+      await loginWithPassword(username, password)
     } catch (error) {
       const message = error instanceof ApiError && error.status === 401
         ? t('The sign-in details are incorrect.')
@@ -597,10 +588,7 @@ export function LoginPage() {
                   setAuthError('')
                   setSessionExpired(false)
                   try {
-                    const signedInUser = await loginDevelopment('dev-platform-admin')
-                    navigate(from && canAccessRoute(signedInUser, from) ? from : defaultRouteForUser(signedInUser), {
-                      replace: true,
-                    })
+                    await loginDevelopment('dev-platform-admin')
                   } catch (error) {
                     setAuthError(error instanceof Error ? error.message : t('Development sign-in failed.'))
                   } finally {
@@ -621,10 +609,7 @@ export function LoginPage() {
                   setAuthError('')
                   setSessionExpired(false)
                   try {
-                    const signedInUser = await loginDevelopment('dev-employee')
-                    navigate(from && canAccessRoute(signedInUser, from) ? from : defaultRouteForUser(signedInUser), {
-                      replace: true,
-                    })
+                    await loginDevelopment('dev-employee')
                   } catch (error) {
                     setAuthError(error instanceof Error ? error.message : t('Development sign-in failed.'))
                   } finally {
