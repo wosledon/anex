@@ -112,6 +112,14 @@ Gateway 已实现：
 | NuGet/npm 审计 | 干净 |
 | Docker | 最终加固镜像构建通过；Production 下 plain `docker run` 的存活/就绪（含数据库检查）、SPA、OpenAPI 和 SQLite 备份/恢复（66 张表）冒烟通过 |
 
+2026-12-31 组织调动、会话撤销与 MFA 统计优化快照：
+
+- .NET 格式检查、警告即错误构建和 262 个 Release 测试通过，包含真实 PostgreSQL Testcontainers，覆盖率门禁通过。SQLite 和 PostgreSQL 均无待生成的模型变更，前端 OpenAPI 类型与运行中的 Gateway 一致。
+- 前端 lint、typecheck、生产构建、制品检查、231 个 Vitest 测试和 61 个 Chromium Playwright 测试通过，浏览器回归关闭重试。首次与其他检查并行运行前端覆盖率时，两个既有组件测试超过 5 秒；其他检查结束后限制为两个 worker 重跑，231 项全部通过，未修改超时阈值。
+- 员工调动和组织子树移动分别预览实际影响，执行时重新校验并一次性消费确认令牌。目录刷新使目标失效时，旧预览不会重新出现。员工调动保留个人路由和供应商，撤销原会话；普通用户编辑不能直接更改组织。
+- 使用 Development 身份、真实 Gateway、隔离 SQLite 和四个 Chromium 上下文验证同设备多会话、单次退出、退出其他会话、重新登录恢复原页面、管理员撤销设备及封禁替换登录。生产构建在 320/390/768/1024/1440 宽度下检查中英文布局，未发现页面横向溢出。未连接真实企业 IdP。
+- MFA 覆盖率只统计有认证方式记录的活跃会话，缺少样本显示“未上报”。历史会话不会借用其他登录的认证方式；该指标反映会话保存的认证证据，不替代企业 IdP 的 MFA 策略验证。
+
 2026-12-31 供应商协议、配置保护与连接探测优化快照：
 
 - .NET 格式检查、警告即错误构建和 254 个测试通过；SQLite 和 PostgreSQL 均无待生成的模型变更。前端 OpenAPI 类型已与本地 Gateway 文档核对。首次全量运行时 `ApiKeysAuthenticateScopedModelCallsAndRemainRevocable` 失败一次，随后单独运行、Gateway 项目测试、全量复测和最终全量测试均通过，未确认首次失败的根因。
