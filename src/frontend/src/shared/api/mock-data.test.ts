@@ -18,6 +18,7 @@
 // Modified to verify case-only model ID changes preserve dependent routes (2026-12-31).
 // Modified to verify reviewed migrations, impact counts and membership invariants (2026-12-31).
 // Modified to verify owner-only session actions and multi-session devices (2026-12-31).
+// Modified to check scoped call totals, pagination and complete filtered exports (2026-12-31).
 
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '../api-schema'
@@ -27,6 +28,9 @@ import type { DeviceView, OrganizationView, PersonalRouteView, PersonalSupplierV
 const paths = [
   '/api/v1/admin/overview',
   '/api/v1/admin/calls',
+  '/api/v1/admin/calls/analytics',
+  '/api/v1/admin/calls/slow',
+  '/api/v1/admin/calls/models',
   '/api/v1/admin/suppliers',
   '/api/v1/admin/models',
   '/api/v1/admin/routing',
@@ -60,6 +64,7 @@ const paths = [
   '/api/v1/me/routes',
   '/api/v1/me/suppliers',
   '/api/v1/me/usage',
+  '/api/v1/me/activity',
   '/api/v1/me/approval-events',
   '/api/v1/me/quotas',
   '/api/v1/me/devices',
@@ -72,6 +77,44 @@ describe('mock API fixture coverage', () => {
     const result = getMockResponse<Record<string, unknown>>(path)
     expect(result).toBeDefined()
     expect(Object.keys(result).length).toBeGreaterThan(0)
+  })
+
+  it('uses full filtered calls for analytics and export, not just the requested page', () => {
+    const calls = '/api/v1/admin/calls'
+    const second = getMockResponse<QueryPage<{ traceId: string }>>(`${calls}?page=2&pageSize=1`)
+    expect(second.total).toBe(24)
+    expect(second.items).toHaveLength(1)
+    const all = getMockResponse<{ requests: number; successes: number; slow: number; p95: number }>(`${calls}/analytics`)
+    expect(all).toMatchObject({ requests: 24, successes: 21, slow: 6 })
+    expect(getMockResponse<typeof all>(`${calls}/analytics?status=failed`)).toMatchObject({ requests: 3, successes: 0, slow: 3 })
+    const summary = getMockResponse<typeof all>(`${calls}/analytics?status=slow&pageSize=1`)
+    expect(summary).toMatchObject({ requests: 6, successes: 3, p95: 12400 })
+    expect(getMockResponse<QueryPage<unknown>>(`${calls}/slow?pageSize=1`).total).toBe(summary.requests)
+    expect(summary.requests).toBeGreaterThan(summary.successes)
+    const csv = getMockResponse<string>(`${calls}/export?status=slow&pageSize=1`)
+    expect(csv.trim().split('\n')).toHaveLength(7)
+    expect(csv.match(/"failure"/g)).toHaveLength(3)
+    const failed = getMockResponse<string>(`${calls}/export?status=slow&outcome=failed`)
+    expect(failed.match(/"failure"/g)).toHaveLength(3)
+    expect(failed).not.toContain('"success"')
+    expect(getMockResponse<QueryPage<unknown>>('/api/v1/me/activity?search=RES-2').total).toBeGreaterThan(0)
+    const filtered = getMockResponse<{ todayCount: number; successRate: number }>('/api/v1/me/activity?eventType=tool')
+    expect(filtered.todayCount).toBe(14)
+    expect(filtered.successRate).toBe(80)
+    const resource = getMockResponse<typeof filtered>('/api/v1/me/activity?search=RES-2')
+    expect(resource.todayCount).toBe(14)
+    expect(resource.successRate).toBe(100)
+    expect(getMockResponse<typeof filtered>('/api/v1/me/activity?eventType=approval').successRate).toBeNull()
+    const period = 'from=2026-12-13T14%3A00%3A00.000Z&to=2026-12-20T14%3A00%3A01.000Z'
+    const model = `${period}&model=aurora-4.1`
+    expect(getMockResponse<QueryPage<unknown>>(`${calls}/models?${period}`).items).toContainEqual(expect.objectContaining({ model: 'aurora-4.1', calls: 4 }))
+    expect(getMockResponse<typeof all>(`${calls}/analytics?${model}`).requests).toBe(4)
+    expect(getMockResponse<QueryPage<unknown>>(`${calls}?${model}`).total).toBe(4)
+    const usage = getMockResponse<QueryPage<unknown>>('/api/v1/me/usage?search=aurora-4.1')
+    expect(usage.total).toBeGreaterThan(0)
+    expect(usage.items).toContainEqual(expect.objectContaining({ type: 'model' }))
+    expect(getMockResponse<QueryPage<unknown>>('/api/v1/me/usage?eventType=tool').total).toBe(0)
+    expect(getMockResponse<string>('/api/v1/me/usage/export?search=aurora-4.1').trim().split('\n')).toHaveLength((usage.total ?? 0) + 1)
   })
 
   it('builds overview fixtures for each requested time range', () => {

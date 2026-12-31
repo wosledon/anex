@@ -22,7 +22,10 @@
 // Modified to cover audit drill-down filters from the overview and call details (2026-12-31).
 // Modified to verify reviewed employee transfers and organization moves before directory writes (2026-12-31).
 // Modified to verify compact sidebar groups and keyboard page search (2026-12-31).
+// Modified to cover independent slow outcomes, full-result metrics and filtered export (2026-12-31).
+// Modified to verify Chinese pagination and tabs on narrow screens (2026-12-31).
 
+import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
 
@@ -226,8 +229,8 @@ test('call analysis filters by Trace ID and opens request details', async ({ pag
   await page.getByRole('link', { name: 'Call analysis' }).click()
   await expect(page.getByRole('heading', { name: 'Call analysis' })).toBeVisible()
   await page.getByLabel('Actor, trace, model or supplier').fill('01K8X0000000001')
-  await expect(page.getByText('workload:revenue-ops-0')).toBeVisible()
-  await page.getByRole('row').filter({ hasText: 'workload:revenue-ops-0' }).first().click()
+  await expect(page.getByText('1–1 of 1')).toBeVisible()
+  await page.getByRole('gridcell', { name: 'workload:revenue-ops-0', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Request metadata', level: 3 })).toBeVisible()
   const drawer = page.locator('.MuiDrawer-paper').last()
   await expect(drawer).toContainText(/Actor: workload:revenue-ops-0/)
@@ -240,6 +243,74 @@ test('call analysis filters by Trace ID and opens request details', async ({ pag
   await expect(page.getByLabel('Actor, event, object or trace')).toHaveValue('01K8X0000000001')
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await expect(page.getByRole('gridcell', { name: 'Personal supplier credential rotated' })).toBeVisible()
+})
+
+test('call analysis separates slow outcomes and restores filtered full-result metrics', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/calls')
+  const grid = page.getByRole('grid')
+  await expect(page.getByText('12,400 ms', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('1–10 of 24')).toBeVisible()
+  await page.getByRole('button', { name: 'Failure analysis', exact: true }).click()
+  await expect(page.getByText('1–3 of 3')).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Status' })).toHaveCount(0)
+  await expect(grid.getByRole('row')).toHaveCount(4)
+  await expect(page).toHaveURL(/tab=failures/)
+  await page.getByRole('tab', { name: 'Slow requests' }).click()
+  await expect(page.getByText('1–6 of 6')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Outcome' }).click()
+  await page.getByRole('option', { name: 'Success', exact: true }).click()
+  await expect(page.getByText('1–3 of 3')).toBeVisible()
+  await expect(grid.getByText('Failed', { exact: true })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('combobox', { name: 'Outcome' })).toHaveText('Success')
+  await expect(grid.getByText('Slow · 10,000 ms')).toBeVisible()
+  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await page.getByRole('tab', { name: 'Model usage' }).click()
+  await expect(grid.getByRole('row', { name: /^aurora-4\.1 View requests → 4 / })).toBeVisible()
+  await page.getByRole('button', { name: 'View requests for aurora-4.1', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toHaveText('aurora-4.1')
+  await expect(page.getByRole('combobox', { name: 'Status' })).not.toHaveText('Success')
+  await expect(page.getByText('1–4 of 4')).toBeVisible()
+  await expect(grid.getByText('Failed', { exact: true })).toHaveCount(1)
+  await page.getByLabel('Actor, trace, model or supplier').fill('no such actor')
+  await expect(page.getByText('No calls match these filters')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page.getByText('1–10 of 24')).toBeVisible()
+})
+
+test('call analysis keeps Chinese tabs and pagination readable on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await loginAs(page, 'admin', 'zh-CN')
+  await page.goto('/admin/calls')
+  await expect(page.getByText('1–10 / 共 24 条')).toBeVisible()
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect(page.getByText('11–20 / 共 24 条')).toBeVisible()
+  await page.getByRole('button', { name: '上一页' }).click()
+  await expect(page.getByText('1–10 / 共 24 条')).toBeVisible()
+  await page.getByRole('tab', { name: '模型用量' }).click()
+  await expect(page.getByRole('grid').getByRole('row')).toHaveCount(7)
+  await expect(page.getByText('1–6 / 共 6 条')).toBeVisible()
+
+  await page.goto('/admin/calls?status=slow')
+  await expect(page.getByRole('tab', { name: '慢请求' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('tab', { name: '请求详情' }).click()
+  await expect(page.getByRole('combobox', { name: '状态' })).toHaveText('慢请求（≥10 秒）')
+  await expect(page.getByRole('grid').getByRole('row')).toHaveCount(7)
+})
+
+test('call analysis exports every filtered request instead of just the visible page', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/calls?status=failed')
+  await expect(page.getByText('1–3 of 3')).toBeVisible()
+  const ready = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export results' }).click()
+  const download = await ready
+  expect(download.suggestedFilename()).toBe('anex-calls.csv')
+  const csv = await readFile((await download.path())!, 'utf8')
+  expect(csv.trim().split('\n')).toHaveLength(4)
+  expect(csv).toContain('"failure"')
+  expect(csv).not.toContain('"success"')
 })
 
 test('routing DAG validates and simulates a request without an upstream call', async ({ page }) => {

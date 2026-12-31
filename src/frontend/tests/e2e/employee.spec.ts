@@ -21,7 +21,9 @@
 // Modified to verify native supplier configuration, dependency impact and health feedback (2026-12-31).
 // Modified to verify mobile page search and preservation of personal route context (2026-12-31).
 // Modified to cover model discovery, URL restoration and native model test feedback (2026-12-31).
+// Modified to verify daily metrics, personal activity and trace-linked approvals (2026-12-31).
 
+import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
 
@@ -596,10 +598,33 @@ test('employee help localizes setup steps and common questions', async ({ page }
   await expect(page.getByText(/每个会话随机生成的连接器凭据/)).toBeVisible()
 })
 
+test('employee quota details keep Chinese labels and model costs readable on desktop and phone', async ({ page }) => {
+  await loginAs(page, 'employee', 'zh-CN')
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await page.goto('/employee/quotas')
+  await expect(page.getByText('58万 Token', { exact: true })).toBeVisible()
+  await expect(page.getByText('默认拒绝超额请求', { exact: true })).toBeVisible()
+  await expect(page.getByRole('progressbar', { name: '个人 Token 用量' })).toBeVisible()
+  await expect(page.getByRole('progressbar', { name: '个人请求 用量' })).toBeVisible()
+  await expect(page.getByRole('progressbar', { name: '组织配额 用量' })).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  await page.setViewportSize({ width: 320, height: 740 })
+  const chart = page.locator('main svg').first()
+  await chart.scrollIntoViewIfNeeded()
+  await expect(chart).toBeVisible()
+  const chartBox = (await chart.boundingBox())!
+  const labelBox = (await chart.getByText('Meridian Reason', { exact: true }).boundingBox())!
+  expect(labelBox.x).toBeGreaterThanOrEqual(chartBox.x)
+  const legendBox = (await chart.getByText('预估费用（人民币）', { exact: true }).boundingBox())!
+  const firstModel = (await chart.getByText('Aurora 4.1', { exact: true }).boundingBox())!
+  expect(firstModel.y).toBeGreaterThanOrEqual(legendBox.y + legendBox.height)
+})
+
 test('keyboard users can inspect consecutive usage records and return to the same cell', async ({ page }) => {
   await loginAs(page, 'employee')
   await page.goto('/employee/usage')
-  const cell = page.getByRole('gridcell', { name: 'Code review assistant' }).first()
+  const cell = page.getByRole('gridcell', { name: /Code review assistant/ }).first()
   await cell.focus()
   await page.keyboard.press('Enter')
   const drawer = page.getByRole('dialog', { name: 'Code review assistant' })
@@ -614,22 +639,76 @@ test('keyboard users can inspect consecutive usage records and return to the sam
   const nextDrawer = page.getByRole('dialog', { name: 'Internal knowledge MCP' })
   await expect(nextDrawer).toBeVisible()
   await nextDrawer.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByRole('gridcell', { name: 'Internal knowledge MCP' }).first()).toBeFocused()
+  await expect(page.getByRole('gridcell', { name: /Internal knowledge MCP/ }).first()).toBeFocused()
 })
 
 test('employee usage records remain personal and filterable', async ({ page }) => {
   await loginAs(page, 'employee')
   await page.getByRole('button', { name: 'Usage & approvals' }).click()
-  await page.getByRole('link', { name: 'Usage records' }).click()
+  await page.getByRole('navigation', { name: 'Employee workspace navigation' }).getByRole('link', { name: 'Usage records' }).click()
   await expect(page.getByRole('heading', { name: 'Usage records' })).toBeVisible()
-  await expect(page.getByText('Recorded calls', { exact: true })).toBeVisible()
-  await expect(page.getByText('Calls today', { exact: true })).toHaveCount(0)
-  await expect(page.getByText('29%', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Calls today', { exact: true })).toBeVisible()
+  await expect(page.getByText('14', { exact: true })).toBeVisible()
+  await expect(page.getByText('85.7%', { exact: true })).toBeVisible()
+  await expect(page.getByText(/1.4M \/ 2M tokens/)).toBeVisible()
   await page.getByLabel('Resource or Trace ID').fill('Code review assistant')
+  await expect(page.getByText('5 matching records')).toBeVisible()
   await expect(page.getByText('Code review assistant').first()).toBeVisible()
   await expect(page.getByText(/Anex records metadata and hashes, not raw prompts or responses/)).toBeVisible()
   await page.getByRole('row').filter({ hasText: 'Code review assistant' }).first().click()
   const drawer = page.locator('.MuiDrawer-paper').last()
   await expect(drawer).toContainText(/Resource ID: \S/)
   await expect(drawer).toContainText(/Tokens: .* · Cost: /)
+})
+
+test('employee activity remains readable and usable on a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 })
+  await loginAs(page, 'employee')
+  await page.goto('/employee/usage')
+  const grid = page.getByRole('grid')
+  await expect(grid.getByRole('columnheader')).toHaveCount(2)
+  await expect(grid.getByRole('columnheader', { name: /Model \/ resource/ })).toBeVisible()
+  await expect(grid.getByRole('columnheader', { name: 'Status' })).toBeVisible()
+  await expect.poll(() => grid.locator('.MuiDataGrid-virtualScroller').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  await expect(page.getByText('1–10 of 18')).toBeVisible()
+  await page.getByRole('button', { name: 'Go to next page' }).click()
+  await expect(page.getByText('11–18 of 18')).toBeVisible()
+  await page.getByLabel('Resource or Trace ID').fill('01K8XUSE00001')
+  await expect(grid.getByRole('row')).toHaveCount(2)
+  await grid.getByRole('row').last().click()
+  await expect(page.getByRole('dialog')).toContainText('01K8XUSE00001')
+  await expect(page.getByRole('dialog')).not.toContainText('supplier')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('employee activity filters approvals and exports all matches without changing daily totals', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await page.goto('/employee/usage')
+  await expect(page.getByText('1–10 of 18')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Event type' }).click()
+  await page.getByRole('option', { name: 'Approval', exact: true }).click()
+  await expect(page.getByText('1–4 of 4')).toBeVisible()
+  await expect(page.getByText('14', { exact: true })).toBeVisible()
+  await page.getByLabel('Resource or Trace ID').fill('no matching activity')
+  await expect(page.getByText('No matching activity')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear filters' }).click()
+  await expect(page.getByText('1–10 of 18')).toBeVisible()
+  await page.getByRole('button', { name: 'Go to next page' }).click()
+  await expect(page.getByText('11–18 of 18')).toBeVisible()
+  const ready = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export usage' }).click()
+  const download = await ready
+  expect(download.suggestedFilename()).toBe('anex-activity.csv')
+  const csv = await readFile((await download.path())!, 'utf8')
+  expect(csv.trim().split('\n')).toHaveLength(19)
+  expect(csv).not.toContain('supplier')
+  await page.getByLabel('Resource or Trace ID').fill('01K8XUSE00004')
+  await expect(page.getByText('1–1 of 1')).toBeVisible()
+  await page.getByRole('row').filter({ hasText: 'repository.write approval' }).click()
+  await page.getByRole('dialog').getByRole('link', { name: 'View approval events' }).click()
+  await expect(page).toHaveURL(/approval-events\?traceId=01K8XUSE00004/)
+  await expect(page.getByRole('grid').getByRole('row')).toHaveCount(2)
+  await expect(page.getByRole('gridcell', { name: 'approved', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Show all approvals' }).click()
+  await expect(page.getByRole('grid').getByRole('row')).toHaveCount(4)
 })

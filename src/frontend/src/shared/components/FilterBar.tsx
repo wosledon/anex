@@ -39,7 +39,9 @@ export function FilterBar({
   filters,
   actions,
   onReset,
+  compact = false,
 }: {
+  compact?: boolean
   search?: string
   searchLabel?: string
   onSearchChange?: (value: string) => void
@@ -61,6 +63,16 @@ export function FilterBar({
           flexGrow: { xs: 0, sm: 1 },
           flexBasis: { xs: 'auto', sm: 280 },
         },
+        ...(compact ? {
+          '@media (max-width: 599.95px)': {
+            display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', rowGap: 1.5,
+            '& > .MuiStack-root': { gridColumn: '1 / -1' },
+          },
+          '@media (min-width: 380px) and (max-width: 599.95px)': {
+            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 2,
+            '& > .MuiFormControl-root:nth-of-type(4):last-of-type': { gridColumn: '1 / -1' },
+          },
+        } : {}),
       }}
     >
       {onSearchChange ? (
@@ -69,7 +81,7 @@ export function FilterBar({
           onChange={(event) => onSearchChange(event.target.value)}
           label={t(searchLabel ?? t('Search'))}
           fullWidth={false}
-          sx={{ width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 240 } }}
+          sx={{ width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 240 }, gridColumn: compact ? '1 / -1' : undefined }}
         />
       ) : null}
       {filters?.map((filter) => (

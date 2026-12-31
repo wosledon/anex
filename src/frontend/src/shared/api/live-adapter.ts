@@ -19,15 +19,18 @@
 // Modified to allow legacy offer repair and check all pages of route dependencies (2026-12-31).
 // Modified to load complete organization and user directories independently of sync history (2026-12-31).
 // Modified to page sessions by login ID and avoid claiming unreported MFA coverage (2026-12-31).
+// Modified to preserve call outcomes, currency and route evidence independently of latency (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
 import type {
+  ActivityPageView,
   AlertView,
   ApprovalEventView,
   AssetView,
   AuditView,
   BudgetView,
+  CallAnalyticsView,
   CallView,
   ConfigReleaseView,
   CostRowView,
@@ -37,6 +40,7 @@ import type {
   EmployeeModelView,
   EmployeeOverviewView,
   IdentityProviderView,
+  ModelUsageView,
   ModelView,
   OrganizationDetailView,
   OrganizationView,
@@ -94,24 +98,7 @@ type ModelDetailWire = {
   model: ModelWire
   prices: Schema['ModelPrice'][]
 }
-type CallWire = {
-  id: string
-  traceId: string
-  occurredAt: string
-  callerType: string
-  employeeId?: string | null
-  workloadIdentityId?: string | null
-  orgNodeId: string
-  logicalModel: string
-  supplierId: string
-  status: string
-  durationMilliseconds: number
-  retryCount: number
-  failoverCount: number
-  usage: { totalTokens: number }
-  cost: Schema['Money']
-  error?: { code?: string; message?: string } | null
-}
+type CallWire = components['schemas']['CallDetail']
 type OrganizationWire = Pick<Schema['CreateOrganizationNodeRequest'], 'parentId' | 'name'> & {
   id: string
   code?: string | null
@@ -404,26 +391,66 @@ function mapEmployeeModel(value: Schema['EmployeeModelSummary']): EmployeeModelV
   }
 }
 
+function mapAnalytics(value: Schema['CallAnalyticsSummary']): CallAnalyticsView {
+  return {
+    requests: numeric(value.requestCount),
+    successes: numeric(value.successCount),
+    failures: numeric(value.failureCount),
+    successRate: percentValue(value.successRate),
+    slow: numeric(value.slowRequestCount),
+    slowRate: percentValue(value.slowRequestRate),
+    p50: numeric(value.p50DurationMilliseconds),
+    p95: numeric(value.p95DurationMilliseconds),
+    p99: numeric(value.p99DurationMilliseconds),
+    tokens: numeric(value.inputTokens) + numeric(value.outputTokens),
+    cost: money(value.estimatedCost),
+    currency: value.estimatedCost.currency,
+  }
+}
+
+function mapModelUsage(value: Schema['ModelUsageSummary']): ModelUsageView {
+  return {
+    id: value.modelId,
+    model: value.logicalName,
+    calls: numeric(value.callCount),
+    callers: numeric(value.activeCallerCount),
+    successRate: percentValue(value.successRate),
+    averageLatency: numeric(value.averageLatencyMilliseconds),
+    cost: money(value.cost),
+    currency: value.cost.currency,
+  }
+}
+
 function mapCall(value: CallWire): CallView {
+  const latency = numeric(value.durationMilliseconds)
+  const succeeded = value.status.toLowerCase() === 'succeeded'
   return {
     id: value.id,
     occurredAt: value.occurredAt,
+    protocol: value.protocol,
+    httpStatus: numeric(value.httpStatus) || undefined,
+    upstreamModel: value.upstreamModelId,
     actor: value.employeeId
-      ? name(references.users, value.employeeId)
+      ? value.employeeName || name(references.users, value.employeeId)
       : value.workloadIdentityId
         ? `workload:${value.workloadIdentityId}`
         : l('Unknown caller'),
-    organization: name(references.organizations, value.orgNodeId),
+    organization: value.organizationName || name(references.organizations, value.orgNodeId),
+    organizationId: value.orgNodeId,
     model: value.logicalModel,
-    supplier: name(references.suppliers, value.supplierId),
-    status:
-      value.status.toLowerCase() === 'succeeded' ? 'success' : value.durationMilliseconds > 2000 ? 'slow' : 'failed',
+    supplier: value.supplierName || (value.supplierId ? name(references.suppliers, value.supplierId) : l('Not reported')),
+    supplierId: value.supplierId || undefined,
+    status: succeeded ? (latency >= 10_000 ? 'slow' : 'success') : 'failed',
     tokens: numeric(value.usage?.totalTokens),
     cost: money(value.cost),
-    latency: numeric(value.durationMilliseconds),
+    currency: value.cost.currency,
+    latency,
     traceId: value.traceId,
     errorCode: value.error?.code,
     retries: numeric(value.retryCount),
+    failovers: numeric(value.failoverCount),
+    firstTokenLatency: value.timeToFirstTokenMilliseconds == null ? null : numeric(value.timeToFirstTokenMilliseconds),
+    route: value.routeDecision ?? undefined,
   }
 }
 
@@ -872,7 +899,7 @@ async function adaptOverview(payload: unknown, request: RawRequest, path: string
       name: supplier.name,
       value: successfulCalls.length ? (supplierCalls.length / successfulCalls.length) * 100 : 0,
       latency: supplierCalls.length
-        ? Math.round(supplierCalls.reduce((sum, call) => sum + call.durationMilliseconds, 0) / supplierCalls.length)
+        ? Math.round(supplierCalls.reduce((sum, call) => sum + numeric(call.durationMilliseconds), 0) / supplierCalls.length)
         : 0,
       health: health(supplier.healthy),
     }
@@ -1282,9 +1309,12 @@ function mapUsage(value: CallWire): UsageView {
     status: value.status.toLowerCase() === 'succeeded' ? 'success' : 'failed',
     tokens: numeric(value.usage?.totalTokens),
     cost: money(value.cost),
+    currency: value.cost.currency,
     latency: numeric(value.durationMilliseconds),
     traceId: value.traceId,
-    error: value.error?.message,
+    resourceId: value.resources?.[0]?.resourceId || value.logicalModel,
+    version: value.resources?.[0]?.resourceVersion,
+    error: value.error?.code ?? value.error?.message,
   }
 }
 
@@ -1295,7 +1325,8 @@ async function adaptEmployeeQuotas(payload: unknown, request: RawRequest) {
   ])
   const quotas = items<QuotaUsageWire>(payload).map((item): QuotaView => ({
     id: item.quotaId,
-    scope: item.subjectType === 'organization' ? l('Organization quota') : l('Personal quota'),
+    subjectType: item.subjectType,
+    scope: item.subjectType === 'employee' ? l('Personal quota') : l('Organization quota'),
     dimension: quotaDimension(item.dimension),
     used: numeric(item.used),
     total: numeric(item.limit),
@@ -1525,8 +1556,14 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       }
       break
     }
+    case '/api/v1/admin/calls/analytics':
+      adapted = mapAnalytics(payload as Schema['CallAnalyticsSummary'])
+      break
+    case '/api/v1/admin/calls/models':
+      adapted = { items: items<Schema['ModelUsageSummary']>(payload).map(mapModelUsage), total: numeric(record(payload).totalCount) }
+      break
     case '/api/v1/admin/calls':
-      await ensureReferences(request)
+    case '/api/v1/admin/calls/slow':
       adapted = { items: items<CallWire>(payload).map(mapCall), total: numeric(record(payload).totalCount) }
       break
     case '/api/v1/admin/routing':
@@ -1895,6 +1932,23 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       adapted = { items: rows.map((supplier) => mapPersonalSupplier(supplier)), total }
       break
     }
+    case '/api/v1/me/activity': {
+      const activity = payload as Schema['PersonalActivityPage']
+      const records = activity.records
+      adapted = {
+        items: items<Schema['PersonalActivityRecord']>(records).map((row): UsageView => ({
+          id: row.id, occurredAt: row.occurredAt, traceId: row.traceId, resource: row.resource,
+          type: row.type as UsageView['type'], status: row.result as UsageView['status'],
+          tokens: numeric(row.tokens), cost: row.cost ? money(row.cost) : null, currency: row.cost?.currency,
+          latency: numeric(row.durationMilliseconds), resourceId: row.resourceId, version: row.version ?? undefined,
+          error: row.errorCode ?? undefined,
+        })),
+        total: numeric(record(records).totalCount), hasNext: boolean(record(records).hasNext),
+        todayCount: numeric(activity.todayCount), successRate: activity.successRate == null ? null : percentValue(activity.successRate),
+        todayCost: money(activity.todayCost), currency: activity.todayCost.currency,
+      } satisfies ActivityPageView
+      break
+    }
     case '/api/v1/me/usage':
       adapted = { items: items<CallWire>(payload).map(mapUsage), total: numeric(record(payload).totalCount) }
       break
@@ -1914,12 +1968,12 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
           id: event.eventId,
           sourceApprovalId: event.sourceApprovalId,
           tool: event.toolName,
-          result: event.status.toLowerCase() as ApprovalEventView['result'],
+          result: (event.status.toLowerCase() === 'requested' ? 'pending' : event.status.toLowerCase()) as ApprovalEventView['result'],
           approver: event.approverId ?? '—',
           requestedAt: event.requestedAt,
           resolvedAt: event.resolvedAt ?? undefined,
           traceId: event.traceId,
-          integrity: event.signatureOrHash ? 'verified' : 'pending',
+          integrity: event.signatureOrHash ? 'reported' : 'missing',
         })),
         total: numeric(record(payload).totalCount),
       }

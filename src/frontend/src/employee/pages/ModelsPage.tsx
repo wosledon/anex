@@ -217,7 +217,7 @@ export function ModelsPage() {
           </Typography>
         ) : null}
       </Stack>
-      <Box component="search" aria-label={t('Model center')} ref={filterBar}>
+      <Box role="search" aria-label={t('Model center')} ref={filterBar}>
         <FilterBar
           search={search}
           onSearchChange={(value) => changeFilter('q', value)}

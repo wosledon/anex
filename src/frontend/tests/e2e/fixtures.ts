@@ -13,10 +13,14 @@
 import { expect, type Page } from '@playwright/test'
 import { getMockResponse } from '../../src/shared/api/mock-data'
 
-export async function mockApi(page: Page) {
-  await page.addInitScript(() => {
-    if (!localStorage.getItem('anex.locale')) localStorage.setItem('anex.locale', 'en')
-  })
+// Modified to exercise localized console workflows through the same demo sign-in (2026-12-31).
+
+type DemoLocale = 'en' | 'zh-CN'
+
+export async function mockApi(page: Page, locale: DemoLocale = 'en') {
+  await page.addInitScript((initialLocale) => {
+    if (!localStorage.getItem('anex.locale')) localStorage.setItem('anex.locale', initialLocale)
+  }, locale)
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -28,12 +32,14 @@ export async function mockApi(page: Page) {
   })
 }
 
-export async function loginAs(page: Page, destination: 'admin' | 'employee') {
-  await mockApi(page)
+export async function loginAs(page: Page, destination: 'admin' | 'employee', locale: DemoLocale = 'en') {
+  await mockApi(page, locale)
   await page.goto('/login')
-  await page
-    .getByRole('button', { name: destination === 'admin' ? 'Explore admin console' : 'Explore employee workspace' })
-    .click()
+  const labels = {
+    admin: { en: 'Explore admin console', 'zh-CN': '预览管理控制台' },
+    employee: { en: 'Explore employee workspace', 'zh-CN': '预览员工工作区' },
+  }
+  await page.getByRole('button', { name: labels[destination][locale] }).click()
   await expect(page).toHaveURL(destination === 'admin' ? /\/admin$/ : /\/employee$/)
   await expect(page.getByRole('main')).toBeVisible()
 }

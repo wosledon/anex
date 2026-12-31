@@ -12746,11 +12746,13 @@ export interface paths {
                     model?: string;
                     supplierId?: string;
                     status?: string;
+                    outcome?: string;
                     traceId?: string;
                     from?: string;
                     to?: string;
                     page?: number | string;
                     pageSize?: number | string;
+                    search?: string;
                 };
                 header?: never;
                 path?: never;
@@ -12763,7 +12765,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfCallDetail"];
+                        "application/json": components["schemas"]["PagedResponseOfCallDetail"];
+                        "text/json": components["schemas"]["PagedResponseOfCallDetail"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -12848,9 +12854,17 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
+                    status?: string;
+                    outcome?: string;
+                    traceId?: string;
                     from?: string;
                     to?: string;
-                    organizationId?: string;
+                    page?: number | string;
+                    pageSize?: number | string;
+                    search?: string;
                 };
                 header?: never;
                 path?: never;
@@ -12863,7 +12877,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["CallAnalyticsSummary"];
+                        "application/json": components["schemas"]["CallAnalyticsSummary"];
+                        "text/json": components["schemas"]["CallAnalyticsSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -12964,7 +12982,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfFailureAnalysisSummary"];
+                        "application/json": components["schemas"]["PagedResponseOfFailureAnalysisSummary"];
+                        "text/json": components["schemas"]["PagedResponseOfFailureAnalysisSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -13049,10 +13071,17 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
+                    status?: string;
+                    outcome?: string;
+                    traceId?: string;
                     from?: string;
                     to?: string;
                     page?: number | string;
                     pageSize?: number | string;
+                    search?: string;
                 };
                 header?: never;
                 path?: never;
@@ -13065,7 +13094,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfCallDetail"];
+                        "application/json": components["schemas"]["PagedResponseOfCallDetail"];
+                        "text/json": components["schemas"]["PagedResponseOfCallDetail"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -13150,10 +13183,17 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
+                    status?: string;
+                    outcome?: string;
+                    traceId?: string;
                     from?: string;
                     to?: string;
                     page?: number | string;
                     pageSize?: number | string;
+                    search?: string;
                 };
                 header?: never;
                 path?: never;
@@ -13166,7 +13206,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfModelUsageSummary"];
+                        "application/json": components["schemas"]["PagedResponseOfModelUsageSummary"];
+                        "text/json": components["schemas"]["PagedResponseOfModelUsageSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -13251,8 +13295,17 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
+                    status?: string;
+                    outcome?: string;
+                    traceId?: string;
                     from?: string;
                     to?: string;
+                    page?: number | string;
+                    pageSize?: number | string;
+                    search?: string;
                 };
                 header?: never;
                 path?: never;
@@ -21789,10 +21842,18 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
                     status?: string;
-                    eventType?: string;
+                    outcome?: string;
+                    traceId?: string;
+                    from?: string;
+                    to?: string;
                     page?: number | string;
                     pageSize?: number | string;
+                    search?: string;
+                    eventType?: string;
                 };
                 header?: never;
                 path?: never;
@@ -21805,7 +21866,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfCallDetail"];
+                        "application/json": components["schemas"]["PagedResponseOfCallDetail"];
+                        "text/json": components["schemas"]["PagedResponseOfCallDetail"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -21889,7 +21954,243 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
+                    status?: string;
+                    outcome?: string;
+                    traceId?: string;
+                    from?: string;
+                    to?: string;
+                    page?: number | string;
+                    pageSize?: number | string;
+                    search?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/csv": string;
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
+                    status?: string;
+                    outcome?: string;
+                    traceId?: string;
+                    from?: string;
+                    to?: string;
+                    page?: number | string;
+                    pageSize?: number | string;
+                    search?: string;
+                    eventType?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PersonalActivityPage"];
+                        "application/json": components["schemas"]["PersonalActivityPage"];
+                        "text/json": components["schemas"]["PersonalActivityPage"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/activity/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    organizationId?: string;
+                    model?: string;
+                    supplierId?: string;
+                    status?: string;
+                    outcome?: string;
+                    traceId?: string;
+                    from?: string;
+                    to?: string;
+                    page?: number | string;
+                    pageSize?: number | string;
+                    search?: string;
+                    eventType?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -23034,6 +23335,11 @@ export interface components {
             timeoutCount: number | string;
             /** Format: double */
             slowRequestRate: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            slowRequestCount: number | string;
         };
         CallDetail: {
             id: string;
@@ -23068,6 +23374,9 @@ export interface components {
             routeDecision?: null | components["schemas"]["RouteDecisionTrace"];
             resources: components["schemas"]["ResourceUsageReference"][];
             error?: null | components["schemas"]["CallError"];
+            employeeName?: null | string;
+            organizationName?: null | string;
+            supplierName?: null | string;
         };
         CallError: {
             code: string;
@@ -23634,6 +23943,17 @@ export interface components {
             credentialReference?: null | string;
             accessPolicy?: null | string;
         };
+        FailureAnalysisSummary: {
+            errorCode: string;
+            errorType?: null | string;
+            /** Format: int64 */
+            count: number | string;
+            /** Format: int32 */
+            affectedModelCount: number | string;
+            /** Format: int32 */
+            affectedOrganizationCount: number | string;
+            retryable: boolean;
+        };
         FaultImpactAnalysis: {
             analysisId: string;
             objectType: string;
@@ -23972,6 +24292,19 @@ export interface components {
             hasPrevious?: boolean;
             hasNext?: boolean;
         };
+        PagedResponseOfCallDetail: {
+            items: components["schemas"]["CallDetail"][];
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            /** Format: int64 */
+            totalCount: number | string;
+            /** Format: int32 */
+            totalPages?: number | string;
+            hasPrevious?: boolean;
+            hasNext?: boolean;
+        };
         PagedResponseOfDeviceSessionResponse: {
             items: components["schemas"]["DeviceSessionResponse"][];
             /** Format: int32 */
@@ -23987,6 +24320,45 @@ export interface components {
         };
         PagedResponseOfEmployeeModelSummary: {
             items: components["schemas"]["EmployeeModelSummary"][];
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            /** Format: int64 */
+            totalCount: number | string;
+            /** Format: int32 */
+            totalPages?: number | string;
+            hasPrevious?: boolean;
+            hasNext?: boolean;
+        };
+        PagedResponseOfFailureAnalysisSummary: {
+            items: components["schemas"]["FailureAnalysisSummary"][];
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            /** Format: int64 */
+            totalCount: number | string;
+            /** Format: int32 */
+            totalPages?: number | string;
+            hasPrevious?: boolean;
+            hasNext?: boolean;
+        };
+        PagedResponseOfModelUsageSummary: {
+            items: components["schemas"]["ModelUsageSummary"][];
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            /** Format: int64 */
+            totalCount: number | string;
+            /** Format: int32 */
+            totalPages?: number | string;
+            hasPrevious?: boolean;
+            hasNext?: boolean;
+        };
+        PagedResponseOfPersonalActivityRecord: {
+            items: components["schemas"]["PersonalActivityRecord"][];
             /** Format: int32 */
             page: number | string;
             /** Format: int32 */
@@ -24029,6 +24401,31 @@ export interface components {
             password: string;
             clientId?: null | string;
             deviceId?: null | string;
+        };
+        PersonalActivityPage: {
+            records: components["schemas"]["PagedResponseOfPersonalActivityRecord"];
+            /** Format: int64 */
+            todayCount: number | string;
+            /** Format: double */
+            successRate?: null | number | string;
+            todayCost: components["schemas"]["Money"];
+        };
+        PersonalActivityRecord: {
+            id: string;
+            /** Format: date-time */
+            occurredAt: string;
+            resource: string;
+            type: string;
+            result: string;
+            /** Format: int64 */
+            tokens: number | string;
+            cost?: null | components["schemas"]["Money"];
+            /** Format: int64 */
+            durationMilliseconds: number | string;
+            traceId: string;
+            resourceId: string;
+            version?: null | string;
+            errorCode?: null | string;
         };
         PersonalRouteDetail: {
             route: components["schemas"]["PersonalRouteSummary"];

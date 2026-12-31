@@ -11,7 +11,12 @@
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to support keyboard activation of clickable detail rows (2026-12-31).
+// Modified to honor pagination overrides and adapt columns to their container (2026-12-31).
+// Modified to keep table pagination labels and controls localized (2026-12-31).
 
+import { useLayoutEffect, useMemo, useState } from 'react'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import Box from '@mui/material/Box'
 import { DataGrid, type DataGridProps, type GridColDef, type GridValidRowModel } from '@mui/x-data-grid'
 import { enUS, zhCN } from '@mui/x-data-grid/locales'
 import { tokens } from '../../theme/tokens'
@@ -23,17 +28,32 @@ export type AppDataGridProps<T extends GridValidRowModel = GridValidRowModel> = 
   DataGridProps<T>,
   'columns' | 'rows'
 > & {
-  columns: GridColDef<T>[]
+  columns: (GridColDef<T> & { compact?: 'primary' | 'secondary' | 'detail' })[]
   rows: T[]
 }
 
 export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps<T>) {
   const { t, locale } = useI18n()
-  const columns = props.columns.map((column) => ({
-    ...column,
-    headerName: typeof column.headerName === 'string' ? t(column.headerName) : column.headerName,
-  }))
-  return (
+  const mobile = useMediaQuery('(max-width:599.95px)')
+  const [main, setMain] = useState<HTMLDivElement | null>(null)
+  const [width, setWidth] = useState<number>()
+  const responsive = props.columns.some((column) => column.compact)
+  const compact = responsive && (width == null ? mobile : width < 800)
+  const withDetails = width != null && width >= 450
+  useLayoutEffect(() => {
+    if (!main || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    observer.observe(main)
+    return () => observer.disconnect()
+  }, [main])
+  const columns = useMemo(() => props.columns
+    .filter(({ compact: role }) => !compact || (!!role && (role !== 'detail' || withDetails)))
+    .map(({ compact: role, ...column }) => ({
+      ...column,
+      ...(compact ? { flex: role === 'primary' ? 1 : 0, width: role === 'primary' ? 160 : role === 'detail' ? 144 : 128, minWidth: 0, hideable: false, resizable: false } : {}),
+      headerName: typeof column.headerName === 'string' ? t(column.headerName) : column.headerName,
+    })), [props.columns, compact, withDetails, t])
+  const grid = (
     <DataGrid
       {...props}
       columns={columns}
@@ -51,7 +71,14 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
       rowHeight={props.rowHeight ?? 56}
       columnHeaderHeight={props.columnHeaderHeight ?? 44}
       localeText={{
-        ...(locale === 'zh-CN' ? zhCN : enUS),
+        ...(locale === 'zh-CN' ? {
+          ...zhCN,
+          MuiTablePagination: {
+            labelRowsPerPage: '每页条数',
+            labelDisplayedRows: ({ from, to, count }) => count < 0 ? `已显示 ${to} 条以上` : `${from}–${to} / 共 ${count} 条`,
+            getItemAriaLabel: (type) => ({ first: '首页', last: '末页', next: '下一页', previous: '上一页' })[type],
+          },
+        } : enUS),
         ...props.localeText,
       }}
       disableRowSelectionOnClick
@@ -59,6 +86,9 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
         {
           border: 0,
           borderRadius: 0,
+          width: '100%',
+          minWidth: 0,
+          maxWidth: '100%',
           backgroundColor: 'transparent',
           '& .MuiDataGrid-columnHeaders': {
             backgroundColor: tokens.color.surfaceMuted,
@@ -87,6 +117,7 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
             overflow: 'hidden',
             textOverflow: 'ellipsis',
           },
+          '& .MuiDataGrid-columnHeader--last .MuiDataGrid-columnSeparator--sideRight': { right: 0 },
           '& .MuiDataGrid-row:hover': {
             backgroundColor: tokens.color.accentSoft,
           },
@@ -110,12 +141,20 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
           '& .MuiTablePagination-root': {
             color: tokens.color.inkMuted,
           },
+          ...(compact ? {
+            '& .MuiTablePagination-toolbar': { pl: 1, flexWrap: 'wrap' },
+            '& .MuiTablePagination-spacer': { display: 'none' },
+            '& .MuiTablePagination-selectLabel': { ml: 'auto' },
+            '& .MuiTablePagination-displayedRows': { fontSize: 12, m: 0 },
+            '& .MuiTablePagination-actions': { ml: { xs: 0, sm: 'auto' } },
+          } : {}),
         },
         ...(Array.isArray(props.sx) ? props.sx : [props.sx]),
       ]}
-      pageSizeOptions={[10, 25, 50, 100]}
+      pageSizeOptions={props.pageSizeOptions ?? [10, 25, 50, 100]}
       initialState={{
         pagination: { paginationModel: { pageSize: 10, page: 0 } },
+        ...props.initialState,
       }}
       slotProps={{
         ...props.slotProps,
@@ -130,6 +169,11 @@ export function AppDataGrid<T extends GridValidRowModel>(props: AppDataGridProps
       }}
     />
   )
+  return responsive ? (
+    <Box ref={setMain} sx={{ width: '100%', minWidth: 0 }}>
+      {width != null && width > 0 || typeof ResizeObserver === 'undefined' ? grid : null}
+    </Box>
+  ) : grid
 }
 
 export default AppDataGrid

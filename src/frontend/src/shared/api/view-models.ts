@@ -18,6 +18,7 @@
 // Modified to retain personal supplier connection settings for safe edits (2026-12-31).
 // Modified to correlate migration impact with the employee who owns each session (2026-12-31).
 // Modified to distinguish session rows from revocable devices (2026-12-31).
+// Modified to separate call outcomes from latency and preserve currencies and route evidence (2026-12-31).
 
 import type { components } from '../api-schema'
 
@@ -70,20 +71,55 @@ export type EmployeeModelView = {
   description: string
 }
 
+export type CallAnalyticsView = {
+  requests: number
+  successes: number
+  failures: number
+  successRate: number
+  slow: number
+  slowRate: number
+  p50: number
+  p95: number
+  p99: number
+  tokens: number
+  cost: number
+  currency: string
+}
+
+export type ModelUsageView = {
+  id: string
+  model: string
+  calls: number
+  callers: number
+  successRate: number
+  averageLatency: number
+  cost: number
+  currency: string
+}
+
 export type CallView = {
   id: string
   occurredAt: string
+  protocol?: string
   actor: string
   organization: string
+  organizationId?: string
   model: string
   supplier: string
+  supplierId?: string
   status: 'success' | 'failed' | 'slow'
   tokens: number
   cost: number
+  currency?: string
   latency: number
   traceId: string
   errorCode?: string
   retries: number
+  failovers?: number
+  firstTokenLatency?: number | null
+  httpStatus?: number
+  upstreamModel?: string
+  route?: Partial<components['schemas']['RouteDecisionTrace']>
 }
 
 export type DagNodeKind = 'gateway' | 'model' | 'strategy' | 'supplier'
@@ -334,6 +370,7 @@ export type BudgetView = {
 
 export type QuotaView = {
   id: string
+  subjectType?: string
   scope: string
   dimension: 'requests' | 'tokens' | 'concurrency' | 'calls'
   used: number
@@ -382,9 +419,10 @@ export type UsageView = {
   occurredAt: string
   resource: string
   type: 'model' | 'tool' | 'mcp' | 'approval'
-  status: 'success' | 'failed'
+  status: 'success' | 'failed' | 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled' | 'revoked'
   tokens: number
-  cost: number
+  cost: number | null
+  currency?: string
   latency: number
   traceId: string
   resourceId?: string
@@ -392,16 +430,23 @@ export type UsageView = {
   error?: string
 }
 
+export type ActivityPageView = QueryPage<UsageView> & {
+  todayCount: number
+  successRate: number | null
+  todayCost: number
+  currency: string
+}
+
 export type ApprovalEventView = {
   id: string
   sourceApprovalId: string
   tool: string
-  result: 'approved' | 'rejected' | 'expired' | 'revoked' | 'pending'
+  result: 'approved' | 'rejected' | 'expired' | 'revoked' | 'cancelled' | 'pending'
   approver: string
   requestedAt: string
   resolvedAt?: string
   traceId: string
-  integrity: 'verified' | 'pending'
+  integrity: 'reported' | 'missing'
 }
 
 export type OverviewMetrics = {
@@ -504,4 +549,4 @@ export type DiagnosticView = {
   checkedAt: string
 }
 
-export type QueryPage<T> = { items: T[]; total?: number }
+export type QueryPage<T> = { items: T[]; total?: number; hasNext?: boolean }
