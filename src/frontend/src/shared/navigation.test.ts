@@ -8,11 +8,27 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to test permission filtering and model center return context (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
-import { adminNavigation, employeeNavigation, findNavigationItem, flattenNavigation } from './navigation'
+import { adminNavigation, employeeNavigation, findNavigationItem, flattenNavigation, navigationState, visibleNavigation } from './navigation'
+import { demoEmployee, permissionsFromBackend } from './permissions'
 
 describe('navigation structure', () => {
+  it('only offers pages permitted by both the parent and the leaf', () => {
+    const user = { ...demoEmployee, permissions: permissionsFromBackend(['call:read', 'supplier:read']) }
+    const sections = visibleNavigation(adminNavigation, user)
+    expect(flattenNavigation(sections).map((item) => item.path)).toEqual(['/admin', '/admin/calls', '/admin/suppliers'])
+    expect(flattenNavigation(visibleNavigation(adminNavigation, demoEmployee))).toEqual([])
+  })
+
+  it('keeps the selected personal route when searching for the model center', () => {
+    const location = { pathname: '/employee/routing', search: '?route=route%2F1' }
+    expect(navigationState('/employee/models', location)).toEqual({ from: '/employee/routing?route=route%2F1' })
+    expect(navigationState('/employee/models?model=1', location)).toBeUndefined()
+    expect(navigationState('/employee/models', { pathname: '/employee', search: '' })).toBeUndefined()
+  })
+
   it.each([
     { name: 'admin', sections: adminNavigation },
     { name: 'employee', sections: employeeNavigation },

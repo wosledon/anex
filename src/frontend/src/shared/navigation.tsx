@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to add scoped API key authentication (2026-12-23).
+// Modified to share permission-aware destinations and route context across navigation surfaces (2026-12-31).
 
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined'
 import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined'
@@ -33,7 +34,8 @@ import AlternateEmailOutlinedIcon from '@mui/icons-material/AlternateEmailOutlin
 import QueryStatsOutlinedIcon from '@mui/icons-material/QueryStatsOutlined'
 import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined'
 import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined'
-import type { Permission } from './permissions'
+import type { Location } from 'react-router-dom'
+import { canAccessRoute, canAny, type Permission, type SessionUser } from './permissions'
 
 export type NavItem = {
   label: string
@@ -347,6 +349,24 @@ export const employeeNavigation: NavSection[] = [
     ],
   },
 ]
+
+export function visibleNavigation(sections: NavSection[], user: SessionUser | null): NavSection[] {
+  const permitted = (item: NavItem) => canAccessRoute(user, item.path) &&
+    (!item.permission || canAny(user, Array.isArray(item.permission) ? item.permission : [item.permission]))
+  return sections.map((section) => ({
+    ...section,
+    items: section.items.filter(permitted).map((item) => ({
+      ...item,
+      children: item.children?.filter(permitted),
+    })),
+  })).filter((section) => section.items.length)
+}
+
+export function navigationState(path: string, location: Pick<Location, 'pathname' | 'search'>) {
+  return path === '/employee/models' && location.pathname === '/employee/routing'
+    ? { from: location.pathname + location.search }
+    : undefined
+}
 
 export function flattenNavigation(sections: NavSection[]): NavItem[] {
   return sections.flatMap((section) => section.items.flatMap((item) => (item.children?.length ? item.children : [item])))

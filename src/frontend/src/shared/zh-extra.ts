@@ -27,7 +27,19 @@
 // Modified to translate dependency lookup and legacy model repair feedback (2026-12-31).
 // Modified to localize reviewed migrations, employee transfers and session impact (2026-12-31).
 // Modified to localize session inspection and device revocation safeguards (2026-12-31).
+// Modified to translate page search and compact navigation controls (2026-12-31).
 export const zhExtra: Record<string, string> = {
+  'Find page': '查找页面',
+  'Search pages': '搜索页面',
+  'Search by page name or path': '输入页面名称或路径',
+  'Use ↑ and ↓ to choose a page, then press Enter.': '用 ↑ 和 ↓ 选择页面，按 Enter 打开。',
+  'No matching pages. Try another name or path.': '没有匹配的页面，请尝试其他名称或路径。',
+  Pages: '页面',
+  'Current page': '当前页面',
+  'Collapse sidebar': '收起侧栏',
+  'Expand sidebar': '展开侧栏',
+  'Go to administration': '转到管理端',
+  'Go to my workspace': '转到我的工作区',
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
   'Configure supplier': '配置供应商',

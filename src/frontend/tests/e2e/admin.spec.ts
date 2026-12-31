@@ -21,6 +21,7 @@
 // Modified to cover mobile topbar readability and detail drawer spacing (2026-12-30).
 // Modified to cover audit drill-down filters from the overview and call details (2026-12-31).
 // Modified to verify reviewed employee transfers and organization moves before directory writes (2026-12-31).
+// Modified to verify compact sidebar groups and keyboard page search (2026-12-31).
 
 import { test, expect } from '@playwright/test'
 import { loginAs, mockApi } from './fixtures'
@@ -164,6 +165,29 @@ test('supplier catalog adds a model to an existing supplier without losing edits
   await dialog.getByRole('button', { name: 'Save supplier & model' }).click()
   await expect(page.getByText('Model created.')).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: 'Aurora Mini' })).toBeVisible()
+})
+
+test('the compact rail opens page groups and page search navigates by keyboard', async ({ page }) => {
+  await loginAs(page, 'admin')
+  const rail = page.getByRole('button', { name: 'Collapse sidebar' })
+  await rail.click()
+  await expect(page.getByRole('complementary')).toHaveCSS('width', '72px')
+  const group = page.getByRole('button', { name: 'Organizations & users' })
+  await group.click()
+  await page.getByRole('menuitem', { name: 'Users', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'User management', level: 1 })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Organizations & users' })).toHaveClass(/Mui-selected/)
+  await page.getByRole('button', { name: 'Expand sidebar' }).click()
+  await expect(page.getByRole('link', { name: 'Users', exact: true })).toHaveAttribute('aria-current', 'page')
+  await page.keyboard.press('Control+k')
+  const finder = page.getByRole('dialog', { name: 'Find page' })
+  await expect(finder.getByRole('combobox')).toBeFocused()
+  await finder.getByRole('combobox').fill('not-a-page')
+  await expect(finder.getByText('No matching pages.', { exact: false })).toBeVisible()
+  await finder.getByRole('combobox').fill('audit-logs')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/admin\/audit-logs$/)
+  await expect(page.getByRole('main')).toBeFocused()
 })
 
 test('navigation parents expand without navigating and expose their pages as children', async ({ page }) => {

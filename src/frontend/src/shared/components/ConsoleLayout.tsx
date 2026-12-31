@@ -17,8 +17,9 @@
 // Modified to use the shared workspace destination and prevent duplicate sign-out actions (2026-12-30).
 // Modified to keep mobile breadcrumbs and language controls readable on narrow screens (2026-12-30).
 // Modified to retain personal route context when opening the model center (2026-12-31).
+// Modified to add a compact sidebar and permission-aware page search (2026-12-31).
 
-import { Suspense, useEffect, useId, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type MouseEventHandler, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import AppBar from '@mui/material/AppBar'
 import Box from '@mui/material/Box'
@@ -39,6 +40,7 @@ import MenuItem from '@mui/material/MenuItem'
 import Divider from '@mui/material/Divider'
 import Tooltip from '@mui/material/Tooltip'
 import MenuIcon from '@mui/icons-material/Menu'
+import MenuOpenIcon from '@mui/icons-material/MenuOpen'
 import CloseIcon from '@mui/icons-material/Close'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
@@ -46,8 +48,9 @@ import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNone
 import LogoutIcon from '@mui/icons-material/Logout'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { useAuth } from '../auth'
-import { canAny, defaultRouteForUser } from '../permissions'
-import { adminNavigation, employeeNavigation, findNavigationItem, type NavItem } from '../navigation'
+import { canAccessRoute, defaultRouteForUser } from '../permissions'
+import { adminNavigation, employeeNavigation, findNavigationItem, navigationState, visibleNavigation, type NavItem, type NavSection } from '../navigation'
+import { PageFinderButton, PageFinderDialog } from './PageFinder'
 import { useRealtime } from '../realtime'
 import { AppButton } from '../../components/ui/AppButton'
 import { LoadingState } from '../../components/ui/StatePanels'
@@ -56,14 +59,15 @@ import { useI18n } from '../i18n'
 
 const drawerWidth = tokens.layout.drawerWidth
 
-function Brand({ variant, reserveCloseSpace = false }: { variant: 'admin' | 'employee'; reserveCloseSpace?: boolean }) {
+function Brand({ variant, compact, reserveCloseSpace }: { variant: 'admin' | 'employee'; compact?: boolean; reserveCloseSpace?: boolean }) {
   const { t } = useI18n()
   return (
     <Stack
       direction="row"
-      spacing={1.5}
+      spacing={compact ? 0 : 1.5}
       alignItems="center"
-      sx={{ px: 2.5, pr: reserveCloseSpace ? 7 : 2.5, py: 2.25 }}
+      justifyContent={compact ? 'center' : 'flex-start'}
+      sx={{ px: compact ? 1 : 2.5, pr: reserveCloseSpace ? 7 : undefined, py: 2.25 }}
     >
       <Box
         sx={{
@@ -82,7 +86,7 @@ function Brand({ variant, reserveCloseSpace = false }: { variant: 'admin' | 'emp
           <path d="M12 23h8" stroke="currentColor" strokeWidth="2.5" />
         </Box>
       </Box>
-      <Box sx={{ minWidth: 0 }}>
+      <Box sx={{ minWidth: 0, display: compact ? 'none' : 'block' }}>
         <Typography
           variant="h5"
           component="div"
@@ -109,104 +113,105 @@ function Brand({ variant, reserveCloseSpace = false }: { variant: 'admin' | 'emp
   )
 }
 
-function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?: number; onNavigate?: () => void }) {
-  const { user } = useAuth()
+function NavigationItem({ item, depth = 0, compact, onNavigate }: {
+  item: NavItem
+  depth?: number
+  compact?: boolean
+  onNavigate?: () => void
+}) {
   const { t } = useI18n()
   const location = useLocation()
   const childrenId = useId()
+  const activeLink = useRef<HTMLDivElement | null>(null)
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
   const hasActiveChild = item.children?.some((child) => location.pathname === child.path) ?? false
-  const [openState, setOpenState] = useState({ active: hasActiveChild, open: hasActiveChild })
-  if (openState.active !== hasActiveChild) {
-    setOpenState({ active: hasActiveChild, open: hasActiveChild || openState.open })
+  const [openState, setOpenState] = useState({ path: location.pathname, open: hasActiveChild })
+  if (openState.path !== location.pathname) {
+    setOpenState({ path: location.pathname, open: hasActiveChild })
   }
-  const { open } = openState
-  if (item.permission && !canAny(user, Array.isArray(item.permission) ? item.permission : [item.permission]))
-    return null
-  const active = item.end ? location.pathname === item.path : location.pathname === item.path || hasActiveChild
-  const activeSurface = active && !item.children?.length
+  const open = compact ? Boolean(menuAnchor) : openState.open
+  const active = hasActiveChild || (!item.children && location.pathname === item.path)
+  const ExpandIcon = open ? ExpandLessIcon : ExpandMoreIcon
   const Icon = item.icon
-  const content = (
-    <>
-      {Icon ? (
-        <ListItemIcon
-          sx={{
-            color: active ? 'primary.main' : tokens.color.inkMuted,
-            minWidth: 32,
-          }}
-        >
-          <Icon sx={{ fontSize: 18 }} />
-        </ListItemIcon>
-      ) : (
-        <Box sx={{ width: 32 }} />
-      )}
-      <ListItemText
-        primary={t(item.label)}
-        slotProps={{
-          primary: {
-            variant: 'body2',
-            noWrap: true,
-            sx: {
-              color: active ? 'primary.main' : tokens.color.inkMuted,
-              fontWeight: active ? 500 : 400,
-              fontSize: 13.5,
-            },
-          },
-        }}
-      />
-      {item.children ? (
-        open ? (
-          <ExpandLessIcon sx={{ color: active ? 'primary.main' : tokens.color.inkSubtle }} fontSize="small" />
-        ) : (
-          <ExpandMoreIcon sx={{ color: active ? 'primary.main' : tokens.color.inkSubtle }} fontSize="small" />
-        )
-      ) : null}
-    </>
-  )
+  useEffect(() => {
+    activeLink.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [active, compact])
 
+  const handleClick: MouseEventHandler<HTMLElement> = (event) => {
+    if (!item.children) onNavigate?.()
+    else if (compact) setMenuAnchor(event.currentTarget)
+    else setOpenState({ path: location.pathname, open: !open })
+  }
+  const button = (
+    <ListItemButton
+      ref={active && !item.children ? activeLink : undefined}
+      aria-label={compact ? t(item.label) : undefined}
+      {...(item.children
+        ? { component: 'button' as const, type: 'button' as const, 'aria-haspopup': compact ? 'menu' as const : undefined }
+        : { component: Link, to: item.path, state: navigationState(item.path, location) })}
+      onClick={handleClick}
+      selected={active}
+      aria-current={active && !item.children ? 'page' : undefined}
+      aria-expanded={item.children ? open : undefined}
+      aria-controls={item.children ? childrenId : undefined}
+      sx={{
+        mx: 1,
+        width: 'calc(100% - 16px)',
+        mb: 0.25,
+        px: compact ? 1 : 1.5,
+        pl: compact ? 1 : depth ? 4 : 1.5,
+        minHeight: 40,
+        justifyContent: compact ? 'center' : 'flex-start',
+        borderRadius: `${tokens.radius.small + 2}px`,
+        borderLeft: compact ? 0 : 2,
+        borderColor: active && depth === 0 ? 'primary.main' : 'transparent',
+        color: active ? 'primary.main' : tokens.color.inkMuted,
+        bgcolor: active ? tokens.color.accentSoft : 'transparent',
+      }}
+    >
+      {Icon ? (
+        <ListItemIcon sx={{ color: 'inherit', minWidth: compact ? 0 : 32 }}><Icon sx={{ fontSize: 18 }} /></ListItemIcon>
+      ) : null}
+      {compact ? null : (
+        <>
+          <ListItemText
+            primary={t(item.label)}
+            slotProps={{ primary: { variant: 'body2', noWrap: true, sx: { fontWeight: active ? 500 : 400 } } }}
+          />
+          {item.children ? <ExpandIcon fontSize="small" /> : null}
+        </>
+      )}
+    </ListItemButton>
+  )
   return (
     <>
-      <ListItemButton
-        {...(item.children
-          ? { component: 'button' as const, type: 'button' as const }
-          : {
-              component: Link,
-              to: item.path,
-              state: item.path === '/employee/models' && location.pathname === '/employee/routing'
-                ? { from: location.pathname + location.search }
-                : undefined,
-            })}
-        onClick={() => {
-          if (item.children) setOpenState((current) => ({ ...current, open: !current.open }))
-          else onNavigate?.()
-        }}
-        aria-current={!item.children && active ? 'page' : undefined}
-        aria-expanded={item.children ? open : undefined}
-        aria-controls={item.children ? childrenId : undefined}
-        sx={{
-          mx: 1,
-          width: 'calc(100% - 16px)',
-          mb: 0.25,
-          pl: depth ? 4 : 1.5,
-          pr: 1,
-          minHeight: 36,
-          borderRadius: `${tokens.radius.small + 2}px`,
-          borderLeft: 2,
-          borderColor: activeSurface && depth === 0 ? 'primary.main' : 'transparent',
-          color: active ? 'primary.main' : tokens.color.inkMuted,
-          bgcolor: activeSurface ? tokens.color.accentSoft : 'transparent',
-          '&:hover': {
-            bgcolor: tokens.color.accentSoft,
-            color: 'text.primary',
-          },
-          '&:focus-visible': {
-            outline: `2px solid ${tokens.color.accent}`,
-            outlineOffset: -2,
-          },
-        }}
-      >
-        {content}
-      </ListItemButton>
-      {item.children ? (
+      {compact ? <Tooltip title={t(item.label)} placement="right">{button}</Tooltip> : button}
+      {compact && item.children ? (
+        <Menu
+          id={childrenId}
+          anchorEl={menuAnchor}
+          open={open}
+          onClose={() => setMenuAnchor(null)}
+          anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+          slotProps={{ list: { 'aria-label': t(item.label), dense: true } }}
+        >
+          {item.children.map((child) => (
+            <MenuItem
+              key={child.path}
+              component={Link}
+              to={child.path}
+              state={navigationState(child.path, location)}
+              selected={child.path === location.pathname}
+              aria-current={child.path === location.pathname ? 'page' : undefined}
+              onClick={() => { setMenuAnchor(null); onNavigate?.() }}
+            >
+              {t(child.label)}
+            </MenuItem>
+          ))}
+        </Menu>
+      ) : null}
+      {!compact && item.children ? (
         <Collapse id={childrenId} in={open} unmountOnExit>
           <List component="div" disablePadding>
             {item.children.map((child) => (
@@ -219,9 +224,17 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
   )
 }
 
-function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'; onNavigate?: () => void }) {
-  const navigation = variant === 'admin' ? adminNavigation : employeeNavigation
+function SidebarContent({ variant, home, navigation, compact, onToggle, onNavigate, onFind }: {
+  variant: 'admin' | 'employee'
+  home: string
+  navigation: NavSection[]
+  compact?: boolean
+  onToggle?: () => void
+  onNavigate?: () => void
+  onFind: () => void
+}) {
   const { t } = useI18n()
+  const toggleLabel = t(compact ? 'Expand sidebar' : 'Collapse sidebar')
   return (
     <Box
       sx={{
@@ -235,18 +248,26 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
       <Box sx={{ position: 'relative', flexShrink: 0 }}>
         <Box
           component={Link}
-          to="/"
-          sx={{
-            display: 'block',
-            minHeight: 48,
-            color: 'inherit',
-            textDecoration: 'none',
-          }}
+          to={home}
+          sx={{ display: 'block', minHeight: 48, color: 'inherit', textDecoration: 'none' }}
           aria-label={t('Anex home')}
           onClick={onNavigate}
         >
-          <Brand variant={variant} reserveCloseSpace={Boolean(onNavigate)} />
+          <Brand variant={variant} compact={compact} reserveCloseSpace={Boolean(onNavigate)} />
         </Box>
+        {onToggle ? (
+          <Tooltip title={toggleLabel} placement="right">
+            <IconButton
+              size="small"
+              aria-label={toggleLabel}
+              aria-expanded={!compact}
+              onClick={onToggle}
+              sx={compact ? { display: 'flex', mx: 'auto', mb: 1 } : { position: 'absolute', right: 12, top: 20 }}
+            >
+              {compact ? <MenuOpenIcon fontSize="small" /> : <MenuIcon fontSize="small" />}
+            </IconButton>
+          </Tooltip>
+        ) : null}
         {onNavigate ? (
           <IconButton
             aria-label={t('Close navigation')}
@@ -258,44 +279,45 @@ function SidebarContent({ variant, onNavigate }: { variant: 'admin' | 'employee'
           </IconButton>
         ) : null}
       </Box>
+      <PageFinderButton compact={compact} onClick={onFind} />
       <Divider sx={{ borderColor: 'divider' }} />
       <List
         component="nav"
         aria-label={t(variant === 'admin' ? 'Administration navigation' : 'Employee workspace navigation')}
-        sx={{ py: 1.5, flexGrow: 1, overflowY: 'auto' }}
+        sx={{ py: 1.5, flexGrow: 1, minHeight: 0, overflowY: 'auto' }}
       >
         {navigation.map((section) => (
           <Box key={section.label}>
-            <ListSubheader
-              disableSticky
-              sx={{
-                bgcolor: 'transparent',
-                color: tokens.color.inkSubtle,
-                lineHeight: 2.2,
-                px: 2.5,
-                pt: 1.5,
-                fontFamily: tokens.font.mono,
-                fontSize: 10.5,
-                fontWeight: 500,
-                letterSpacing: '0.02em',
-                textTransform: 'none',
-              }}
-            >
-              {t(section.label)}
-            </ListSubheader>
+            {compact ? <Divider sx={{ mx: 2, my: 1 }} /> : (
+              <ListSubheader
+                disableSticky
+                sx={{
+                  bgcolor: 'transparent',
+                  color: tokens.color.inkSubtle,
+                  lineHeight: 2.2,
+                  px: 2.5,
+                  pt: 1.5,
+                  fontFamily: tokens.font.mono,
+                  fontSize: 11.5,
+                  fontWeight: 500,
+                }}
+              >
+                {t(section.label)}
+              </ListSubheader>
+            )}
             {section.items.map((item) => (
-              <NavigationItem key={item.path} item={item} onNavigate={onNavigate} />
+              <NavigationItem key={item.path} item={item} compact={compact} onNavigate={onNavigate} />
             ))}
           </Box>
         ))}
       </List>
       <Box
         sx={{
+          display: compact ? 'none' : 'flex',
           px: 2.5,
           py: 2,
           borderTop: 1,
           borderColor: 'divider',
-          display: 'flex',
           alignItems: 'center',
           gap: 1,
         }}
@@ -326,11 +348,35 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
   const closeMobileNavigation = () => setMobileNavigation({ open: false, pathname: location.pathname })
   const [anchor, setAnchor] = useState<HTMLElement | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
+  const [compact, setCompact] = useState(false)
+  const [finderOpen, setFinderOpen] = useState(false)
+  const finderTrigger = useRef<HTMLElement | null>(null)
+  function openFinder(trigger?: HTMLElement) {
+    finderTrigger.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setFinderOpen(true)
+  }
   const fullBleed = location.pathname === '/admin/routing' || location.pathname.startsWith('/admin/routing/')
-  const navigation = variant === 'admin' ? adminNavigation : employeeNavigation
+  const navigation = useMemo(() => visibleNavigation(variant === 'admin' ? adminNavigation : employeeNavigation, user), [variant, user])
   const current = findNavigationItem(navigation, location.pathname)
-  const root = variant === 'admin' ? '/admin' : '/employee'
   const home = defaultRouteForUser(user)
+  const otherArea = variant === 'admin' ? '/employee' : '/admin'
+  const devicesPath = `/${variant}/devices`
+  const canOpenDevices = findNavigationItem(navigation, devicesPath)
+  const quickPath = variant === 'admin' ? '/admin/alerts' : '/employee/usage'
+  const quickPage = findNavigationItem(navigation, quickPath)
+  const quickLabel = variant === 'admin' ? 'Notifications' : 'Usage records'
+
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      if (event.key.toLowerCase() !== 'k' || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return
+      if (event.defaultPrevented || event.repeat || document.querySelector('[aria-modal="true"], [role="menu"]')) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"], [role="combobox"]')) return
+      event.preventDefault()
+      openFinder()
+    }
+    window.addEventListener('keydown', handleShortcut)
+    return () => window.removeEventListener('keydown', handleShortcut)
+  }, [])
 
   useEffect(() => {
     document.title = `${t(current?.label ?? (variant === 'admin' ? 'Administration' : 'My workspace'))} · Anex`
@@ -375,7 +421,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
         component="aside"
         sx={{
           display: { xs: 'none', md: 'block' },
-          width: drawerWidth,
+          width: compact ? 72 : drawerWidth,
           flexShrink: 0,
           position: 'fixed',
           top: 0,
@@ -386,8 +432,27 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           bgcolor: 'background.default',
         }}
       >
-        <SidebarContent variant={variant} />
+        <SidebarContent
+          variant={variant}
+          home={home}
+          navigation={navigation}
+          compact={compact}
+          onToggle={() => setCompact((value) => !value)}
+          onFind={openFinder}
+        />
       </Box>
+      <PageFinderDialog
+        navigation={navigation}
+        open={finderOpen}
+        onClose={(restoreFocus = true) => {
+          if (!restoreFocus) finderTrigger.current = null
+          setFinderOpen(false)
+        }}
+        onExited={() => {
+          finderTrigger.current?.focus({ preventScroll: true })
+          finderTrigger.current = null
+        }}
+      />
       <Drawer
         open={mobileOpen}
         onClose={closeMobileNavigation}
@@ -398,12 +463,12 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
           '& .MuiDrawer-paper': { width: drawerWidth, border: 0, bgcolor: 'background.default' },
         }}
       >
-        <SidebarContent variant={variant} onNavigate={closeMobileNavigation} />
+        <SidebarContent variant={variant} home={home} navigation={navigation} onNavigate={closeMobileNavigation} onFind={openFinder} />
       </Drawer>
       <Box
         sx={{
-          width: { md: `calc(100% - ${drawerWidth}px)` },
-          ml: { md: `${drawerWidth}px` },
+          width: { md: `calc(100% - ${compact ? 72 : drawerWidth}px)` },
+          ml: { md: `${compact ? 72 : drawerWidth}px` },
           minWidth: 0,
           display: 'flex',
           flexDirection: 'column',
@@ -448,7 +513,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, flexShrink: 1 }}>
               <Typography
                 component={Link}
-                to={root}
+                to={home}
                 variant="caption"
                 sx={{
                   color: 'text.secondary',
@@ -467,11 +532,14 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                 sx={{ color: 'text.disabled', fontSize: 14, display: { xs: 'none', sm: 'block' } }}
                 aria-hidden="true"
               />
-              <Typography noWrap sx={{ fontSize: 13, fontWeight: 500, minWidth: 0 }}>
+              <Typography noWrap sx={{ fontSize: 13, fontWeight: 500, minWidth: 0, lineHeight: 1.35 }}>
                 {t(current?.label ?? 'Overview')}
               </Typography>
             </Stack>
             <Box sx={{ flexGrow: 1 }} />
+            <Box sx={{ display: { xs: 'inline-flex', md: 'none' } }}>
+              <PageFinderButton iconOnly onClick={openFinder} />
+            </Box>
             <Tooltip
               title={
                 simulated
@@ -483,14 +551,14 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             >
               <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mr: { xs: 0, sm: 1 } }}>
                 <Box
+                  role="img"
+                  aria-label={t(simulated ? 'Demo realtime stream' : connected ? 'Live updates connected' : 'Live updates reconnecting')}
                   sx={{
                     width: 7,
                     height: 7,
                     borderRadius: '50%',
                     bgcolor: simulated || connected ? 'success.main' : 'warning.main',
-                    animation: simulated || connected ? 'anex-breathe 2.4s ease-in-out infinite' : 'none',
                   }}
-                  aria-hidden="true"
                 />
                 <Typography variant="caption" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' } }}>
                   {simulated ? t('Demo stream') : connected ? t('Live') : t('Reconnecting')}
@@ -512,19 +580,22 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             >
               {locale === 'en' ? '中文' : 'EN'}
             </AppButton>
-            <Tooltip title={t('Notifications')}>
-              <IconButton
-                component={Link}
-                to={variant === 'admin' ? '/admin/alerts' : '/employee/usage'}
-                aria-label={t('Notifications')}
-                sx={{
-                  width: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
-                  height: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
-                }}
-              >
-                <NotificationsNoneOutlinedIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
+            {quickPage ? (
+              <Tooltip title={t(quickLabel)}>
+                <IconButton
+                  component={Link}
+                  to={quickPath}
+                  aria-label={t(quickLabel)}
+                  sx={{
+                    display: variant === 'admin' ? { xs: 'none', sm: 'inline-flex' } : 'inline-flex',
+                    width: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
+                    height: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
+                  }}
+                >
+                  <NotificationsNoneOutlinedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            ) : null}
             <AppButton
               color="inherit"
               variant="text"
@@ -589,11 +660,16 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             </Box>
           </MenuItem>
           <Divider sx={{ borderColor: 'divider', my: 0.5 }} />
-          <MenuItem component={Link} to={home} onClick={() => setAnchor(null)}>
-            {t('Go to {area}', {
-              area: t(home === '/admin' ? 'administration' : 'my workspace'),
-            })}
-          </MenuItem>
+          {canOpenDevices ? (
+            <MenuItem component={Link} to={devicesPath} onClick={() => setAnchor(null)}>
+              {t(variant === 'admin' ? 'Login & devices' : 'Login devices')}
+            </MenuItem>
+          ) : null}
+          {canAccessRoute(user, otherArea) ? (
+            <MenuItem component={Link} to={otherArea} onClick={() => setAnchor(null)}>
+              {t(otherArea === '/admin' ? 'Go to administration' : 'Go to my workspace')}
+            </MenuItem>
+          ) : null}
           <MenuItem
             disabled={loggingOut}
             onClick={() => {

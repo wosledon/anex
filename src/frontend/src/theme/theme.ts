@@ -11,6 +11,7 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to keep interactive targets touch-sized on narrow screens (2026-12-29).
 // Modified to extend touch sizing to form fields and labeled controls (2026-12-29).
+// Modified to remove the unused continuous realtime pulse (2026-12-31).
 
 import { createTheme } from '@mui/material/styles'
 import { tokens } from './tokens'
@@ -136,10 +137,6 @@ const theme = createTheme({
           '12%': { opacity: 1 },
           '82%': { opacity: 1 },
           '100%': { opacity: 0, transform: 'translateY(260%)' },
-        },
-        '@keyframes anex-breathe': {
-          '0%, 100%': { opacity: 0.45 },
-          '50%': { opacity: 1 },
         },
         '@media (prefers-reduced-motion: reduce)': {
           '*, *::before, *::after': {

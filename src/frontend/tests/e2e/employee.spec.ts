@@ -19,6 +19,7 @@
 // Modified to cover keyboard navigation between usage details and the originating cell (2026-12-31).
 // Modified to cover personal route selection, supplier dependencies, and model handoff (2026-12-31).
 // Modified to verify native supplier configuration, dependency impact and health feedback (2026-12-31).
+// Modified to verify mobile page search and preservation of personal route context (2026-12-31).
 
 import { test, expect } from '@playwright/test'
 import { loginAs } from './fixtures'
@@ -43,6 +44,27 @@ test('employee overview remains usable on a narrow screen', async ({ page }) => 
   await expect(page.getByRole('navigation', { name: 'Employee workspace navigation' })).toBeVisible()
   await page.getByRole('button', { name: 'Close navigation' }).click()
   await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('mobile page search is permission-scoped and returns to the current personal route', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await loginAs(page, 'employee')
+  await page.goto('/employee/routing?route=pr-2')
+  const search = page.getByRole('button', { name: 'Find page' })
+  await search.click()
+  const finder = page.getByRole('dialog', { name: 'Find page' })
+  await finder.getByRole('combobox').fill('audit')
+  await expect(finder.getByRole('option')).toHaveCount(0)
+  await finder.getByRole('combobox').fill('模型中心')
+  await expect(finder.getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/employee\/models$/)
+  await page.getByRole('link', { name: 'Manage personal routes' }).click()
+  await expect(page).toHaveURL(/\/employee\/routing\?route=pr-2$/)
+  await search.click()
+  await page.keyboard.press('Escape')
+  await expect(search).toBeFocused()
 })
 
 test('employee route navigation resets scroll and keyboard focus', async ({ page }) => {
