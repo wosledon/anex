@@ -271,7 +271,7 @@ describe('live API adapters', () => {
       },
       request,
     )
-    expect(result.items[0]).toMatchObject({ name: 'aurora', successRate: 100, capabilities: ['text', 'tools'] })
+    expect(result.items[0]).toMatchObject({ name: 'aurora', protocol: 'openai-responses', successRate: 100, capabilities: ['text', 'tools'] })
     expect(result.items[0]).not.toHaveProperty('supplierName')
   })
 

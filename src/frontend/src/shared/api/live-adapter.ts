@@ -385,13 +385,22 @@ function mapModel(value: ModelWire, detail?: ModelDetailWire | null): ModelView 
   }
 }
 
-function mapEmployeeModel(value: ModelWire): EmployeeModelView {
+function mapEmployeeModel(value: Schema['EmployeeModelSummary']): EmployeeModelView {
   references.models.set(value.id, value.logicalName)
-  if (value.upstreamModelId) references.modelCodes.set(value.id, value.upstreamModelId)
+  const name = value.displayName?.trim() || value.logicalName
+  const nativeProtocols = {
+    openAiChatCompletions: 'openai',
+    openAiResponses: 'openai-responses',
+    anthropicMessages: 'anthropic',
+    embeddings: 'embeddings',
+    rerank: 'rerank',
+  } as const
+  const protocol = value.protocol ? nativeProtocols[value.protocol] : undefined
   return {
     id: value.id,
-    name: value.logicalName,
+    name,
     code: value.logicalName,
+    protocol,
     capabilities: capabilities(value.capabilities),
     contextLength: numeric(value.capabilities.contextWindow),
     health: 'healthy',
@@ -403,9 +412,9 @@ function mapEmployeeModel(value: ModelWire): EmployeeModelView {
         : value.status.toLowerCase() === 'maintenance'
           ? 'maintenance'
           : 'disabled',
-    description: l('Authorized {protocol} model with {context} token context.')
-      .replace('{protocol}', value.protocol)
-      .replace('{context}', numeric(value.capabilities.contextWindow).toLocaleString()),
+    description: value.description && value.description !== name && value.description !== value.logicalName
+      ? value.description
+      : '',
   }
 }
 
@@ -1313,7 +1322,7 @@ async function adaptEmployeeOverview(payload: unknown, request: RawRequest): Pro
   const user = record(root.user)
   const workspace = record(root.workspace) as unknown as WorkspaceWire
   const [modelsPage, devicesPage, budgetPage, callsPage] = await Promise.all([
-    request<Page<ModelWire>>('/api/v1/me/models'),
+    request<Page<Schema['EmployeeModelSummary']>>('/api/v1/me/models'),
     request<Page<DeviceWire>>('/api/v1/me/devices'),
     request<Page<BudgetWire>>('/api/v1/me/budgets'),
     request<Page<CallWire>>('/api/v1/me/usage'),
@@ -1342,7 +1351,7 @@ async function adaptEmployeeOverview(payload: unknown, request: RawRequest): Pro
       tokensToday: quotaItems.reduce((sum, item) => sum + numeric(item.used), 0),
       costToday: Number(calls.reduce((sum, call) => sum + money(call.cost), 0).toFixed(2)),
       budgetRemaining: budget ? 100 - numeric(budget.usagePercent) : 0,
-      availableModels: numeric(root.availableModelCount, items<ModelWire>(modelsPage).length),
+      availableModels: numeric(root.availableModelCount, items(modelsPage).length),
     },
     recent: calls
       .slice(0, 5)
@@ -1815,7 +1824,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
                   ? '/v1/rerank'
                   : '/v1/chat/completions',
         })),
-        models: items<ModelWire>(root.models).map(mapEmployeeModel),
+        models: items<Schema['EmployeeModelSummary']>(root.models).map(mapEmployeeModel),
         workload: {
           name: workload?.name ?? l('No workload assigned'),
           owner: workload?.ownerEmployeeId ?? '—',
@@ -1875,7 +1884,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
           : { name: l('No workspace reported'), projectCode: '—', lastSeen: '', status: 'missing', reportedPath: false }
       break
     case '/api/v1/me/models':
-      adapted = { items: items<ModelWire>(payload).map(mapEmployeeModel), total: numeric(record(payload).totalCount) }
+      adapted = { items: items<Schema['EmployeeModelSummary']>(payload).map(mapEmployeeModel), total: numeric(record(payload).totalCount) }
       break
     case '/api/v1/me/routes':
       adapted = await adaptPersonalRoutes(payload, request)

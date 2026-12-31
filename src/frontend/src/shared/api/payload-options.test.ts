@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to check stable catalog IDs across personal route updates (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import {
@@ -56,7 +57,7 @@ const quota: QuotaFormValues = {
 
 const route: PersonalRouteFormValues = {
   name: 'Route',
-  modelCode: 'model-1',
+  modelId: 'catalog-1',
   strategy: 'priority',
   primarySupplierId: 'supplier-1',
   primaryModel: 'upstream-1',
@@ -135,11 +136,12 @@ describe('payload option mapping', () => {
     ['lowest-cost', 'lowestCost'],
     ['lowest-latency', 'lowestLatency'],
   ] as const)('maps personal route strategy %s', (strategy, expected) => {
-    expect(personalRouteRequest({ ...route, strategy }, 'model-1').strategy).toBe(expected)
+    expect(personalRouteRequest({ ...route, strategy }).strategy).toBe(expected)
   })
 
-  it('maps personal route updates without adding a model ID', () => {
-    const request = personalRouteRequest({ ...route, enabled: false }, 'model-1', true)
+  it('sends the selected catalog ID on creation and preserves the binding on update', () => {
+    expect(personalRouteRequest(route)).toMatchObject({ modelId: 'catalog-1', modelName: 'Route', primaryModelId: 'upstream-1' })
+    const request = personalRouteRequest({ ...route, enabled: false }, true)
     expect(request).not.toHaveProperty('modelId')
     expect(request.status).toBe('inactive')
   })

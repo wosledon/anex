@@ -8,13 +8,14 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to verify the selected catalog ID for personal routes (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { personalRouteSchema, personalSupplierSchema, quotaSchema, alertRuleSchema, supplierModelSchema } from './schemas'
 
 const route = {
   name: 'Coding',
-  modelCode: 'atlas-code-70b',
+  modelId: 'em-3',
   strategy: 'priority',
   primarySupplierId: 'default',
   primaryModel: 'atlas-code-70b',

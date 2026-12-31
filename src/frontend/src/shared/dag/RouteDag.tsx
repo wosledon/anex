@@ -12,6 +12,7 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified for the full-canvas routing DAG (2026-12-23).
 // Modified for the mind-map routing hierarchy (2026-12-23).
+// Modified to keep scrollable route topology controls clear of the graph (2026-12-31).
 
 import {
   useEffect,
@@ -162,7 +163,7 @@ export function RouteDag({
       component="svg"
       viewBox={`0 0 ${layout.width} ${layout.height}`}
       role="group"
-      aria-label={ariaLabel}
+      aria-label={t(ariaLabel)}
       sx={sx}
     >
       <defs>
@@ -317,7 +318,7 @@ export function RouteDag({
                     lineHeight: 1.25,
                   }}
                 >
-                  {t(String(displaySubtitle))}
+                  {variant === 'employee' ? displaySubtitle : t(String(displaySubtitle))}
                 </Typography>
               ) : null}
             </Box>
@@ -332,16 +333,13 @@ export function RouteDag({
       direction="row"
       spacing={0.5}
       sx={{
-        position: 'absolute',
-        ...(fill
-          ? {
-              left: { xs: 12, md: 20, lg: 20 },
-              top: { xs: 12, md: 200, lg: 128 },
-              right: 'auto',
-              bottom: 'auto',
-              boxShadow: tokens.shadow.menu,
-            }
-          : { right: 12, bottom: 12 }),
+        flexShrink: 0,
+        ...(fill ? {
+          position: 'absolute',
+          left: { xs: 12, md: 20, lg: 20 },
+          top: { xs: 12, md: 200, lg: 128 },
+          boxShadow: tokens.shadow.menu,
+        } : {}),
         zIndex: 2,
         bgcolor: 'background.paper',
         border: 1,
@@ -471,41 +469,42 @@ export function RouteDag({
         overflow: 'hidden',
       }}
     >
+      {overlay}
       <Box
-        sx={{ position: 'absolute', inset: 0, overflow: 'auto', bgcolor: 'background.default', pt: overlay ? 20 : 0 }}
+        role="region"
+        aria-label={t(ariaLabel)}
+        tabIndex={0}
+        sx={{
+          overflow: 'auto',
+          maxWidth: '100%',
+          bgcolor: 'background.default',
+          '&:focus-visible': { outline: `2px solid ${tokens.color.accent}`, outlineOffset: -2 },
+        }}
       >
         {renderGraph({
           display: 'block',
           width: `${effectiveZoom * 100}%`,
-          minWidth: effectiveZoom * 760,
+          minWidth: effectiveZoom * layout.width,
           height: 'auto',
-          minHeight: layout.height,
+          mx: 'auto',
         })}
       </Box>
-      {zoomControls}
-      {overlay ? (
-        <Box
-          sx={{
-            position: 'absolute',
-            left: 12,
-            top: 12,
-            maxWidth: { xs: 'calc(100% - 24px)', md: 'calc(100% - 180px)' },
-          }}
-        >
-          {overlay}
-        </Box>
-      ) : null}
-      {!hideLegend ? (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ position: 'absolute', left: 14, bottom: 12, bgcolor: 'background.paper', px: 1, borderRadius: 0.5 }}
-        >
-          {variant === 'admin'
-            ? t('Solid edges show weighted decisions. Dashed edges show failover order.')
-            : t('Personal model → strategy → supplier. Organization conditions are not used.')}
-        </Typography>
-      ) : null}
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        alignItems={{ sm: 'center' }}
+        justifyContent="space-between"
+        spacing={1.5}
+        sx={{ p: 1.5, borderTop: 1, borderColor: 'divider' }}
+      >
+        {!hideLegend ? (
+          <Typography variant="caption" color="text.secondary">
+            {variant === 'admin'
+              ? t('Solid edges show weighted decisions. Dashed edges show failover order.')
+              : t('Personal model → strategy → supplier. Organization conditions are not used.')}
+          </Typography>
+        ) : null}
+        {zoomControls}
+      </Stack>
     </Box>
   )
 }

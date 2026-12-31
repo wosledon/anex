@@ -55,6 +55,7 @@ export type EmployeeModelView = {
   id: string
   name: string
   code: string
+  protocol?: Protocol | 'embeddings' | 'rerank'
   capabilities: string[]
   contextLength: number
   health: Health

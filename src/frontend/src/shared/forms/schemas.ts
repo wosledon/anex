@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to configure personal supplier model pricing including cached input prices (2026-12-25).
+// Modified to distinguish catalog model IDs from personal offer names (2026-12-31).
 
 import { z } from 'zod'
 
@@ -55,7 +56,7 @@ export const personalSupplierSchema = supplierSchema.extend({
 export const personalRouteSchema = z
   .object({
     name: z.string().trim().min(2, 'Enter a route name.').max(80),
-    modelCode: z.string().min(1, 'Choose a model.'),
+    modelId: z.string().min(1, 'Choose a model.'),
     strategy: z.enum(['priority', 'lowest-cost', 'lowest-latency']),
     primarySupplierId: z.string().min(1, 'Choose a primary supplier.'),
     primaryModel: z.string().min(1, 'Choose the primary upstream model.'),

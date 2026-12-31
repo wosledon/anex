@@ -11,6 +11,7 @@
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to verify pending confirmations cannot be dismissed accidentally (2026-12-29).
 // Modified to cover detail label spacing and filter reset state (2026-12-30).
+// Modified to check stable accessible names for populated selects (2026-12-31).
 
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -56,7 +57,7 @@ describe('base UI controls', () => {
       />,
     )
     expect(screen.getByLabelText('Protocol')).toBeInTheDocument()
-    expect(screen.getByRole('combobox')).toHaveTextContent('OpenAI compatible')
+    expect(screen.getByRole('combobox', { name: 'Protocol' })).toHaveTextContent('OpenAI compatible')
   })
 
   it('reports switch changes as booleans', () => {

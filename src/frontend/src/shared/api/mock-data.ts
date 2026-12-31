@@ -218,6 +218,7 @@ const employeeModels: EmployeeModelView[] = [
     id: 'em-1',
     name: 'Aurora 4.1',
     code: 'aurora-4.1',
+    protocol: 'openai-responses',
     capabilities: ['text', 'vision', 'tools', 'structured-output'],
     contextLength: 200000,
     health: 'healthy',
@@ -230,6 +231,7 @@ const employeeModels: EmployeeModelView[] = [
     id: 'em-2',
     name: 'Aurora 4.1 Mini',
     code: 'aurora-4.1-mini',
+    protocol: 'openai-responses',
     capabilities: ['text', 'tools', 'structured-output'],
     contextLength: 128000,
     health: 'healthy',
@@ -242,6 +244,7 @@ const employeeModels: EmployeeModelView[] = [
     id: 'em-3',
     name: 'Atlas Code 70B',
     code: 'atlas-code-70b',
+    protocol: 'openai-responses',
     capabilities: ['text', 'tools'],
     contextLength: 64000,
     health: 'healthy',
@@ -254,6 +257,7 @@ const employeeModels: EmployeeModelView[] = [
     id: 'em-4',
     name: 'Meridian Reason',
     code: 'meridian-reason',
+    protocol: 'openai-responses',
     capabilities: ['text', 'vision', 'tools'],
     contextLength: 200000,
     health: 'degraded',
@@ -266,6 +270,7 @@ const employeeModels: EmployeeModelView[] = [
     id: 'em-5',
     name: 'Private Embed v3',
     code: 'private-embed-v3',
+    protocol: 'embeddings',
     capabilities: ['embedding'],
     contextLength: 32000,
     health: 'healthy',
@@ -579,7 +584,7 @@ const personalSuppliers: PersonalSupplierView[] = [
     id: 'ps-1',
     name: 'My private pool',
     kind: 'personal',
-    protocol: 'openai',
+    protocol: 'openai-responses',
     endpoint: 'https://llm.home.internal/v1',
     credentialStatus: 'configured',
     health: 'healthy',
@@ -1488,9 +1493,59 @@ const modelsDevModels: Array<MockModelsDevModel & { supplierId: string }> = [
   },
 ]
 
+const mockRouteStrategy = (value?: string | null) => {
+  const normalized = String(value ?? '').toLowerCase().replaceAll(/[^a-z]/g, '')
+  if (normalized === 'lowestcost') return 'lowest-cost'
+  if (normalized === 'lowestlatency') return 'lowest-latency'
+  if (normalized === 'weighted') return 'weighted'
+  if (normalized === 'affinity') return 'affinity'
+  return 'priority'
+}
+
 export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
   const url = new URL(path, 'https://anex.internal')
   const method = (init.method ?? 'GET').toUpperCase()
+  const routeMatch = /^\/api\/v1\/me\/routes(?:\/([^/]+))?$/.exec(url.pathname)
+  if (routeMatch && method !== 'GET') {
+    const routeId = routeMatch[1]
+    const index = personalRoutes.findIndex((route) => route.id === routeId)
+    const current = personalRoutes[index]
+    if (routeId && !current) throw new Error('This personal route no longer exists.')
+    if (method === 'DELETE' && current) {
+      personalRoutes.splice(index, 1)
+      return { id: current.id, deleted: true } as T
+    }
+    if (method === 'POST' || method === 'PUT') {
+      const request = JSON.parse(String(init.body ?? '{}')) as components['schemas']['CreatePersonalRouteRequest']
+      const model = employeeModels.find((item) => item.id === (current?.modelId ?? request.modelId) && item.status === 'active')
+      const primary = personalSuppliers.find((item) => item.id === request.primarySupplierId)
+      const backup = personalSuppliers.find((item) => item.id === request.backupSupplierId)
+      if (!model || !primary || primary.status !== 'active' || !primary.dataPolicyAccepted || primary.protocol !== model.protocol || !primary.models.includes(request.primaryModelId)) {
+        throw new Error('Choose an available model and primary supplier.')
+      }
+      if (request.backupSupplierId && (!backup || backup.status !== 'active' || !backup.dataPolicyAccepted || backup.protocol !== model.protocol || !backup.models.includes(request.backupModelId ?? ''))) {
+        throw new Error('Choose an available backup supplier and model.')
+      }
+      const route: PersonalRouteView = {
+        id: current?.id ?? crypto.randomUUID(),
+        name: request.modelName.trim(),
+        modelId: model.id,
+        model: model.name,
+        modelCode: model.code,
+        strategy: mockRouteStrategy(request.strategy) as PersonalRouteView['strategy'],
+        primarySupplierId: primary.id,
+        primarySupplier: primary.name,
+        primaryModel: request.primaryModelId,
+        backupSupplierId: backup?.id,
+        backupSupplier: backup?.name ?? '',
+        backupModel: request.backupModelId ?? '',
+        status: request.status === 'active' ? 'active' : 'stopped',
+      }
+      if (current) personalRoutes.splice(index, 1, route)
+      else personalRoutes.push(route)
+      return route as T
+    }
+  }
   if (url.pathname === '/api/v1/admin/identity-providers' && method === 'GET') {
     return { items: identityProviders, total: identityProviders.length } as T
   }
@@ -1725,14 +1780,6 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     models.push(model)
     if (supplier) supplier.models += 1
     return model as T
-  }
-  const mockRouteStrategy = (value?: string | null) => {
-    const normalized = String(value ?? '').toLowerCase().replaceAll(/[^a-z]/g, '')
-    if (normalized === 'lowestcost') return 'lowest-cost'
-    if (normalized === 'lowestlatency') return 'lowest-latency'
-    if (normalized === 'weighted') return 'weighted'
-    if (normalized === 'affinity') return 'affinity'
-    return 'priority'
   }
   if (path.startsWith('/api/v1/admin/routing/simulate')) {
     const body = JSON.parse(String(init.body ?? '{}')) as { modelId?: string | null }
@@ -2546,7 +2593,7 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
       payload = { items: employeeModels, total: employeeModels.length }
       break
     case '/api/v1/me/routes':
-      payload = { items: personalRoutes, total: personalRoutes.length }
+      payload = { items: [...personalRoutes], total: personalRoutes.length }
       break
     case '/api/v1/me/suppliers':
       payload = { items: personalSuppliers }

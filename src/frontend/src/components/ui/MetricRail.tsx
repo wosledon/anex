@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to keep currency metrics legible on narrow screens (2026-12-29).
+// Modified to allow compact placement of related metrics (2026-12-31).
 
 import { type ReactNode } from 'react'
 import Box from '@mui/material/Box'
@@ -28,10 +29,12 @@ export function MetricRail({
   metrics,
   dense = false,
   variant = 'outlined',
+  sx,
 }: {
   metrics: Metric[]
   dense?: boolean
   variant?: 'outlined' | 'plain'
+  sx?: object
 }) {
   const { t } = useI18n()
   const columns =
@@ -48,6 +51,7 @@ export function MetricRail({
         columnGap: { xs: 2, md: 3 },
         rowGap: dense ? 1.5 : 2,
         m: 0,
+        ...sx,
       }}
     >
       {metrics.map((metric) => {

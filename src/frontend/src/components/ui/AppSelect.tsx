@@ -9,8 +9,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to provide touch-sized select options on narrow screens (2026-12-29).
+// Modified to keep selected values separate from accessible field names (2026-12-31).
 
-import { forwardRef, type ReactNode } from 'react'
+import { forwardRef, useId, type ReactNode } from 'react'
 import TextField, { type TextFieldProps } from '@mui/material/TextField'
 import MenuItem from '@mui/material/MenuItem'
 import { useI18n } from '../../shared/i18n'
@@ -32,15 +33,23 @@ export const AppSelect = forwardRef<HTMLDivElement, AppSelectProps>(function App
   ref,
 ) {
   const { t } = useI18n()
+  const generatedId = useId()
+  const id = props.id ?? generatedId
+  const labelId = SelectProps?.labelId ?? (props.label ? `${id}-label` : undefined)
   const menuListSx = SelectProps?.MenuProps?.MenuListProps?.sx
   const menuListStyles = Array.isArray(menuListSx) ? menuListSx : [menuListSx]
   return (
     <TextField
       {...props}
+      id={id}
       ref={ref}
       select
       SelectProps={{
         ...SelectProps,
+        labelId,
+        SelectDisplayProps: labelId
+          ? { ...SelectProps?.SelectDisplayProps, 'aria-labelledby': labelId }
+          : SelectProps?.SelectDisplayProps,
         MenuProps: {
           ...SelectProps?.MenuProps,
           MenuListProps: {
