@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to expose multi-provider and optional local-password authentication operations (2026-12-24).
+// Modified to distinguish other-session revocation from signing out (2026-12-31).
 
 using Anex.Contracts.Auth;
 using Anex.Contracts.Common;
@@ -44,6 +45,7 @@ public interface IAuthenticationService
     Task<Result<TokenResponse>> ExchangeTokenAsync(TokenRequest request);
     Task<Result<RevokeResponse>> RevokeAsync(RevokeTokenRequest request);
     Task<Result<LogoutResponse>> LogoutAsync(LogoutRequest request);
+    Task<Result<LogoutResponse>> RevokeOtherSessionsAsync();
     Task<Result<UserInfoResponse>> GetUserInfoAsync();
     Task<Result<PagedResponse<DeviceSessionResponse>>> GetMyDevicesAsync(int page, int pageSize);
     Task<Result<PagedResponse<DeviceSessionResponse>>> GetDevicesAsync(int page, int pageSize);

@@ -10,6 +10,7 @@
 // limitations under the License.
 
 // Modified to centralize workspace destinations and safe return paths (2026-12-30).
+// Modified to distinguish read-only session access from device revocation (2026-12-31).
 
 export type Role =
   'platform-admin' | 'org-admin' | 'node-admin' | 'security-auditor' | 'employee' | 'developer' | 'read-only'
@@ -27,6 +28,7 @@ export type Permission =
   | 'users:manage'
   | 'permissions:manage'
   | 'devices:manage'
+  | 'devices:revoke'
   | 'assets:manage'
   | 'resources:manage'
   | 'costs:read'
@@ -72,6 +74,7 @@ const adminPermissions: Permission[] = [
   'users:manage',
   'permissions:manage',
   'devices:manage',
+  'devices:revoke',
   'assets:manage',
   'resources:manage',
   'costs:read',
@@ -129,6 +132,7 @@ export const rolePermissions: Record<Role, Permission[]> = {
     'organizations:manage',
     'users:manage',
     'devices:manage',
+    'devices:revoke',
     'costs:read',
     'quotas:manage',
     'alerts:manage',
@@ -138,6 +142,7 @@ export const rolePermissions: Record<Role, Permission[]> = {
     'admin:access',
     'overview:read',
     'calls:read',
+    'devices:manage',
     'security:read',
     'security:manage',
     'alerts:manage',
@@ -240,10 +245,10 @@ export function permissionsFromBackend(values: string[]): Permission[] {
   if (has('organization:manage')) permissions.add('organizations:manage')
   if (has('user:manage')) permissions.add('users:manage')
   if (has('permission:manage')) permissions.add('permissions:manage')
-  if (has('session:revoke')) permissions.add('devices:manage')
+  if (has('session:revoke')) permissions.add('devices:revoke')
   if (has('session:read')) {
     permissions.add('devices:manage-self')
-    if (has('call:read') || has('platform:admin')) permissions.add('devices:manage')
+    if (has('call:read') || has('platform:admin') || has('session:revoke')) permissions.add('devices:manage')
   }
   if (has('asset:manage')) permissions.add('assets:manage')
   if (has('resource:manage')) permissions.add('resources:manage')
@@ -279,7 +284,7 @@ export function permissionsFromBackend(values: string[]): Permission[] {
 }
 
 export const demoAdmin: SessionUser = {
-  id: 'emp-001',
+  id: 'u-1',
   name: 'Lin Wei',
   email: 'lin.wei@anex.example',
   organization: 'Platform Engineering',
@@ -290,7 +295,6 @@ export const demoAdmin: SessionUser = {
 
 export const demoEmployee: SessionUser = {
   ...demoAdmin,
-  id: 'emp-042',
   roles: ['employee'],
   permissions: permissionsForRoles(['employee']),
 }

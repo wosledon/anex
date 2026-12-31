@@ -11,10 +11,14 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to protect unsaved user edits and pending saves (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
+// Modified to preserve organization filters and route employee transfers through review (2026-12-31).
+// Modified to retain selected organizations while directory results refresh (2026-12-31).
+
 import { useI18n } from '../../shared/i18n'
 
-import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useId, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import Alert from '@mui/material/Alert'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Box from '@mui/material/Box'
@@ -41,7 +45,11 @@ import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { userCreateRequest, userStatusRequest, userUpdateRequest } from '../../shared/api/payloads'
 import { userSchema, type UserFormValues } from '../../shared/forms/schemas'
 import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
-import type { OrganizationView, QueryPage, RoleOptionView, UserView } from '../../shared/api/view-models'
+import { useOrganizationDirectory } from '../use-organizations'
+import { displayOrganizationCode } from '../../shared/organization-tree'
+import { useAuth } from '../../shared/auth'
+import { can } from '../../shared/permissions'
+import type { RoleOptionView, UserView } from '../../shared/api/view-models'
 import type { components } from '../../shared/api-schema'
 
 type Schema = components['schemas']
@@ -54,26 +62,31 @@ type UserDialog = { kind: 'create' } | { kind: 'edit'; user: UserView }
 export function UsersPage() {
   const { t } = useI18n()
   const { showSnackbar } = useSnackbar()
-  const [searchParams] = useSearchParams()
+  const { user: currentUser } = useAuth()
+  const canMove = can(currentUser, 'organizations:manage') && can(currentUser, 'users:manage')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const formId = useId()
+  const submitting = useRef(false)
 
   const [search, setSearch] = useState('')
-  const [organizationFilter, setOrganizationFilter] = useState<string | null>(null)
-  const organization = organizationFilter ?? searchParams.get('organization') ?? ''
+  const organization = searchParams.get('organization') ?? ''
+  const setOrganizationFilter = (value: string) => {
+    const next = new URLSearchParams(searchParams)
+    if (value) next.set('organization', value)
+    else next.delete('organization')
+    setSearchParams(next, { replace: true })
+  }
   const [role, setRole] = useState('')
   const [status, setStatus] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<UserDialog | null>(null)
+  const [disableDraft, setDisableDraft] = useState<UserFormValues | null>(null)
+  const [saveError, setSaveError] = useState<string>()
   const [statusTarget, setStatusTarget] = useState<UserView | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<UserView | null>(null)
 
-  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<UserView>>(
-    queryKeys.admin('users'),
-    '/api/v1/admin/users',
-  )
-  const organizationsQuery = useApiQuery<QueryPage<OrganizationView>>(
-    queryKeys.admin('organizations'),
-    '/api/v1/admin/organizations',
-  )
+  const { usersQuery, organizationsQuery, users, organizations, organizationNames } = useOrganizationDirectory()
+  const { data, isLoading, isError, refetch } = usersQuery
   const permissionsQuery = useApiQuery<PermissionResponse>(
     queryKeys.admin('permissions'),
     '/api/v1/admin/permissions',
@@ -82,22 +95,22 @@ export function UsersPage() {
   const createMutation = useApiMutation<Schema['CreateUserRequest'], UserView>({
     path: '/api/v1/admin/users',
     method: 'POST',
-    invalidate: [queryKeys.admin('users'), queryKeys.admin('organizations')],
+    invalidate: [queryKeys.adminResource('users'), queryKeys.adminResource('organizations')],
   })
   const updateMutation = useApiMutation<Schema['UpdateUserRequest'] & { id: string }, UserView>({
     path: ({ id }) => `/api/v1/admin/users/${id}`,
     method: 'PUT',
-    invalidate: [queryKeys.admin('users'), queryKeys.admin('organizations')],
+    invalidate: [queryKeys.adminResource('users'), queryKeys.adminResource('organizations')],
   })
   const statusMutation = useApiMutation<ReturnType<typeof userStatusRequest> & { id: string }, UserView>({
     path: ({ id }) => `/api/v1/admin/users/${id}/status`,
     method: 'POST',
-    invalidate: [queryKeys.admin('users')],
+    invalidate: [queryKeys.adminResource('users')],
   })
   const deleteMutation = useApiMutation<{ id: string }>({
     path: ({ id }) => `/api/v1/admin/users/${id}`,
     method: 'DELETE',
-    invalidate: [queryKeys.admin('users'), queryKeys.admin('organizations')],
+    invalidate: [queryKeys.adminResource('users'), queryKeys.adminResource('organizations')],
   })
 
   const userForm = useForm<UserFormValues>({
@@ -113,8 +126,7 @@ export function UsersPage() {
   const saving = createMutation.isPending || updateMutation.isPending
   const closeGuard = useDiscardChanges(userForm.formState.isDirty, () => setDialog(null))
 
-  const users = useMemo(() => data?.items ?? [], [data])
-  const organizations = useMemo(() => organizationsQuery.data?.items ?? [], [organizationsQuery.data])
+  const canEdit = permissionsQuery.isSuccess && organizationsQuery.isSuccess && Boolean(permissionsQuery.data?.roleOptions?.length)
   const roleOptions = useMemo(() => {
     if (permissionsQuery.data?.roleOptions?.length) return permissionsQuery.data.roleOptions
     return (permissionsQuery.data?.roles ?? []).map((name) => ({ id: name, name }))
@@ -136,20 +148,26 @@ export function UsersPage() {
   )
 
   const organizationOptions = useMemo(
-    () =>
-      organizations
-        .slice()
-        .sort((left, right) => left.name.localeCompare(right.name))
-        .map((item) => ({
-          value: item.id,
-          label: item.code ? `${item.name} · ${item.code}` : item.name,
-        })),
+    () => [...organizations]
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .map((item) => {
+        const code = displayOrganizationCode(item.code)
+        return { value: item.id, label: <>{item.name}{code ? ` · ${code}` : ''}</> }
+      }),
     [organizations],
   )
+  const editOrganization = dialog?.kind === 'edit' ? dialog.user : undefined
+  const editorOrganizations = editOrganization?.organizationId && !organizations.some((item) => item.id === editOrganization.organizationId)
+    ? [{ value: editOrganization.organizationId, label: editOrganization.organization }, ...organizationOptions]
+    : organizationOptions
   const filterOrganizationOptions = useMemo(() => {
-    if (organizationOptions.length > 0) return organizationOptions
-    return [...new Set(users.map((user) => user.organization))].map((name) => ({ value: name, label: name }))
-  }, [organizationOptions, users])
+    if (organizationOptions.length && (!organization || organizationNames.has(organization))) return organizationOptions
+    const fallback = new Map(users.filter((item) => item.organizationId && !organizationNames.has(item.organizationId))
+      .map((item) => [item.organizationId!, item.organization]))
+    if (organization && !organizationNames.has(organization)) fallback.set(organization, organization)
+    const missingOptions = Array.from(fallback, ([value, label]) => ({ value, label: <>{label}</> }))
+    return [...missingOptions, ...organizationOptions]
+  }, [organization, organizationNames, organizationOptions, users])
   const filterRoleOptions = useMemo(
     () =>
       [...new Set(users.flatMap((user) => (user.roles.length ? user.roles : [user.role])))].map((name) => ({
@@ -160,10 +178,10 @@ export function UsersPage() {
   )
 
   const openCreate = () => {
-    const defaultOrganization =
-      (organization && organizations.some((item) => item.id === organization) ? organization : undefined) ??
-      organizations[0]?.id ??
-      ''
+    if (!canEdit) return
+    setSaveError(undefined)
+    const defaultOrganization = organizations.find((item) => item.id === organization && item.status === 'active')?.id
+      ?? organizations.find((item) => item.status === 'active')?.id ?? ''
     const defaultRole = roleOptions.find((item) => item.name.toLowerCase() === 'employee')?.id
     userForm.reset({
       displayName: '',
@@ -176,6 +194,8 @@ export function UsersPage() {
   }
 
   const openEdit = (user: UserView) => {
+    if (!canEdit) return
+    setSaveError(undefined)
     const roleIds = user.roleIds.length
       ? user.roleIds
       : roleOptions.filter((item) => user.roles.includes(item.name)).map((item) => item.id)
@@ -190,8 +210,10 @@ export function UsersPage() {
     setDialog({ kind: 'edit', user })
   }
 
-  const submitUser = async (values: UserFormValues) => {
-    if (!dialog) return
+  const saveUser = async (values: UserFormValues) => {
+    if (!dialog || !canEdit || submitting.current) return
+    submitting.current = true
+    setSaveError(undefined)
     try {
       if (dialog.kind === 'edit') {
         await updateMutation.mutateAsync({ id: dialog.user.id, ...userUpdateRequest(values) })
@@ -201,21 +223,36 @@ export function UsersPage() {
         showSnackbar(t('User created.'))
       }
       setDialog(null)
+      setDisableDraft(null)
     } catch (error) {
-      showSnackbar(error instanceof Error ? error.message : t('The user could not be saved. Please try again.'), 'error')
+      setSaveError(error instanceof Error ? error.message : t('The user could not be saved. Please try again.'))
+    } finally {
+      submitting.current = false
     }
   }
 
+  const submitUser = (values: UserFormValues) => {
+    if (dialog?.kind === 'edit' && dialog.user.status === 'active' && !values.active) {
+      setDisableDraft(values)
+      return
+    }
+    return saveUser(values)
+  }
+
   const toggleStatus = async (user: UserView) => {
+    if (submitting.current) return
     if (user.status !== 'disabled') {
       setStatusTarget(user)
       return
     }
+    submitting.current = true
     try {
       await statusMutation.mutateAsync({ id: user.id, ...userStatusRequest(true) })
       showSnackbar(t('Account enabled.'))
     } catch (error) {
       showSnackbar(error instanceof Error ? error.message : t('The account could not be updated.'), 'error')
+    } finally {
+      submitting.current = false
     }
   }
 
@@ -273,19 +310,24 @@ export function UsersPage() {
     {
       field: 'actions',
       headerName: '',
-      width: 110,
+      width: canMove ? 162 : 110,
       sortable: false,
       filterable: false,
       renderCell: ({ row }) => (
-        <AppButton
-          size="small"
-          onClick={(event) => {
+        <Stack direction="row" spacing={0.5} alignItems="center">
+          <AppButton size="small" disabled={!canEdit} onClick={(event) => {
             event.stopPropagation()
             openEdit(row)
-          }}
-        >
-          {t('Edit')}
-        </AppButton>
+          }}>
+            {t('Edit')}
+          </AppButton>
+          {canMove && row.organizationId ? (
+            <AppButton size="small" component={Link} to={`/admin/migration?user=${encodeURIComponent(row.id)}`}
+              onClick={(event) => event.stopPropagation()}>
+              {t('Move')}
+            </AppButton>
+          ) : null}
+        </Stack>
       ),
     },
   ]
@@ -308,17 +350,32 @@ export function UsersPage() {
             >
               {t('Export users')}
             </AppButton>
-            <AppButton variant="contained" onClick={openCreate} disabled={organizationsQuery.isLoading || organizations.length === 0}>
+            <AppButton variant="contained" onClick={openCreate}
+              disabled={!canEdit || !organizations.some((item) => item.status === 'active')}>
               {t('Add user')}
             </AppButton>
           </>
         }
       />
+      {!canEdit ? <Alert severity="warning" action={
+        <AppButton color="inherit" size="small" onClick={() => {
+          if (!organizationsQuery.isSuccess) void organizationsQuery.refetch()
+          if (!permissionsQuery.isSuccess || !permissionsQuery.data?.roleOptions?.length) void permissionsQuery.refetch()
+        }}>{t('Retry')}</AppButton>
+      }>{t('Loading roles and organizations. Editing will be available when both are ready.')}</Alert> : null}
       <Panel title={t('Directory users')} bodySx={{ p: 2.5 }}>
         <FilterBar
           search={search}
           onSearchChange={setSearch}
           searchLabel={t('Name or email')}
+          onReset={() => {
+            setSearch('')
+            setRole('')
+            setStatus('')
+            const next = new URLSearchParams(searchParams)
+            next.delete('organization')
+            setSearchParams(next, { replace: true })
+          }}
           filters={[
             {
               name: 'organization',
@@ -361,7 +418,7 @@ export function UsersPage() {
             title={t('No users found')}
             detail={t('Try another name, organization or role.')}
             action={
-              <AppButton variant="outlined" onClick={openCreate} disabled={organizations.length === 0}>
+              <AppButton variant="outlined" onClick={openCreate} disabled={!canEdit || !organizations.some((item) => item.status === 'active')}>
                 {t('Add user')}
               </AppButton>
             }
@@ -378,7 +435,7 @@ export function UsersPage() {
         )}
       </Panel>
       <DetailDrawer
-        open={Boolean(selected)}
+        open={Boolean(selected) && !dialog && !statusTarget && !deleteTarget}
         onClose={() => setSelectedId(null)}
         title={selected?.name ?? t('User')}
         subtitle={selected?.email}
@@ -388,11 +445,17 @@ export function UsersPage() {
               <AppButton variant="outlined" onClick={() => setSelectedId(null)}>
                 {t('Close')}
               </AppButton>
-              <AppButton variant="contained" onClick={() => openEdit(selected)}>
+              {canMove && selected.organizationId ? (
+                <AppButton variant="outlined" component={Link} to={`/admin/migration?user=${encodeURIComponent(selected.id)}`}>
+                  {t('Move')}
+                </AppButton>
+              ) : null}
+              <AppButton variant="contained" onClick={() => openEdit(selected)} disabled={!canEdit}>
                 {t('Edit user')}
               </AppButton>
               <AppButton
                 variant="outlined"
+                key={selected.status}
                 color={selected.status === 'disabled' ? 'primary' : 'error'}
                 loading={statusMutation.isPending}
                 onClick={() => void toggleStatus(selected)}
@@ -445,13 +508,13 @@ export function UsersPage() {
         ) : null}
       </DetailDrawer>
       <AppDialog
-        open={dialog !== null && !closeGuard.discardOpen}
+        open={dialog !== null && !closeGuard.discardOpen && !disableDraft}
         onClose={closeGuard.requestClose}
         dismissDisabled={saving}
         title={dialog?.kind === 'edit' ? t('Edit user') : t('Create user')}
         description={
           dialog?.kind === 'edit'
-            ? t('Update profile, organization, roles and account status.')
+            ? t('Update profile, roles and account status.')
             : t('Add an employee account and assign its organization and roles.')
         }
         size="lg"
@@ -463,14 +526,17 @@ export function UsersPage() {
             <AppButton
               variant="contained"
               loading={saving}
-              onClick={userForm.handleSubmit(submitUser)}
+              disabled={!canEdit}
+              type="submit"
+              form={formId}
             >
               {dialog?.kind === 'edit' ? t('Save changes') : t('Create user')}
             </AppButton>
           </>
         }
       >
-        <Stack spacing={3}>
+        <Stack spacing={3} component="form" id={formId} onSubmit={(event) => void userForm.handleSubmit(submitUser)(event)}>
+          {saveError ? <Alert severity="error">{saveError}</Alert> : null}
           <Box
             sx={{
               display: 'grid',
@@ -525,12 +591,15 @@ export function UsersPage() {
                 <AppSelect
                   {...field}
                   label={t('Organization')}
-                  options={organizationOptions}
+                  options={editorOrganizations}
+                  disabled={saving || dialog?.kind === 'edit'}
                   error={fieldState.invalid}
                   helperText={
                     fieldState.error?.message
                       ? t(fieldState.error.message)
-                      : t('The user inherits access from this organization node.')
+                      : dialog?.kind === 'edit'
+                        ? t('Use Move to transfer this user after reviewing the impact.')
+                        : t('The user inherits access from this organization node.')
                   }
                 />
               )}
@@ -540,7 +609,7 @@ export function UsersPage() {
               control={userForm.control}
               render={({ field }) => (
                 <Stack spacing={0.5} sx={{ alignSelf: 'start' }}>
-                  <AppSwitch checked={field.value} onChange={field.onChange} label={t('Account enabled')} />
+                  <AppSwitch checked={field.value} onChange={field.onChange} disabled={saving} label={t('Account enabled')} />
                   <Typography variant="caption" color="text.secondary">
                     {t('Disabling the account stops sessions, personal routes and API keys immediately.')}
                   </Typography>
@@ -581,16 +650,22 @@ export function UsersPage() {
         onConfirm={closeGuard.discardChanges}
       />
       <ConfirmDialog
-        open={statusTarget !== null}
-        onClose={() => setStatusTarget(null)}
+        open={statusTarget !== null || disableDraft !== null}
+        onClose={() => {
+          setStatusTarget(null)
+          setDisableDraft(null)
+          setSaveError(undefined)
+        }}
         title={t('Disable account?')}
-        description={t(
-          'All sessions, personal routes, personal supplier credentials and API keys will be stopped immediately. This action is audited.',
-        )}
+        description={t('Disable {name}? All sessions, personal routes, personal supplier credentials and API keys will be stopped immediately.', {
+          name: statusTarget?.name ?? (dialog?.kind === 'edit' ? dialog.user.name : ''),
+        })}
         confirmLabel={t('Disable account')}
         tone="error"
-        loading={statusMutation.isPending}
+        error={disableDraft ? saveError : undefined}
+        loading={statusMutation.isPending || (Boolean(disableDraft) && saving)}
         onConfirm={async () => {
+          if (disableDraft) return saveUser(disableDraft)
           if (!statusTarget) return
           try {
             await statusMutation.mutateAsync({ id: statusTarget.id, ...userStatusRequest(false) })

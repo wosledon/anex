@@ -8,6 +8,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to share the directory history query with organization details (2026-12-31).
+
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -20,38 +22,23 @@ import { AppButton } from '../../components/ui/AppButton'
 import { AppSelect } from '../../components/ui/AppSelect'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
-import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
+import { useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { formatDate } from '../../shared/format'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
-import type { OrganizationView, QueryPage } from '../../shared/api/view-models'
+import { useDirectorySync } from '../use-organizations'
 import type { components } from '../../shared/api-schema'
-
-type SyncResponse = QueryPage<OrganizationView> & {
-  syncHistory: {
-    id: string
-    startedAt: string
-    trigger: string
-    status: string
-    added: number
-    updated: number
-    conflicts: number
-  }[]
-}
 
 export function SyncPage() {
   const { t } = useI18n()
 
   const [conflictPolicy, setConflictPolicy] = useState('confirm')
   const { showSnackbar } = useSnackbar()
-  const { data, isLoading, isError, refetch } = useApiQuery<SyncResponse>(
-    queryKeys.admin('organizations', 'sync'),
-    '/api/v1/admin/organizations/sync-jobs',
-  )
+  const { data, isLoading, isError, refetch } = useDirectorySync()
   const sync = useApiMutation<components['schemas']['TriggerOrganizationSyncRequest']>({
     path: '/api/v1/admin/organizations/sync',
     method: 'POST',
-    invalidate: [queryKeys.admin('organizations')],
+    invalidate: [queryKeys.adminResource('organizations'), queryKeys.adminResource('users')],
   })
 
   return (

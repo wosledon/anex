@@ -12,6 +12,7 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to send personal supplier model pricing including cached input prices (2026-12-25).
+// Modified to scope employee sign-out requests to one session (2026-12-31).
 // Modified to preserve the catalog model ID on personal route creation (2026-12-31).
 // Modified to submit native supplier protocols and explicit personal offer prices (2026-12-31).
 // Modified to distinguish an unset region from the default for new connections (2026-12-31).
@@ -274,8 +275,8 @@ export function modelStatusRequest(active: boolean): Schema['SetModelStatusReque
   return { status: enumString(active ? 'active' : 'inactive') }
 }
 
-export function deviceRevokeRequest(deviceId: string): Schema['RevokeDeviceRequest'] {
-  return { deviceId, sessionId: null, reason: 'Revoked from Anex web console' }
+export function deviceRevokeRequest(deviceId: string, sessionId: string): Schema['RevokeDeviceRequest'] {
+  return { deviceId, sessionId, reason: 'Revoked from Anex web console' }
 }
 
 export function routePublishRequest(expectedVersion: number): Schema['PublishRouteRequest'] {

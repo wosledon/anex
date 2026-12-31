@@ -19,6 +19,7 @@
 // Modified to verify durable pending settlement columns (2026-12-29).
 // Modified to verify throttled session activity persistence (2026-12-29).
 // Modified to verify auxiliary file keyset pagination translation (2026-12-30).
+// Modified to verify nullable session evidence and stable ordering in both providers (2026-12-31).
 
 using Anex.Application.Common;
 using Anex.Application.Cost;
@@ -235,6 +236,63 @@ public sealed class PersistenceTests
         {
             DeleteDatabase(path);
         }
+    }
+
+    [Fact]
+    public async Task SqlitePreservesNullableAuthenticationEvidenceAndOrdersTiedSessions()
+    {
+        var path = NewDatabasePath();
+        try
+        {
+            var options = new DbContextOptionsBuilder<SqliteAnexDbContext>().UseSqlite("Data Source=" + path).Options;
+            await using var context = new SqliteAnexDbContext(options);
+            await context.Database.MigrateAsync();
+            await AssertSessionAuthenticationRoundTripAsync(context);
+        }
+        finally
+        {
+            DeleteDatabase(path);
+        }
+    }
+
+    private static async Task AssertSessionAuthenticationRoundTripAsync(AnexDbContext context)
+    {
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var organization = new Organization(Guid.NewGuid(), "Session organization", Guid.NewGuid().ToString("N")[..12], null, 0);
+        var user = new User(Guid.NewGuid(), Guid.NewGuid().ToString("N"), "Session owner", "session@example.invalid", organization.Id);
+        var device = new Device(Guid.NewGuid(), "session-device", "anex-cli", "CLI", null);
+        var legacy = new Session(Guid.NewGuid(), user.Id, device.Id, organization.Id, "anex-cli", "model:invoke",
+            now.AddMinutes(15), now.AddHours(8));
+        var verified = new Session(Guid.NewGuid(), user.Id, device.Id, organization.Id, "anex-cli", "model:invoke",
+            now.AddMinutes(15), now.AddHours(8), now.AddMinutes(-5), ["pwd"]);
+        legacy.Touch(now);
+        verified.Touch(now);
+        context.AddRange(organization, user, device, legacy, verified);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        AuthenticationService CreateService(Guid currentId) => new(new UnitOfWork(context),
+            new FixedPermissionAccessor(new PermissionContext(user.Id, organization.Id, DataScopeKind.Self,
+                [Anex.Domain.Permissions.SessionRead], [], null, currentId, device.Id.ToString())),
+            new NoopAuditWriter(), new TestClock(now), new FixedTraceContext("session-test"), null!, null!, null!, null!, null!, null!, null!);
+        var service = CreateService(verified.Id);
+        var first = await service.GetMyDevicesAsync(1, 1);
+        var second = await service.GetMyDevicesAsync(2, 1);
+        Assert.True(first.IsSuccess, first.Error?.ToString());
+        Assert.True(second.IsSuccess, second.Error?.ToString());
+        Assert.NotEqual(Assert.Single(first.Value.Items).Session.Id, Assert.Single(second.Value.Items).Session.Id);
+        var page = await service.GetMyDevicesAsync(1, 2);
+        var restored = Assert.Single(page.Value.Items, row => row.Session.Id == verified.Id.ToString());
+        Assert.Equal(now.AddMinutes(-5), (await context.Sessions.SingleAsync(item => item.Id == verified.Id)).AuthenticationTime);
+        Assert.Equal(["pwd"], restored.Session.AuthenticationMethods);
+        Assert.Empty(Assert.Single(page.Value.Items, row => row.Session.Id == legacy.Id.ToString()).Session.AuthenticationMethods);
+
+        verified = await context.Sessions.SingleAsync(item => item.Id == verified.Id);
+        verified.Revoke(now, "test");
+        await context.SaveChangesAsync();
+        var metrics = await CreateService(legacy.Id).GetDeviceSecurityMetricsAsync();
+        Assert.True(metrics.IsSuccess, metrics.Error?.ToString());
+        Assert.Null(metrics.Value.MfaCoverage);
     }
 
     [Fact]
@@ -459,6 +517,7 @@ public sealed class PersistenceTests
         context.Organizations.Add(organization);
         await context.SaveChangesAsync();
         Assert.Single(await context.Organizations.ToArrayAsync());
+        await AssertSessionAuthenticationRoundTripAsync(context);
 
         await using var second = new PostgresAnexDbContext(options);
         var quota = new Anex.Domain.Cost.Quota(Guid.NewGuid(), "quota", Anex.Domain.QuotaDimension.Requests,

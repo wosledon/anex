@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to distinguish unknown MFA coverage from measured zero coverage (2026-12-31).
 
 using System.Text.Json.Serialization;
 
@@ -66,4 +67,4 @@ public sealed record DeviceSecurityMetrics(
     [property: JsonPropertyName("replayDetectionCount")] long ReplayDetectionCount,
     [property: JsonPropertyName("forcedRevocationCount")] long ForcedRevocationCount,
     [property: JsonPropertyName("failedLoginCount")] long FailedLoginCount,
-    [property: JsonPropertyName("mfaCoverage")] decimal MfaCoverage);
+    [property: JsonPropertyName("mfaCoverage")] decimal? MfaCoverage);

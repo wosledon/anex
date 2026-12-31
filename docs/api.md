@@ -73,6 +73,15 @@ Gateway 必须以 Development、临时 SQLite 数据库和 `Auth:DevelopmentIden
 
 外部身份绑定与本地密码管理接口只允许平台管理员调用，并使用统一 Problem Details、TraceId 和审计日志。身份源配置通过部署配置管理；Client Secret 等秘密不由 API 回显。
 
+### 组织迁移
+
+`POST /api/v1/admin/organizations/migration/preview` 的 `organizationNodeId` 始终是来源节点，目标和操作类型必须明确：
+
+- 移动用户：提交 `targetOrganizationId` 和同一来源节点的 `employeeIds`，不提交 `targetParentId`。仅变更所选用户的直属组织，不移动任何组织节点。调用者需要用户及组织管理权限，并有权访问来源和目标。
+- 移动子树：提交 `targetParentId`，可附带非负 `sortOrder`，不提交 `targetOrganizationId` 或 `employeeIds`。根节点不可移动，不能选择当前父节点、自身、下级或已停用节点。成员的直属组织、资源和历史费用归属不随父节点改变。
+- 预览返回实际组织、员工、资源和活动会话数量，以及 `previewId`、`confirmationToken` 和 `expiresAt`。确认令牌只用于本次预览，不得写入日志。`POST /api/v1/admin/organizations/migration/execute` 原样提交预览 ID 和确认令牌；预览与执行人绑定，有效期 10 分钟且只能使用一次。归属、层级或会话变化后返回 409，必须重新预览。
+- 执行时重新校验权限和影响范围，在同一事务中变更归属并撤销受影响员工的活动会话，保留个人路由和个人供应商。普通用户编辑不能直接变更 `orgNodeId`；原节点移动接口仅用于原父节点下排序。绕过预览的变更返回 409。
+
 ### 个人路由与供应商
 
 - `/api/v1/me/models` 返回员工的 `logicalName`、`displayName` 和原生 `protocol`；协议用于筛选兼容的个人供应商，不返回公司上游映射。
@@ -224,6 +233,10 @@ aud, exp, iat, jti, auth_time, amr
 | POST | `/api/v1/admin/workloads/{id}/certificate` |
 | PUT | `/api/v1/admin/workloads/{id}` |
 
+`GET /api/v1/admin/devices` 按 `session.id` 分页，按最近活动和会话 ID 倒序排列。同一设备的不同登录分别返回，行标识使用 `session.id`，设备级撤销使用 `device.id`。已到期但未撤销的会话返回 `expired`，不返回 `active`。`POST /api/v1/admin/devices/{id}/revoke` 是设备级操作，撤销该设备在管理员可见范围内的全部会话并禁用设备，不等于退出单次登录。
+
+列表、导出和 `/metrics` 使用相同的本人或授权组织范围。`mfaCoverage` 为 `0..1` 的比例或 `null`：分母是当前范围内有认证方式记录的活跃会话数，分子是这些会话中明确上报 `amr=mfa` 的数量。没有可统计的活跃会话时返回 `null`，前端展示“未上报”，不推断为 0% 或 100%。
+
 ### 4.5 智能体资源与企业资产
 
 | 方法 | 路径 |
@@ -336,6 +349,10 @@ aud, exp, iat, jti, auth_time, amr
 | GET | `/api/v1/cli/connector/status` |
 
 员工接口不得返回公司路由映射、真实上游供应商、组织路由策略、公司调用量或公司成本。个人供应商凭据只写不可读。
+
+- `GET /api/v1/me/devices` 只返回本人会话。每行用 `session.id` 标识，`session.deviceId` 是设备标识，不能作为会话行 ID。
+- `POST /api/v1/me/devices/revoke` 传入 `deviceId` 和 `sessionId` 时仅撤销本人匹配的这一次登录，不封禁设备。当前会话返回 409，需使用正常退出；目标已失效、已撤销、标识不匹配或不属于本人时返回 `revoked=false`，不回退到设备级操作。仅传 `deviceId` 保留原有设备级撤销及共享设备权限校验。
+- `POST /api/v1/me/devices/revoke-others` 撤销本人除当前会话外的全部活跃会话，保留当前访问凭证和刷新 Cookie，返回实际撤销数量 `revokedSessionCount`；重复调用可为 0。它不会注销设备或影响其他员工，与 `POST /api/v1/auth/logout` 的全设备登出语义不同。
 
 事件信封字段：
 

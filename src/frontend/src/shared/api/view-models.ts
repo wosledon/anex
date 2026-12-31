@@ -16,6 +16,8 @@
 // Modified to include personal supplier model pricing in views (2026-12-25).
 // Modified to retain stable personal route model and supplier references (2026-12-31).
 // Modified to retain personal supplier connection settings for safe edits (2026-12-31).
+// Modified to correlate migration impact with the employee who owns each session (2026-12-31).
+// Modified to distinguish session rows from revocable devices (2026-12-31).
 
 import type { components } from '../api-schema'
 
@@ -240,16 +242,28 @@ export type RoleOptionView = {
 
 export type DeviceView = {
   id: string
+  deviceId: string
+  employeeId?: string
   employee: string
   organization: string
   client: string
   device: string
   location: string
   scopes: string[]
+  authenticationMethods?: string[]
+  issuedAt?: string
   expiresAt: string
   lastActivity: string
   status: 'active' | 'expired' | 'revoked'
   current?: boolean
+}
+
+export type DeviceMetricsView = {
+  renewals: number
+  replays: number
+  revoked: number
+  failedLogins: number
+  mfaCoverage: number | null
 }
 
 export type ApiKeyView = {

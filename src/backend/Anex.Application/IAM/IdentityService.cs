@@ -15,6 +15,8 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to apply and scope organization sync conflict decisions (2026-12-25).
 // Modified to scope conflict lists and replace persisted role permissions (2026-12-29).
+// Modified to require a reviewed migration for membership and parent changes (2026-12-31).
+
 using System.Text;
 using Anex.Application.Common;
 using Anex.Contracts.Common;
@@ -35,7 +37,7 @@ using SyncConflictEntity = Anex.Domain.Iam.OrganizationSyncConflict;
 
 namespace Anex.Application.Iam;
 
-public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
+public sealed partial class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAccessor permissions,
     IAuditWriter auditWriter, IApplicationClock clock, ITraceContextAccessor traceContext,
     IJobEnqueuer jobs, PreviewStore previews) : ApplicationServiceBase(unitOfWork, permissions, auditWriter, clock, traceContext), IIdentityService
 {
@@ -160,27 +162,16 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
         {
             var organizationId = ParseId(id);
             Permissions.Current.RequireOrganization(organizationId);
-            var parentId = request.ParentId is null ? (Guid?)null : ParseId(request.ParentId);
-            if (parentId is { } parent)
-            {
-                Permissions.Current.RequireOrganization(parent);
-                if (await UnitOfWork.Repository<Organization>().FindAsync(parent) is null)
-                {
-                    throw new ApplicationException(404, "parent-not-found", "The parent organization was not found.");
-                }
-            }
-
-            var parents = UnitOfWork.Repository<Organization>().Query().ToDictionary(o => o.Id, o => o.ParentId);
-            if (Organization.WouldCreateCycle(organizationId, parentId, parents))
-            {
-                throw new ApplicationException(409, "organization-cycle", "The move would create an organization cycle.");
-            }
-
             var organization = await UnitOfWork.Repository<Organization>().FindAsync(organizationId)
                                ?? throw new KeyNotFoundException();
-            organization.Move(parentId, request.SortOrder);
+            if (ParseNullableId(request.ParentId) != organization.ParentId)
+            {
+                throw new ApplicationException(409, "organization-migration-required", "Preview and confirm the organization migration before changing its parent.");
+            }
+
+            organization.Reorder(request.SortOrder);
             await UnitOfWork.SaveChangesAsync();
-            await AuditAsync("organization.move", "Organization", id, Serialize(new { parentId, request.SortOrder }), organizationId: organizationId);
+            await AuditAsync("organization.move", "Organization", id, Serialize(new { organization.ParentId, request.SortOrder }), organizationId: organizationId);
             return ToNode(organization);
         }, Anex.Domain.Permissions.OrganizationManage);
 
@@ -229,65 +220,6 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             await AuditAsync("organization.delete", "Organization", id,
                 Serialize(new { organization.Name, organization.Code }), organizationId: organization.ParentId);
             return new DeleteResponse(id, true);
-        }, Anex.Domain.Permissions.OrganizationManage);
-
-    public Task<Result<OrganizationMigrationPreview>> PreviewMigrationAsync(OrganizationMigrationPreviewRequest request) =>
-        ExecuteAsync(() =>
-        {
-            var organizationId = ParseId(request.OrganizationNodeId);
-            Permissions.Current.RequireOrganization(organizationId);
-            var parentId = request.TargetParentId is null ? (Guid?)null : ParseId(request.TargetParentId);
-            var ids = Descendants(organizationId, UnitOfWork.Repository<Organization>().Query().ToArray()).ToHashSet();
-            var requestedEmployees = request.EmployeeIds?.ToHashSet();
-            var employees = UnitOfWork.Repository<User>().Query().Where(u => ids.Contains(u.OrganizationId)).ToArray()
-                .Where(u => requestedEmployees is null || requestedEmployees.Contains(u.Id.ToString())).ToArray();
-            var previewId = Guid.NewGuid().ToString();
-            var changes = new List<OrganizationMigrationChange>
-            {
-                new("Organization", organizationId.ToString(), organizationId.ToString(), parentId?.ToString(), "Move organization subtree")
-            };
-            changes.AddRange(employees.Select(u => new OrganizationMigrationChange("User", u.Id.ToString(),
-                u.OrganizationId.ToString(), parentId?.ToString() ?? organizationId.ToString(), "Employee attribution follows organization policy")));
-            var preview = new OrganizationMigrationPreview(previewId, ids.Count, employees.Length,
-                UnitOfWork.Repository<ResourceDefinition>().Query().Count(r => ids.Contains(r.OrganizationId)), changes, true);
-            previews.Set(previewId, new MigrationPreviewState(request, parentId, Guid.NewGuid().ToString("N")));
-            return Task.FromResult(preview);
-        }, Anex.Domain.Permissions.OrganizationManage);
-
-    public Task<Result<OrganizationMigrationResult>> ExecuteMigrationAsync(ExecuteOrganizationMigrationRequest request) =>
-        ExecuteAsync(async () =>
-        {
-            var state = previews.Get<MigrationPreviewState>(request.PreviewId)
-                        ?? throw new ApplicationException(404, "preview-not-found", "The migration preview no longer exists.");
-            if (state.Token != request.ConfirmationToken)
-            {
-                throw new ApplicationException(400, "invalid-confirmation", "The confirmation token is invalid.");
-            }
-
-            var organizationId = ParseId(state.Request.OrganizationNodeId);
-            Permissions.Current.RequireOrganization(organizationId);
-            var organization = await UnitOfWork.Repository<Organization>().FindAsync(organizationId)
-                               ?? throw new KeyNotFoundException();
-            var parents = UnitOfWork.Repository<Organization>().Query().ToDictionary(o => o.Id, o => o.ParentId);
-            if (Organization.WouldCreateCycle(organizationId, state.ParentId, parents))
-            {
-                throw new ApplicationException(409, "organization-cycle", "The move would create an organization cycle.");
-            }
-
-            organization.Move(state.ParentId, organization.SortOrder);
-            if (state.Request.EmployeeIds is not null)
-            {
-                foreach (var user in UnitOfWork.Repository<User>().Query()
-                             .Where(u => state.Request.EmployeeIds.Contains(u.Id.ToString())).ToArray())
-                {
-                    user.ChangeOrganization(organizationId);
-                }
-            }
-
-            await UnitOfWork.SaveChangesAsync();
-            await AuditAsync("organization.migrate", "Organization", organizationId.ToString(), Serialize(new { request.PreviewId }), organizationId: organizationId);
-            return new OrganizationMigrationResult(Guid.NewGuid().ToString(), Clock.UtcNow, 1,
-                state.Request.EmployeeIds?.Count ?? UnitOfWork.Repository<User>().Query().Count(u => u.OrganizationId == organizationId));
         }, Anex.Domain.Permissions.OrganizationManage);
 
     public Task<Result<OrganizationSyncJob>> TriggerSyncAsync(TriggerOrganizationSyncRequest request) =>
@@ -454,14 +386,12 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
             var user = UnitOfWork.Repository<User>().Query(u => u.Sessions, u => u.PersonalRoutes, u => u.PersonalSuppliers)
                 .SingleOrDefault(u => u.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             Permissions.Current.RequireOrganization(user.OrganizationId);
-            Permissions.Current.RequireOrganization(ParseId(request.OrgNodeId));
-            if (await UnitOfWork.Repository<Organization>().FindAsync(ParseId(request.OrgNodeId)) is null)
+            if (ParseId(request.OrgNodeId) != user.OrganizationId)
             {
-                throw new ApplicationException(404, "organization-not-found", "The organization was not found.");
+                throw new ApplicationException(409, "organization-migration-required", "Preview and confirm the organization migration before changing this user's organization.");
             }
 
             user.UpdateProfile(request.DisplayName, request.Email);
-            user.ChangeOrganization(ParseId(request.OrgNodeId));
             await AssignRolesAsync(user, request.RoleIds);
             if ((request.Status == UserStatus.Disabled || request.Status == UserStatus.Departed) && user.Status == EntityStatus.Enabled)
             {
@@ -933,6 +863,4 @@ public sealed class IdentityService(IUnitOfWork unitOfWork, IPermissionContextAc
         }, run.StartedAt, run.CompletedAt, run.CreatedCount, run.UpdatedCount, run.DisabledCount, run.ConflictCount, run.ErrorSummary);
 
     private static string Csv(string value) => Anex.Application.Common.CsvEncoder.Encode(value);
-
-    private sealed record MigrationPreviewState(OrganizationMigrationPreviewRequest Request, Guid? ParentId, string Token);
 }

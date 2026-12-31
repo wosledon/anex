@@ -12,6 +12,8 @@
 // limitations under the License.
 
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to publish the organization migration preview and execution contracts (2026-12-31).
+// Modified to publish device revocation results and paginated session responses (2026-12-31).
 
 using Anex.Application.Iam;
 using Anex.Contracts.Auth;
@@ -45,9 +47,11 @@ public sealed class AdminIdentityController(IIdentityService identity, IAuthenti
     public Task<ActionResult> DeleteOrganizationAsync(string id) => Handle(identity.DeleteOrganizationAsync(id));
 
     [HttpPost("admin/organizations/migration/preview")]
+    [ProducesResponseType(typeof(OrganizationMigrationPreview), StatusCodes.Status200OK)]
     public Task<ActionResult> PreviewMigrationAsync(OrganizationMigrationPreviewRequest request) => Handle(identity.PreviewMigrationAsync(request));
 
     [HttpPost("admin/organizations/migration/execute")]
+    [ProducesResponseType(typeof(OrganizationMigrationResult), StatusCodes.Status200OK)]
     public Task<ActionResult> ExecuteMigrationAsync(ExecuteOrganizationMigrationRequest request) => Handle(identity.ExecuteMigrationAsync(request));
 
     [HttpPost("admin/organizations/sync")]
@@ -107,6 +111,7 @@ public sealed class AdminIdentityController(IIdentityService identity, IAuthenti
     public Task<ActionResult> CreateNetworkRuleAsync(CreateNetworkAccessRuleRequest request) => Handle(identity.CreateNetworkRuleAsync(request), 201);
 
     [HttpGet("admin/devices")]
+    [ProducesResponseType(typeof(Anex.Contracts.Common.PagedResponse<DeviceSessionResponse>), StatusCodes.Status200OK)]
     public Task<ActionResult> DevicesAsync([FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(authentication.GetDevicesAsync(page, pageSize));
 
     [ProducesResponseType(typeof(string), StatusCodes.Status200OK, "text/csv")]
@@ -114,9 +119,11 @@ public sealed class AdminIdentityController(IIdentityService identity, IAuthenti
     public Task<ActionResult> ExportDevicesAsync() => FileCsv(authentication.ExportDevicesAsync(), "anex-devices.csv");
 
     [HttpGet("admin/devices/metrics")]
+    [ProducesResponseType(typeof(DeviceSecurityMetrics), StatusCodes.Status200OK)]
     public Task<ActionResult> DeviceMetricsAsync() => Handle(authentication.GetDeviceSecurityMetricsAsync());
 
     [HttpPost("admin/devices/{id}/revoke")]
+    [ProducesResponseType(typeof(RevokeResponse), StatusCodes.Status200OK)]
     public Task<ActionResult> RevokeDeviceAsync(string id) => Handle(authentication.RevokeDeviceAsync(new RevokeDeviceRequest(id, null, "admin-revoked")));
 
     [HttpGet("admin/workloads")]

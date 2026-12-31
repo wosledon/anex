@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to preserve the catalog model reference on named personal routes (2026-12-31).
+// Modified to index stable session pagination by employee and last activity (2026-12-31).
 // Modified to persist admin-managed identity providers (2026-12-25).
 // Modified to map reservation optimistic concurrency (2026-12-25).
 // Modified to scope model codes to their supplier (2026-12-22).
@@ -184,6 +185,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
         {
             entity.ToTable("Sessions");
             entity.HasIndex(e => new { e.UserId, e.Status });
+            entity.HasIndex(e => new { e.UserId, e.LastActivityAt, e.Id });
             entity.HasMany(e => e.RefreshTokens).WithOne(t => t.Session!).HasForeignKey(t => t.SessionId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<RefreshToken>(entity =>

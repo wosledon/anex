@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to separate session inspection from device revocation (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import {
@@ -90,6 +91,15 @@ describe('permission mapping', () => {
     expect(safeReturnPath('//evil.example')).toBeNull()
     expect(safeReturnPath('/login?next=/admin')).toBeNull()
     expect(safeReturnPath('/employee/models')).toBe('/employee/models')
+  })
+
+  it('keeps session inspection separate from administrator device revocation', () => {
+    const auditor = permissionsFromBackend(['call:read', 'session:read'])
+    expect(can({ permissions: auditor }, 'devices:manage')).toBe(true)
+    expect(can({ permissions: auditor }, 'devices:revoke')).toBe(false)
+    expect(can({ permissions: permissionsForRoles(['org-admin']) }, 'devices:revoke')).toBe(false)
+    expect(can({ permissions: permissionsForRoles(['node-admin']) }, 'devices:revoke')).toBe(true)
+    expect(can({ permissions: permissionsFromBackend(['session:revoke']) }, 'devices:revoke')).toBe(true)
   })
 
   it('maps backend permission keys into frontend capabilities', () => {

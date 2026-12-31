@@ -24,6 +24,7 @@
 // Modified to verify model grant revocation stops bound personal routes (2026-12-31).
 // Modified to cover legacy route identity and compatible supplier protocols (2026-12-31).
 // Modified to exercise explicit personal supplier price inputs (2026-12-31).
+// Modified to verify migration impact, stale confirmations and member-only transfers (2026-12-31).
 
 using System.Linq.Expressions;
 using System.Net;
@@ -298,6 +299,94 @@ public sealed class ApplicationBehaviorTests
         var raw = envelope with { EventId = "event-2", Payload = Json("{\"rawPrompt\":\"secret\"}") };
         var rejected = await service.UploadEventsAsync(new EventBatchUploadRequest([raw]));
         Assert.Equal(1, rejected.Value.RejectedCount);
+    }
+
+    [Fact]
+    public async Task EmployeeTransferChangesOnlySelectedMembershipsAndRevokesTheirSessions()
+    {
+        var fixture = new Fixture();
+        var (service, source, target, employee) = await fixture.CreateMigrationScenarioAsync();
+        var other = new User(Guid.NewGuid(), "unmoved", "Unmoved", string.Empty, source.Id);
+        await fixture.UnitOfWork.Repository<User>().AddAsync(other);
+        var request = new OrganizationMigrationPreviewRequest(source.Id.ToString(), EmployeeIds: [employee.Id.ToString()],
+            TargetOrganizationId: target.Id.ToString());
+        var preview = await service.PreviewMigrationAsync(request);
+        Assert.True(preview.IsSuccess, preview.Error?.ToString());
+        Assert.Equal(1, preview.Value.AffectedEmployeeCount);
+        Assert.Equal(1, preview.Value.AffectedSessionCount);
+        Assert.Equal("User", Assert.Single(preview.Value.Changes).EntityType);
+        var confirmation = new ExecuteOrganizationMigrationRequest(preview.Value.PreviewId, preview.Value.ConfirmationToken);
+        var wrongToken = await service.ExecuteMigrationAsync(confirmation with { ConfirmationToken = "wrong" });
+        Assert.Equal("invalid-confirmation", wrongToken.Error!.Code);
+        var result = await service.ExecuteMigrationAsync(confirmation);
+        Assert.True(result.IsSuccess, result.Error?.ToString());
+        Assert.Equal(target.Id, employee.OrganizationId);
+        Assert.Equal(source.Id, other.OrganizationId);
+        Assert.Equal(source.ParentId, target.ParentId);
+        Assert.Equal(Anex.Domain.EntityStatus.Disabled, Assert.Single(employee.Sessions).Status);
+        Assert.Equal(Anex.Domain.EntityStatus.Enabled, Assert.Single(employee.PersonalRoutes).Status);
+        Assert.True((await service.ExecuteMigrationAsync(confirmation)).IsFailure);
+    }
+
+    [Fact]
+    public async Task SubtreeMigrationRejectsInvalidParentsAndRechecksThePreview()
+    {
+        var fixture = new Fixture();
+        var (service, source, target, employee) = await fixture.CreateMigrationScenarioAsync();
+        var child = new Organization(Guid.NewGuid(), "Child", "CHILD", source.Id, 0);
+        await fixture.UnitOfWork.Repository<Organization>().AddAsync(child);
+        Assert.True((await service.PreviewMigrationAsync(new(source.Id.ToString(), child.Id.ToString()))).IsFailure);
+        Assert.True((await service.PreviewMigrationAsync(new(source.ParentId!.Value.ToString(), target.Id.ToString()))).IsFailure);
+        Assert.True((await service.PreviewMigrationAsync(new(source.Id.ToString(), target.Id.ToString(),
+            EmployeeIds: [employee.Id.ToString()], TargetOrganizationId: target.Id.ToString()))).IsFailure);
+        var request = new OrganizationMigrationPreviewRequest(source.Id.ToString(), target.Id.ToString(), SortOrder: 42);
+        var preview = await service.PreviewMigrationAsync(request);
+        Assert.Equal(2, preview.Value.AffectedOrganizationCount);
+        Assert.Equal(1, preview.Value.AffectedEmployeeCount);
+        var confirmation = new ExecuteOrganizationMigrationRequest(preview.Value.PreviewId, preview.Value.ConfirmationToken);
+        var originalParent = source.ParentId;
+        var administrator = fixture.Permissions.Current;
+        employee.ChangeOrganization(child.Id);
+        var stale = await service.ExecuteMigrationAsync(confirmation);
+        Assert.Equal("stale-preview", stale.Error!.Code);
+        Assert.Equal(originalParent, source.ParentId);
+        Assert.Equal(Anex.Domain.EntityStatus.Enabled, Assert.Single(employee.Sessions).Status);
+        Assert.True((await service.MoveOrganizationAsync(source.Id.ToString(), new(target.Id.ToString(), 1, 0))).IsFailure);
+
+        var fresh = (await service.PreviewMigrationAsync(request)).Value;
+        fixture.Permissions.Current = fixture.Permissions.Current with { SubjectId = Guid.NewGuid() };
+        Assert.True((await service.ExecuteMigrationAsync(new(fresh.PreviewId, fresh.ConfirmationToken))).IsFailure);
+        fixture.Permissions.Current = administrator;
+        var confirmed = await service.ExecuteMigrationAsync(new(fresh.PreviewId, fresh.ConfirmationToken));
+        Assert.True(confirmed.IsSuccess, confirmed.Error?.ToString());
+        Assert.Equal(2, confirmed.Value.AffectedOrganizationCount);
+        Assert.Equal(target.Id, source.ParentId);
+        Assert.Equal(42, source.SortOrder);
+        Assert.Equal(child.Id, employee.OrganizationId);
+        Assert.Equal(Anex.Domain.EntityStatus.Disabled, Assert.Single(employee.Sessions).Status);
+    }
+
+    [Fact]
+    public async Task MigrationRequiresCurrentDestinationAccessAndAnUnexpiredPreview()
+    {
+        var fixture = new Fixture();
+        var (service, source, target, employee) = await fixture.CreateMigrationScenarioAsync();
+        var request = new OrganizationMigrationPreviewRequest(source.Id.ToString(), EmployeeIds: [employee.Id.ToString()],
+            TargetOrganizationId: target.Id.ToString());
+        var preview = (await service.PreviewMigrationAsync(request)).Value;
+        var administrator = fixture.Permissions.Current;
+        fixture.Permissions.Current = new PermissionContext(administrator.SubjectId, source.Id, DataScopeKind.Organization,
+            [Permissions.OrganizationManage, Permissions.UserManage], [source.Id]);
+        var forbidden = await service.ExecuteMigrationAsync(new(preview.PreviewId, preview.ConfirmationToken));
+        Assert.Equal(ResultErrorKind.Forbidden, forbidden.Error!.Kind);
+        Assert.Equal(source.Id, employee.OrganizationId);
+        fixture.Permissions.Current = administrator;
+        fixture.Clock.Advance(TimeSpan.FromMinutes(11));
+        var expired = await service.ExecuteMigrationAsync(new(preview.PreviewId, preview.ConfirmationToken));
+        Assert.Equal("invalid-confirmation", expired.Error!.Code);
+        target.Disable(fixture.Clock.UtcNow);
+        Assert.True((await service.PreviewMigrationAsync(request)).IsFailure);
+        Assert.Equal(source.Id, employee.OrganizationId);
     }
 
     [Fact]
@@ -1247,6 +1336,27 @@ public sealed class ApplicationBehaviorTests
             DataScopeKind.Self, [Anex.Domain.Permissions.ModelInvoke, Anex.Domain.Permissions.WorkspaceReport, Anex.Domain.Permissions.TelemetryWrite,
                 Anex.Domain.Permissions.ToolReport, Anex.Domain.Permissions.McpReport, Anex.Domain.Permissions.ModelRead, Anex.Domain.Permissions.QuotaRead, Anex.Domain.Permissions.SessionRead],
             [], null, Guid.NewGuid(), "device");
+
+        public async Task<(IdentityService Service, Organization Source, Organization Target, User Employee)> CreateMigrationScenarioAsync()
+        {
+            var root = new Organization(Guid.NewGuid(), "Root", "ROOT", null, 0);
+            var source = new Organization(Guid.NewGuid(), "Engineering", "ENG", root.Id, 1);
+            var target = new Organization(Guid.NewGuid(), "Research", "RND", root.Id, 2);
+            var employee = new User(Guid.NewGuid(), "employee", "Employee", string.Empty, source.Id);
+            employee.Sessions.Add(new Session(Guid.NewGuid(), employee.Id, Guid.NewGuid(), source.Id, "anex-cli",
+                "model:invoke", Clock.UtcNow.AddMinutes(15), Clock.UtcNow.AddHours(8)));
+            employee.PersonalRoutes.Add(new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employee.Id, "review",
+                Anex.Domain.RouteStrategy.Priority, Guid.NewGuid(), Guid.NewGuid(), null, null));
+            foreach (var organization in new[] { root, source, target })
+            {
+                await UnitOfWork.Repository<Organization>().AddAsync(organization);
+            }
+
+            await UnitOfWork.Repository<User>().AddAsync(employee);
+            Permissions.Current = new PermissionContext(Guid.NewGuid(), root.Id, DataScopeKind.Organization,
+                [Anex.Domain.Permissions.PlatformAdmin], [root.Id, source.Id, target.Id]);
+            return (GetService<IdentityService>(_ => { }), source, target, employee);
+        }
 
         public T GetService<T>(Action<IServiceCollection> register) where T : notnull
         {

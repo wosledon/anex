@@ -12,6 +12,7 @@
 // Modified to prevent narrow-screen filter columns from overflowing (2026-12-29).
 // Modified to prevent mobile filter fields from stretching over the results (2026-12-30).
 // Modified to allow atomic reset of URL-backed filters (2026-12-31).
+// Modified to preserve user-provided organization labels while translating system copy (2026-12-31).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -24,7 +25,7 @@ export type SelectFilter = {
   name: string
   label: string
   value: string
-  options: { value: string; label: string }[]
+  options: { value: string; label: ReactNode }[]
   onChange: (value: string) => void
 }
 
@@ -74,7 +75,7 @@ export function FilterBar({
           label={t(filter.label)}
           value={filter.value}
           onChange={(event) => filter.onChange(event.target.value)}
-          options={filter.options.map((option) => ({ ...option, label: t(option.label) }))}
+          options={filter.options}
           fullWidth={false}
           sx={{ width: { xs: '100%', sm: 148 }, minWidth: 0 }}
         />

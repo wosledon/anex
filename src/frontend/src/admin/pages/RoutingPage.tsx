@@ -13,6 +13,7 @@
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to align drawer headings (2026-12-30).
+// Modified to share the complete organization directory for routing simulation (2026-12-31).
 import { useI18n } from '../../shared/i18n'
 
 import { useMemo, useState } from 'react'
@@ -39,7 +40,8 @@ import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { useAuth } from '../../shared/auth'
 import { can } from '../../shared/permissions'
-import type { DagEdge, DagNode, ModelView, OrganizationView, QueryPage, RouteGraphView, SupplierView } from '../../shared/api/view-models'
+import { useOrganizations } from '../use-organizations'
+import type { DagEdge, DagNode, ModelView, QueryPage, RouteGraphView, SupplierView } from '../../shared/api/view-models'
 import { routeDefinitionRequest, routePublishRequest, routeSimulationRequest } from '../../shared/api/payloads'
 type SavedRoute = { id: string; version: number; status: string }
 type RouteValidationResult = { valid: boolean; issues: Array<{ message: string }> }
@@ -141,10 +143,7 @@ export function RoutingPage() {
     queryKeys.admin('routing', 'all'),
     '/api/v1/admin/routing',
   )
-  const organizations = useApiQuery<QueryPage<OrganizationView>>(
-    queryKeys.admin('organizations'),
-    '/api/v1/admin/organizations',
-  )
+  const organizations = useOrganizations()
   const catalogModels = useApiQuery<QueryPage<ModelView>>(
     queryKeys.admin('models', 'routing'),
     '/api/v1/admin/models?pageSize=500',

@@ -10,6 +10,8 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified to verify scoped realtime invalidation (2026-12-29).
+// Modified to verify session revocation refreshes both device views (2026-12-31).
+// Modified to verify directory notifications refresh only the affected query prefixes (2026-12-31).
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, waitFor } from '@testing-library/react'
@@ -18,9 +20,9 @@ import { RealtimeProvider, useRealtime } from './realtime'
 import { queryKeys } from './api/queryKeys'
 
 const hub = vi.hoisted(() => {
-  const handlers = new Map<string, () => void>()
+  const handlers = new Map<string, (payload?: { eventType: string }) => void>()
   const connection = {
-    on: vi.fn((event: string, callback: () => void) => {
+    on: vi.fn((event: string, callback: (payload?: { eventType: string }) => void) => {
       handlers.set(event, callback)
       return connection
     }),
@@ -130,7 +132,11 @@ describe('realtime query invalidation', () => {
     hub.handlers.get('configReleaseCompleted')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['anex', 'admin', 'config-releases'] })
     hub.handlers.get('sessionRevoked')?.()
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.session })
+    hub.handlers.get('notification')?.({ eventType: 'OrganizationChangedEvent' })
+    for (const queryKey of [queryKeys.session, queryKeys.adminResource('organizations'), queryKeys.adminResource('users'),
+      queryKeys.adminResource('devices'), queryKeys.employeeResource('devices'), queryKeys.employee('overview')]) {
+      expect(invalidate).toHaveBeenCalledWith({ queryKey })
+    }
     hub.handlers.get('personalRouteStatusChanged')?.()
     expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.employee('routes') })
   })

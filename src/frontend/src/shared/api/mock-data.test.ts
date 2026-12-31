@@ -16,10 +16,13 @@
 // Modified to cover admin identity provider mock operations (2026-12-25).
 // Modified to exercise supplier probe results, personal supplier changes and distinct organization IDs (2026-12-31).
 // Modified to verify case-only model ID changes preserve dependent routes (2026-12-31).
+// Modified to verify reviewed migrations, impact counts and membership invariants (2026-12-31).
+// Modified to verify owner-only session actions and multi-session devices (2026-12-31).
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { components } from '../api-schema'
 import { getMockResponse } from './mock-data'
-import type { PersonalRouteView, PersonalSupplierView, QueryPage } from './view-models'
+import type { DeviceView, OrganizationView, PersonalRouteView, PersonalSupplierView, QueryPage, UserView } from './view-models'
 
 const paths = [
   '/api/v1/admin/overview',
@@ -181,11 +184,15 @@ describe('mock API fixture coverage', () => {
     )
     expect(updated).toMatchObject({ name: 'CRUD Organization Updated', sortOrder: 15, status: 'disabled' })
 
-    const moved = getMockResponse<{ parentId: string }>(`/api/v1/admin/organizations/${created.id}/move`, {
+    const move = `/api/v1/admin/organizations/${created.id}/move`
+    expect(() => getMockResponse(move, {
       method: 'POST',
       body: JSON.stringify({ parentId: 'org-platform', sortOrder: 2, expectedVersion: 0 }),
+    })).toThrow(/preview/)
+    const sorted = getMockResponse<{ parentId: string; sortOrder: number }>(move, {
+      method: 'POST', body: JSON.stringify({ parentId: 'org-root', sortOrder: 2 }),
     })
-    expect(moved.parentId).toBe('org-platform')
+    expect(sorted).toMatchObject({ parentId: 'org-root', sortOrder: 2 })
 
     const child = getMockResponse<{ id: string }>('/api/v1/admin/organizations', {
       method: 'POST',
@@ -202,6 +209,100 @@ describe('mock API fixture coverage', () => {
       getMockResponse<{ deleted: boolean }>(`/api/v1/admin/organizations/${created.id}`, { method: 'DELETE' }).deleted,
     ).toBe(true)
     expect(() => getMockResponse('/api/v1/admin/organizations/org-root', { method: 'DELETE' })).toThrow(/root/)
+  })
+
+  it('revokes only matching employee sessions and keeps the current login on repeat sign-out', async () => {
+    vi.resetModules()
+    const { getMockResponse: request } = await import('./mock-data')
+    const sessions = () => request<QueryPage<DeviceView>>('/api/v1/me/devices').items
+    const revoke = (deviceId: string, sessionId: string) => request<{ revoked: boolean }>('/api/v1/me/devices/revoke', {
+      method: 'POST', body: JSON.stringify({ deviceId, sessionId }),
+    })
+    const signOutOthers = () => request<{ revokedSessionCount: number }>('/api/v1/me/devices/revoke-others', { method: 'POST' })
+    expect(sessions().map((row) => row.employeeId)).toEqual(['u-1', 'u-1', 'u-1', 'u-1'])
+    expect(() => revoke('device-1', 'dev-1')).toThrow(/current session/)
+    expect(revoke('device-1', 'dev-5').revoked).toBe(false)
+    expect(revoke('device-2', 'dev-2').revoked).toBe(false)
+    expect(revoke('device-5', 'dev-5')).toEqual({ revoked: true, sessionId: 'dev-5' })
+    expect(revoke('device-5', 'dev-5').revoked).toBe(false)
+    expect(sessions().find((row) => row.id === 'dev-7')?.status).toBe('active')
+    expect(signOutOthers().revokedSessionCount).toBe(1)
+    expect(signOutOthers().revokedSessionCount).toBe(0)
+    expect(sessions().filter((row) => row.status === 'active').map((row) => row.id)).toEqual(['dev-1'])
+    expect(request<QueryPage<DeviceView>>('/api/v1/admin/devices').items.find((row) => row.id === 'dev-2')?.status).toBe('active')
+  })
+
+  it('applies an employee preview once, rejects invalid targets and preserves the organization hierarchy', () => {
+    const base = '/api/v1/admin/organizations/migration'
+    const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) })
+    const preview = (request: components['schemas']['OrganizationMigrationPreviewRequest']) =>
+      getMockResponse<components['schemas']['OrganizationMigrationPreview']>(`${base}/preview`, post(request))
+    const execute = ({ previewId, confirmationToken }: components['schemas']['OrganizationMigrationPreview']) =>
+      getMockResponse<components['schemas']['OrganizationMigrationResult']>(`${base}/execute`, post({ previewId, confirmationToken }))
+    const org = (id: string) => getMockResponse<QueryPage<OrganizationView>>('/api/v1/admin/organizations').items.find((item) => item.id === id)!
+    const user = () => getMockResponse<QueryPage<UserView>>('/api/v1/admin/users').items.find((item) => item.id === 'u-1')!
+    const request = { organizationNodeId: 'org-platform', employeeIds: ['u-1'], targetOrganizationId: 'org-research' }
+    const before = { user: user(), source: org('org-platform'), target: org('org-research') }
+    expect(() => preview({ ...request, targetOrganizationId: 'org-platform' })).toThrow(/different/)
+    expect(() => preview({ ...request, employeeIds: ['u-1', 'u-2'] })).toThrow(/no longer belong/)
+    const confirmation = preview(request)
+    expect(confirmation).toMatchObject({
+      affectedEmployeeCount: 1, affectedOrganizationCount: 2, affectedSessionCount: 3, affectedResourceCount: 0,
+      changes: [{ entityType: 'User', entityId: 'u-1', fromOrgNodeId: 'org-platform', toOrgNodeId: 'org-research' }],
+    })
+    expect(user()).toEqual(before.user)
+    expect(() => execute({ ...confirmation, confirmationToken: 'invalid' })).toThrow(/invalid or expired/)
+    expect(execute(confirmation)).toMatchObject({ affectedEmployeeCount: 1, affectedOrganizationCount: 2 })
+    expect(() => execute(confirmation)).toThrow(/invalid or expired/)
+    expect(user()).toMatchObject({ organizationId: 'org-research', organization: 'Applied Research' })
+    expect(org('org-platform')).toEqual({ ...before.source, members: before.source.members - 1 })
+    expect(org('org-research')).toMatchObject({ parentId: 'org-platform', members: before.target.members + 1 })
+    expect(() => execute(preview(request))).toThrow(/no longer belong/)
+    expect(() => preview({ organizationNodeId: 'org-platform', targetParentId: 'org-research' })).toThrow(/subtree/)
+    const expired = preview({ ...request, organizationNodeId: 'org-research', targetOrganizationId: 'org-platform' })
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(Date.parse(expired.expiresAt))
+      expect(() => execute(expired)).toThrow(/expired/)
+    } finally {
+      vi.useRealTimers()
+    }
+    execute(preview({ ...request, organizationNodeId: 'org-research', targetOrganizationId: 'org-platform' }))
+    expect(user()).toEqual(before.user)
+  })
+
+  it('rechecks a subtree preview and moves only the parent and subtree totals', () => {
+    const base = '/api/v1/admin/organizations/migration'
+    const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) })
+    const preview = () => getMockResponse<components['schemas']['OrganizationMigrationPreview']>(`${base}/preview`,
+      post({ organizationNodeId: 'org-platform', targetParentId: 'org-data', sortOrder: 12 }))
+    const organizations = () => getMockResponse<QueryPage<OrganizationView>>('/api/v1/admin/organizations').items
+    const users = () => getMockResponse<QueryPage<UserView>>('/api/v1/admin/users').items
+    const before = organizations()
+    const stale = preview()
+    getMockResponse('/api/v1/admin/organizations/org-research', {
+      method: 'PUT', body: JSON.stringify({ name: 'Changed', status: 'active', sortOrder: 10 }),
+    })
+    const execute = ({ previewId, confirmationToken }: components['schemas']['OrganizationMigrationPreview']) =>
+      getMockResponse(`${base}/execute`, post({ previewId, confirmationToken }))
+    expect(() => execute(stale)).toThrow(/impact has changed/)
+    const currentMembers = users()
+    const confirmation = preview()
+    expect(confirmation).toMatchObject({ affectedOrganizationCount: 2, affectedResourceCount: 2,
+      changes: [{ entityType: 'Organization', entityId: 'org-platform' }] })
+    execute(confirmation)
+    expect(users()).toEqual(currentMembers)
+    expect(organizations().find((item) => item.id === 'org-platform')).toMatchObject({ parentId: 'org-data', sortOrder: 12 })
+    expect(organizations().find((item) => item.id === 'org-research')?.parentId).toBe('org-platform')
+    expect(organizations().find((item) => item.id === 'org-data')?.descendantMembers)
+      .toBe(before.find((item) => item.id === 'org-data')!.descendantMembers + Number(confirmation.affectedEmployeeCount))
+    const undo = getMockResponse<components['schemas']['OrganizationMigrationPreview']>(`${base}/preview`,
+      post({ organizationNodeId: 'org-platform', targetParentId: 'org-root', sortOrder: 10 }))
+    execute(undo)
+    getMockResponse('/api/v1/admin/organizations/org-research', {
+      method: 'PUT', body: JSON.stringify({ name: 'Applied Research', status: 'active', sortOrder: 10, managerEmployeeId: 'u-5' }),
+    })
+    expect(organizations()).toEqual(before)
   })
 
   it('supports user CRUD and exposes role ids and role options', () => {
@@ -235,20 +336,21 @@ describe('mock API fixture coverage', () => {
       /members/,
     )
 
-    const updated = getMockResponse<{ name: string; email: string; roles: string[]; status: string }>(
+    const updateUser = (orgNodeId: string) => getMockResponse<{ name: string; email: string; roles: string[]; status: string }>(
       `/api/v1/admin/users/${created.id}`,
       {
         method: 'PUT',
         body: JSON.stringify({
           displayName: 'CRUD User Updated',
           email: 'crud.updated@anex.invalid',
-          orgNodeId: 'org-platform',
+          orgNodeId,
           roleIds: ['role-organization-admin'],
           status: 'disabled',
         }),
       },
     )
-    expect(updated).toMatchObject({
+    expect(() => updateUser('org-platform')).toThrow(/preview/)
+    expect(updateUser(createdOrg.id)).toMatchObject({
       name: 'CRUD User Updated',
       email: 'crud.updated@anex.invalid',
       roles: ['Organization admin'],

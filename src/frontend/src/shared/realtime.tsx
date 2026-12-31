@@ -11,12 +11,14 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified to invalidate only query families affected by each realtime event (2026-12-29).
+// Modified to refresh device sessions and the current-session overview on revocation (2026-12-31).
+// Modified to handle scoped organization and user notification events (2026-12-31).
 
 import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useAuth } from './auth'
-import { queryKeys } from './api/queryKeys'
+import { queryKeys, sessionQueryKeys } from './api/queryKeys'
 import { getAccessToken, refreshAccessToken } from './api/client'
 
 type RealtimeContextValue = { connected: boolean; simulated: boolean }
@@ -35,7 +37,11 @@ const topicKeys: Record<string, QueryKey[]> = {
     queryKeys.employee('workspace'),
   ],
   config: [['anex', 'admin', 'config-releases']],
-  session: [queryKeys.session],
+  session: sessionQueryKeys,
+  directory: [
+    queryKeys.adminResource('organizations'), queryKeys.adminResource('users'),
+    queryKeys.adminResource('devices'), queryKeys.employeeResource('devices'), queryKeys.employee('overview'),
+  ],
   personalRoutes: [queryKeys.employee('routes')],
 }
 
@@ -74,6 +80,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     connection.on('usageEventReceived', () => invalidate('usage'))
     connection.on('configReleaseCompleted', () => invalidate('config'))
     connection.on('sessionRevoked', () => invalidate('session'))
+    connection.on('notification', (payload?: { eventType?: string }) => {
+      if (payload?.eventType === 'UserChangedEvent' || payload?.eventType === 'OrganizationChangedEvent') invalidate('directory')
+    })
     connection.on('personalRouteStatusChanged', () => invalidate('personalRoutes'))
     connection.onclose(() => active && setConnected(false))
     connection.onreconnected(() => {
