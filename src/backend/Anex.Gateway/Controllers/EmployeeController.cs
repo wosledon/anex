@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to publish personal routing and supplier response schemas (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Application.Cost;
@@ -85,24 +86,30 @@ public sealed class EmployeeController(IAuthenticationService authentication, IC
         Handle(catalog.GetEmployeeModelsAsync(search, capability));
 
     [HttpGet("me/routes")]
+    [ProducesResponseType(typeof(PagedResponse<PersonalRouteSummary>), StatusCodes.Status200OK)]
     public Task<ActionResult> RoutesAsync([FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(routing.GetPersonalRoutesAsync(page, pageSize));
 
     [HttpGet("me/routes/{id}")]
+    [ProducesResponseType(typeof(PersonalRouteDetail), StatusCodes.Status200OK)]
     public Task<ActionResult> RouteAsync(string id) => Handle(routing.GetPersonalRouteAsync(id));
 
     [HttpPost("me/routes")]
+    [ProducesResponseType(typeof(PersonalRouteSummary), StatusCodes.Status201Created)]
     public Task<ActionResult> CreateRouteAsync(CreatePersonalRouteRequest request) => Handle(routing.CreatePersonalRouteAsync(request), 201);
 
     [HttpPut("me/routes/{id}")]
+    [ProducesResponseType(typeof(PersonalRouteSummary), StatusCodes.Status200OK)]
     public Task<ActionResult> UpdateRouteAsync(string id, UpdatePersonalRouteRequest request) => Handle(routing.UpdatePersonalRouteAsync(id, request));
 
     [HttpDelete("me/routes/{id}")]
     public Task<ActionResult> DeleteRouteAsync(string id) => Handle(routing.DeletePersonalRouteAsync(id));
 
     [HttpGet("me/suppliers")]
+    [ProducesResponseType(typeof(PagedResponse<PersonalSupplierSummary>), StatusCodes.Status200OK)]
     public Task<ActionResult> SuppliersAsync([FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(catalog.GetPersonalSuppliersAsync(page, pageSize));
 
     [HttpGet("me/suppliers/{id}")]
+    [ProducesResponseType(typeof(PersonalSupplierDetail), StatusCodes.Status200OK)]
     public Task<ActionResult> SupplierAsync(string id) => Handle(catalog.GetPersonalSupplierAsync(id));
 
     [HttpPost("me/suppliers")]

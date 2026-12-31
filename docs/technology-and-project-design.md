@@ -615,7 +615,7 @@ sequenceDiagram
 | `ModelPrices` | 模型价格、币种、生效时间、汇率 |
 | `RouteDefinitions` | 企业路由 DAG 定义、版本、状态 |
 | `RouteNodes` / `RouteEdges` | 模型、策略、供应商节点及边权重、条件、故障转移 |
-| `PersonalRoutes` | 员工个人路由、策略、主/备用供应商、状态 |
+| `PersonalRoutes` | 员工、路由名称、可选的逻辑模型 ID、策略、主/备用供应商与报价、状态 |
 | `ResourceDefinitions` | 提示词、SKILL、工具、MCP 注册信息 |
 | `ResourceAuthorizations` | 资源授权、配额、发布状态 |
 | `AssetRecords` | 企业资产、负责人、资源版本、共享范围、生命周期 |

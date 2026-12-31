@@ -16,12 +16,14 @@
 // Modified to reserve quota and budget capacity before invocation and settle it on completion (2026-12-25).
 // Modified to commit call records and reservation settlement atomically (2026-12-29).
 // Modified to resolve duplicate model codes deterministically and scope concurrency quotas (2026-12-29).
+// Modified to invoke the catalog model bound to a named personal route (2026-12-31).
 
 using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Anex.Application.Catalog;
 using Anex.Application.Common;
 using Anex.Application.Cost;
 using Anex.Application.Routing;
@@ -85,7 +87,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 throw new ApplicationException(403, "organization_required", "An organization attribution is required.");
             }
 
-            var modelCandidates = unitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
+            var modelCandidates = ModelAccess.ForSubject(unitOfWork, context, organizationId)
                 .Where(m => m.Code == modelCode && m.Status == EntityStatus.Enabled).ToArray();
             var protocolCandidates = modelCandidates.Where(m => m.Protocol == request.Protocol)
                 .OrderBy(candidate => candidate.Id).ToArray();
@@ -95,11 +97,24 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 {
                     throw new ApplicationException(400, "protocol_mismatch", "The request protocol does not match the model protocol.");
                 }
+                if (unitOfWork.Repository<ModelDefinition>().Query().Any(m => m.Code == modelCode && m.Status == EntityStatus.Enabled))
+                {
+                    throw new ApplicationException(403, "model_access_denied", "The model is not granted to this identity.");
+                }
                 throw new ApplicationException(404, "model_not_found", "The requested model is unavailable.");
             }
 
-            var model = protocolCandidates.FirstOrDefault(candidate => HasModelAccess(candidate.Id, organizationId))
-                ?? throw new ApplicationException(403, "model_access_denied", "The model is not granted to this identity.");
+            var candidateIds = protocolCandidates.Select(candidate => candidate.Id).ToArray();
+            var personalRoute = context.EmployeeId is { } ownerId
+                ? unitOfWork.Repository<PersonalRoute>().Query(r => r.PrimarySupplier, r => r.FallbackSupplier,
+                        r => r.PrimaryModelOffer, r => r.FallbackModelOffer)
+                    .Where(r => r.EmployeeId == ownerId && r.Status == EntityStatus.Enabled && r.StopReason == null &&
+                        (r.ModelDefinitionId != null ? candidateIds.Contains(r.ModelDefinitionId.Value) : r.ModelName == modelCode))
+                    .OrderByDescending(r => r.ModelDefinitionId.HasValue).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id)
+                    .FirstOrDefault()
+                : null;
+            var model = protocolCandidates.FirstOrDefault(candidate => candidate.Id == personalRoute?.ModelDefinitionId)
+                ?? protocolCandidates[0];
 
             if (context.EmployeeId is { } employeeId)
             {
@@ -126,7 +141,7 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
 
             var inputTokens = EstimateInputTokens(request.Body);
             var outputTokens = ReadOutputTokens(request.Body, model.MaxOutputTokens);
-            var targets = await ResolveTargetsAsync(model, request.Protocol, organizationId, request.TraceId, inputTokens, outputTokens);
+            var targets = await ResolveTargetsAsync(model, personalRoute, request.Protocol, organizationId, request.TraceId, inputTokens, outputTokens);
             if (targets.Count == 0)
             {
                 throw new ApplicationException(503, "no_healthy_upstream", "No healthy upstream is available for this model.");
@@ -512,59 +527,52 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         outcome.CompleteAsync is null ? Task.FromResult(Result.Success(usage)) :
         outcome.CompleteAsync(usage, completed, cancelled, timedOut, cancellationToken);
 
-    private async Task<IReadOnlyList<InvocationTarget>> ResolveTargetsAsync(ModelDefinition model, CatalogProtocol protocol,
-        Guid organizationId, string traceId, long inputTokens, long outputTokens)
+    private async Task<IReadOnlyList<InvocationTarget>> ResolveTargetsAsync(ModelDefinition model, PersonalRoute? route,
+        CatalogProtocol protocol, Guid organizationId, string traceId, long inputTokens, long outputTokens)
     {
         var targets = new List<InvocationTarget>();
-        var personalRoutes = unitOfWork.Repository<PersonalRoute>().Query(r => r.PrimarySupplier, r => r.FallbackSupplier,
-            r => r.PrimaryModelOffer, r => r.FallbackModelOffer).Where(r => r.EmployeeId == permissions.Current.SubjectId &&
-                r.ModelName == model.Code && r.Status == EntityStatus.Enabled && r.StopReason == null).ToArray();
-        if (personalRoutes.Length > 0)
+        if (route is not null)
         {
-            foreach (var route in personalRoutes)
+            var candidates = new[]
             {
-                var candidates = new[]
-                {
-                    (Supplier: route.PrimarySupplier, Offer: route.PrimaryModelOffer),
-                    (Supplier: route.FallbackSupplier, Offer: route.FallbackModelOffer)
-                }.Where(pair => pair.Supplier is not null && pair.Offer is not null &&
-                    pair.Supplier.Status == EntityStatus.Enabled && pair.Supplier.Healthy &&
-                    pair.Supplier.Protocol == protocol && pair.Offer.Status == EntityStatus.Enabled &&
-                    pair.Offer.SupplierId == pair.Supplier.Id).ToArray();
-                var offers = candidates.Select(pair => pair.Offer!).DistinctBy(offer => offer.Id).ToArray();
-                if (offers.Length == 0)
-                {
-                    continue;
-                }
+                (Supplier: route.PrimarySupplier, Offer: route.PrimaryModelOffer),
+                (Supplier: route.FallbackSupplier, Offer: route.FallbackModelOffer)
+            }.Where(pair => pair.Supplier is not null && pair.Offer is not null &&
+                pair.Supplier.EmployeeId == route.EmployeeId && pair.Supplier.Status == EntityStatus.Enabled && pair.Supplier.Healthy &&
+                pair.Supplier.Protocol == protocol && pair.Offer.Status == EntityStatus.Enabled &&
+                pair.Offer.SupplierId == pair.Supplier.Id).ToArray();
+            var offers = candidates.Select(pair => pair.Offer!).DistinctBy(offer => offer.Id).ToArray();
+            if (offers.Length == 0)
+            {
+                return targets;
+            }
 
-                var selectedOffer = route.SelectOffer(offers, inputTokens, outputTokens, currencies.DefaultCurrency,
-                    (from, to) => currencies.Rate(from, to, clock.UtcNow));
-                var selectedSupplier = candidates.First(pair => pair.Offer!.Id == selectedOffer.Id).Supplier!;
-
-                var decision = System.Text.Json.JsonSerializer.Serialize(new
-                {
-                    routeId = route.Id,
-                    strategy = route.Strategy.ToString(),
-                    model = route.ModelName,
-                    supplierId = selectedSupplier.Id,
-                    modelOfferId = selectedOffer.Id,
-                    explanation = "Employee personal route"
-                });
-                targets.Add(new InvocationTarget(selectedSupplier.Id, selectedSupplier.Id, selectedOffer.Id,
-                    selectedOffer.UpstreamModelId, selectedSupplier.Name, selectedSupplier.Endpoint, protocol,
-                    selectedOffer.InputPricePerMillion, selectedOffer.OutputPricePerMillion,
-                    selectedOffer.CachedInputPerMillion, selectedOffer.Currency,
-                    selectedSupplier.ZeroDataRetention, null, selectedSupplier, 0, 1, selectedSupplier.AverageLatencyMs, decision));
-                foreach (var candidate in candidates.Where(pair => pair.Offer!.Id != selectedOffer.Id).DistinctBy(pair => pair.Offer!.Id))
-                {
-                    var fallback = candidate.Supplier!;
-                    var fallbackOffer = candidate.Offer!;
-                    targets.Add(new InvocationTarget(fallback.Id, fallback.Id, fallbackOffer.Id, fallbackOffer.UpstreamModelId,
-                        fallback.Name, fallback.Endpoint, protocol, fallbackOffer.InputPricePerMillion,
-                        fallbackOffer.OutputPricePerMillion, fallbackOffer.CachedInputPerMillion, fallbackOffer.Currency,
-                        fallback.ZeroDataRetention, null, fallback, 1, 1,
-                        fallback.AverageLatencyMs, decision));
-                }
+            var selectedOffer = route.SelectOffer(offers, inputTokens, outputTokens, currencies.DefaultCurrency,
+                (from, to) => currencies.Rate(from, to, clock.UtcNow));
+            var selectedSupplier = candidates.First(pair => pair.Offer!.Id == selectedOffer.Id).Supplier!;
+            var decision = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                routeId = route.Id,
+                strategy = route.Strategy.ToString(),
+                model = model.Code,
+                supplierId = selectedSupplier.Id,
+                modelOfferId = selectedOffer.Id,
+                explanation = "Employee personal route"
+            });
+            targets.Add(new InvocationTarget(selectedSupplier.Id, selectedSupplier.Id, selectedOffer.Id,
+                selectedOffer.UpstreamModelId, selectedSupplier.Name, selectedSupplier.Endpoint, protocol,
+                selectedOffer.InputPricePerMillion, selectedOffer.OutputPricePerMillion,
+                selectedOffer.CachedInputPerMillion, selectedOffer.Currency,
+                selectedSupplier.ZeroDataRetention, null, selectedSupplier, 0, 1, selectedSupplier.AverageLatencyMs, decision));
+            foreach (var candidate in candidates.Where(pair => pair.Offer!.Id != selectedOffer.Id).DistinctBy(pair => pair.Offer!.Id))
+            {
+                var fallback = candidate.Supplier!;
+                var fallbackOffer = candidate.Offer!;
+                targets.Add(new InvocationTarget(fallback.Id, fallback.Id, fallbackOffer.Id, fallbackOffer.UpstreamModelId,
+                    fallback.Name, fallback.Endpoint, protocol, fallbackOffer.InputPricePerMillion,
+                    fallbackOffer.OutputPricePerMillion, fallbackOffer.CachedInputPerMillion, fallbackOffer.Currency,
+                    fallback.ZeroDataRetention, null, fallback, 1, 1,
+                    fallback.AverageLatencyMs, decision));
             }
 
             return targets;
@@ -624,23 +632,6 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
         }
 
         return true;
-    }
-
-    private bool HasModelAccess(Guid modelId, Guid organizationId)
-    {
-        if (permissions.Current.IsPlatformAdmin)
-        {
-            return true;
-        }
-
-        var roleIds = unitOfWork.Repository<UserRole>().Query().Where(r => r.UserId == permissions.Current.SubjectId)
-            .Select(r => r.RoleId).ToArray();
-        var organizationIds = OrganizationHierarchy.GetSelfAndAncestorIds(unitOfWork, organizationId);
-        var applicableGrants = unitOfWork.Repository<ModelGrant>().Query().Where(g => g.Enabled &&
-            (g.UserId == permissions.Current.SubjectId ||
-             (g.OrganizationId != null && organizationIds.Contains(g.OrganizationId.Value)) ||
-             (g.RoleId != null && roleIds.Contains(g.RoleId.Value)))).ToArray();
-        return applicableGrants.Length == 0 || applicableGrants.Any(g => g.ModelId == modelId);
     }
 
     private async Task RecordFailureAsync(ModelInvocationRequest request, ModelDefinition model, InvocationTarget target,

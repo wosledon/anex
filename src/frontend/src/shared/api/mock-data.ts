@@ -15,6 +15,7 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to support admin-managed identity providers in mock mode (2026-12-25).
+// Modified to give personal routes stable catalog and supplier references (2026-12-31).
 
 import type { components } from '../api-schema'
 import type {
@@ -518,11 +519,14 @@ const personalRoutes: PersonalRouteView[] = [
   {
     id: 'pr-1',
     name: 'Daily coding',
+    modelId: 'em-3',
     model: 'Atlas Code 70B',
     modelCode: 'atlas-code-70b',
     strategy: 'priority',
+    primarySupplierId: 'ps-default',
     primarySupplier: 'Enterprise default',
     primaryModel: 'atlas-code-70b',
+    backupSupplierId: 'ps-1',
     backupSupplier: 'My private pool',
     backupModel: 'qwen-coder-32b',
     status: 'active',
@@ -530,11 +534,14 @@ const personalRoutes: PersonalRouteView[] = [
   {
     id: 'pr-2',
     name: 'Deep research',
+    modelId: 'em-4',
     model: 'Meridian Reason',
     modelCode: 'meridian-reason',
     strategy: 'lowest-cost',
+    primarySupplierId: 'ps-1',
     primarySupplier: 'My private pool',
     primaryModel: 'deepseek-r1',
+    backupSupplierId: 'ps-default',
     backupSupplier: 'Enterprise default',
     backupModel: 'meridian-reason',
     status: 'active',
@@ -542,9 +549,11 @@ const personalRoutes: PersonalRouteView[] = [
   {
     id: 'pr-3',
     name: 'Fast summaries',
+    modelId: 'em-2',
     model: 'Aurora 4.1 Mini',
     modelCode: 'aurora-4.1-mini',
     strategy: 'lowest-latency',
+    primarySupplierId: 'ps-default',
     primarySupplier: 'Enterprise default',
     primaryModel: 'aurora-4.1-mini',
     backupSupplier: '',

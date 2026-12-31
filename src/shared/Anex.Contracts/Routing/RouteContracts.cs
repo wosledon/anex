@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to distinguish catalog model codes and personal offers in route summaries (2026-12-31).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -181,7 +182,10 @@ public sealed record PersonalRouteSummary(
     [property: JsonPropertyName("backupSupplierId")] string? BackupSupplierId,
     [property: JsonPropertyName("backupSupplierName")] string? BackupSupplierName,
     [property: JsonPropertyName("status")] EntityStatus Status,
-    [property: JsonPropertyName("stopReason")] string? StopReason = null);
+    [property: JsonPropertyName("stopReason")] string? StopReason = null,
+    [property: JsonPropertyName("modelCode")] string? ModelCode = null,
+    [property: JsonPropertyName("primaryModelName")] string? PrimaryModelName = null,
+    [property: JsonPropertyName("backupModelName")] string? BackupModelName = null);
 
 public sealed record PersonalRouteDetail(
     [property: JsonPropertyName("route")] PersonalRouteSummary Route,

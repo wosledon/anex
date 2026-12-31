@@ -21,6 +21,7 @@
 // Modified to cover reservation-scoped settlement and budget currency safety (2026-12-29).
 // Modified to cover organization boundaries, quota subjects, and outbound address safety (2026-12-29).
 // Modified to cover auxiliary pagination, bounded cursor queries, and download disposal (2026-12-30).
+// Modified to verify model grant revocation stops bound personal routes (2026-12-31).
 
 using System.Linq.Expressions;
 using System.Net;
@@ -138,6 +139,7 @@ public sealed class ApplicationBehaviorTests
 
         var list = await service.GetPersonalSuppliersAsync(1, 50);
         Assert.Contains("offer", list.Value.Items.Single().ModelIds);
+        Assert.True(list.Value.Items.Single().PolicyConfirmed);
         var detail = await service.GetPersonalSupplierAsync(created.Value.Id);
         Assert.Equal("offer", detail.Value.Models.Single().ModelId);
         var routing = fixture.GetService<RoutingService>(s => s.AddScoped<IRoutingService, RoutingService>());
@@ -175,6 +177,58 @@ public sealed class ApplicationBehaviorTests
         var invalid = await service.CreatePersonalRouteAsync(request with { PrimaryModelId = Guid.NewGuid().ToString() });
         Assert.True(invalid.IsFailure);
         Assert.Equal("invalid-model", invalid.Error!.Code);
+
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "model", "Model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 4096, 512);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        var named = await service.CreatePersonalRouteAsync(request with { ModelId = model.Id.ToString(), ModelName = "Daily coding" });
+        Assert.True(named.IsSuccess, named.Error?.ToString());
+        var routes = fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().Query().ToDictionary(r => r.Id);
+        Assert.Null(routes[Guid.Parse(created.Value.Id)].ModelDefinitionId);
+        Assert.Equal(model.Id, routes[Guid.Parse(named.Value.Id)].ModelDefinitionId);
+    }
+
+    [Fact]
+    public async Task BoundPersonalRoutesRequireAccessAndStopWhenTheModelIsRevoked()
+    {
+        var fixture = new Fixture();
+        var context = fixture.EmployeeContext();
+        fixture.Permissions.Current = context;
+        await fixture.UnitOfWork.Repository<User>().AddAsync(new User(context.SubjectId, "route-owner", "Route owner",
+            "owner@example.invalid", context.OrganizationId!.Value));
+        var model = new Anex.Domain.Catalog.ModelDefinition(Guid.NewGuid(), "company-code", "Company model", Guid.NewGuid(),
+            Anex.Domain.ModelProtocol.OpenAiCompletions, "upstream", Anex.Domain.Catalog.ModelCapabilities.Text, 4096, 512);
+        var otherGrant = new ModelGrant { ModelId = Guid.NewGuid(), UserId = context.SubjectId };
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.ModelDefinition>().AddAsync(model);
+        await fixture.UnitOfWork.Repository<ModelGrant>().AddAsync(otherGrant);
+        var supplier = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), context.SubjectId, "Owned",
+            Anex.Domain.ModelProtocol.OpenAiCompletions, new Uri("https://personal.invalid/v1"), "BearerToken", "encrypted");
+        supplier.ConfirmPolicy(false, fixture.Clock.UtcNow);
+        var offer = supplier.AddModel("offer", "Upstream", null, null, "CNY", 4096);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().AddAsync(supplier);
+        await fixture.UnitOfWork.Repository<Anex.Domain.Catalog.PersonalModelOffer>().AddAsync(offer);
+        var service = fixture.GetService<RoutingService>(s => s.AddScoped<IRoutingService, RoutingService>());
+        var request = new CreatePersonalRouteRequest(model.Id.ToString(), "Daily coding", PersonalRouteStrategy.Priority,
+            supplier.Id.ToString(), offer.ModelName);
+
+        var denied = await service.CreatePersonalRouteAsync(request);
+        Assert.Equal(ResultErrorKind.NotFound, denied.Error!.Kind);
+        otherGrant.ModelId = model.Id;
+        var created = await service.CreatePersonalRouteAsync(request);
+        Assert.True(created.IsSuccess, created.Error?.ToString());
+        Assert.Equal(model.Id, fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().Query().Single().ModelDefinitionId);
+        await fixture.UnitOfWork.Repository<ModelGrant>().AddAsync(new ModelGrant { ModelId = Guid.NewGuid(), UserId = context.SubjectId });
+        otherGrant.Enabled = false;
+        var update = new UpdatePersonalRouteRequest("Renamed", PersonalRouteStrategy.Priority,
+            supplier.Id.ToString(), offer.ModelName, Anex.Contracts.Common.EntityStatus.Active);
+        var deniedUpdate = await service.UpdatePersonalRouteAsync(created.Value.Id, update);
+        Assert.Equal(ResultErrorKind.Conflict, deniedUpdate.Error!.Kind);
+        Assert.Equal("Daily coding", fixture.UnitOfWork.Repository<Anex.Domain.Routing.PersonalRoute>().Query().Single().ModelName);
+
+        var stopped = await service.GetPersonalRoutesAsync(1, 50);
+        var route = Assert.Single(stopped.Value.Items);
+        Assert.Equal(Anex.Contracts.Common.EntityStatus.Disabled, route.Status);
+        Assert.Equal("referenced-model-or-supplier-unavailable", route.StopReason);
     }
 
     [Fact]

@@ -13,7 +13,9 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified to compare route candidates in the configured base currency with locked rates (2026-12-25).
 // Modified to resolve enterprise routes for an explicitly selected model identity (2026-12-29).
+// Modified to bind personal routes to authorized models and return readable offer names (2026-12-31).
 
+using Anex.Application.Catalog;
 using Anex.Application.Common;
 using Anex.Application.Cost;
 using Anex.Contracts.Common;
@@ -207,15 +209,15 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
         ExecuteAsync(async () =>
         {
             await StopInvalidPersonalRoutesAsync();
-            var routes = UnitOfWork.Repository<PersonalRoute>().Query().Where(r => r.EmployeeId == Permissions.Current.SubjectId)
-                .OrderBy(r => r.ModelName).ToArray().Select(ToPersonalSummary).AsQueryable();
-            return await PageAsync(routes, page, pageSize);
+            var routes = PersonalRoutesWithDetails().Where(r => r.EmployeeId == Permissions.Current.SubjectId)
+                .OrderBy(r => r.ModelName).ThenBy(r => r.Id);
+            return await PageAsync(routes, page, pageSize, ToPersonalSummary);
         });
 
     public Task<Result<PersonalRouteDetail>> GetPersonalRouteAsync(string id) =>
         ExecuteAsync(async () =>
         {
-            var route = await UnitOfWork.Repository<PersonalRoute>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            var route = PersonalRoutesWithDetails().SingleOrDefault(r => r.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             EnsurePersonalOwner(route);
             var modelNodeId = $"model:{route.Id}";
             var strategyNodeId = $"strategy:{route.Id}";
@@ -247,14 +249,14 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
     public Task<Result<PersonalRouteSummary>> CreatePersonalRouteAsync(CreatePersonalRouteRequest request) =>
         ExecuteAsync(async () =>
         {
+            var model = ResolvePersonalModel(request.ModelId);
+            var enabled = DtoMapping.ToDomain(request.Status) == EntityStatus.Enabled;
+            var (primaryOffer, backupOffer) = ValidatePersonalRoute(model?.Id, request.PrimarySupplierId,
+                request.PrimaryModelId, request.BackupSupplierId, request.BackupModelId, enabled);
             var route = new PersonalRoute(Guid.NewGuid(), Permissions.Current.SubjectId, request.ModelName,
-                ToDomainStrategy(request.Strategy), ParseId(request.PrimarySupplierId),
-                ResolvePersonalModelOfferId(request.PrimarySupplierId, request.PrimaryModelId) ??
-                    throw new ApplicationException(400, "invalid-model", "A primary personal model is required."),
-                ParseNullableId(request.BackupSupplierId),
-                ResolvePersonalModelOfferId(request.BackupSupplierId, request.BackupModelId));
-            route.SetEnabled(DtoMapping.ToDomain(request.Status) == EntityStatus.Enabled, Clock.UtcNow);
-            await ValidatePersonalRouteAsync(route);
+                ToDomainStrategy(request.Strategy), ParseId(request.PrimarySupplierId), primaryOffer,
+                ParseNullableId(request.BackupSupplierId), backupOffer, model);
+            route.SetEnabled(enabled, Clock.UtcNow);
             await UnitOfWork.Repository<PersonalRoute>().AddAsync(route);
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("personal-route.create", "PersonalRoute", route.Id.ToString(), Serialize(new { request.ModelName, request.Strategy }), organizationId: Permissions.Current.OrganizationId);
@@ -264,15 +266,14 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
     public Task<Result<PersonalRouteSummary>> UpdatePersonalRouteAsync(string id, UpdatePersonalRouteRequest request) =>
         ExecuteAsync(async () =>
         {
-            var route = await UnitOfWork.Repository<PersonalRoute>().FindAsync(ParseId(id)) ?? throw new KeyNotFoundException();
+            var route = PersonalRoutesWithDetails().SingleOrDefault(r => r.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             EnsurePersonalOwner(route);
+            var enabled = DtoMapping.ToDomain(request.Status) == EntityStatus.Enabled;
+            var (primaryOffer, backupOffer) = ValidatePersonalRoute(route.ModelDefinitionId, request.PrimarySupplierId,
+                request.PrimaryModelId, request.BackupSupplierId, request.BackupModelId, enabled);
             route.Update(request.ModelName, ToDomainStrategy(request.Strategy), ParseId(request.PrimarySupplierId),
-                ResolvePersonalModelOfferId(request.PrimarySupplierId, request.PrimaryModelId) ??
-                    throw new ApplicationException(400, "invalid-model", "A primary personal model is required."),
-                ParseNullableId(request.BackupSupplierId),
-                ResolvePersonalModelOfferId(request.BackupSupplierId, request.BackupModelId), Clock.UtcNow);
-            route.SetEnabled(DtoMapping.ToDomain(request.Status) == EntityStatus.Enabled, Clock.UtcNow);
-            await ValidatePersonalRouteAsync(route);
+                primaryOffer, ParseNullableId(request.BackupSupplierId), backupOffer, Clock.UtcNow);
+            route.SetEnabled(enabled, Clock.UtcNow);
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("personal-route.update", "PersonalRoute", id, Serialize(new { request.ModelName, request.Status }), organizationId: Permissions.Current.OrganizationId);
             return ToPersonalSummary(route);
@@ -358,10 +359,15 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             return;
         }
 
-        foreach (var route in UnitOfWork.Repository<PersonalRoute>().Query(r => r.PrimarySupplier, r => r.FallbackSupplier, r => r.PrimaryModelOffer, r => r.FallbackModelOffer)
-                     .Where(r => r.EmployeeId == user.Id && r.Status == EntityStatus.Enabled && r.StopReason == null).ToArray())
+        var routes = PersonalRoutesWithDetails()
+            .Where(r => r.EmployeeId == user.Id && r.Status == EntityStatus.Enabled && r.StopReason == null).ToArray();
+        var availableModelIds = routes.Any(r => r.ModelDefinitionId.HasValue)
+            ? AvailablePersonalModels().Select(m => m.Id).ToHashSet() : [];
+        var stopped = false;
+        foreach (var route in routes)
         {
-            var primaryInvalid = route.PrimarySupplier is null || route.PrimarySupplier.Status != EntityStatus.Enabled ||
+            var modelInvalid = route.ModelDefinitionId.HasValue && !availableModelIds.Contains(route.ModelDefinitionId.Value);
+            var primaryInvalid = modelInvalid || route.PrimarySupplier is null || route.PrimarySupplier.Status != EntityStatus.Enabled ||
                                  route.PrimarySupplier.EmployeeId != user.Id || route.PrimaryModelOffer is null ||
                                  route.PrimaryModelOffer.Status != EntityStatus.Enabled || route.PrimaryModelOffer.SupplierId != route.PrimarySupplierId;
             var backupInvalid = route.FallbackSupplierId is not null &&
@@ -371,10 +377,34 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             if (primaryInvalid || backupInvalid)
             {
                 route.Stop("referenced-model-or-supplier-unavailable", Clock.UtcNow);
+                stopped = true;
             }
         }
 
-        await UnitOfWork.SaveChangesAsync();
+        if (stopped)
+        {
+            await UnitOfWork.SaveChangesAsync();
+        }
+    }
+
+    private IQueryable<PersonalRoute> PersonalRoutesWithDetails() =>
+        UnitOfWork.Repository<PersonalRoute>().Query(r => r.ModelDefinition, r => r.PrimarySupplier, r => r.FallbackSupplier,
+            r => r.PrimaryModelOffer, r => r.FallbackModelOffer);
+
+    private IQueryable<ModelDefinition> AvailablePersonalModels() =>
+        ModelAccess.ForSubject(UnitOfWork, Permissions.Current, Permissions.Current.OrganizationId)
+            .Where(m => m.Status == EntityStatus.Enabled && (m.ConfigurationSource != "ModelsDev" || m.IsCustomOverride));
+
+    private ModelDefinition? ResolvePersonalModel(string id)
+    {
+        // Legacy clients passed a model name rather than a catalog ID.
+        if (!Guid.TryParse(id, out var modelId))
+        {
+            return null;
+        }
+
+        return AvailablePersonalModels().SingleOrDefault(m => m.Id == modelId) ??
+            throw new ApplicationException(404, "model-not-found", "The requested model is unavailable.");
     }
 
     private Guid? ResolvePersonalModelOfferId(string? supplierId, string? modelId)
@@ -397,34 +427,44 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             "The selected personal model does not belong to the supplier.");
     }
 
-    private async Task ValidatePersonalRouteAsync(PersonalRoute route)
+    private (Guid Primary, Guid? Backup) ValidatePersonalRoute(Guid? modelId, string primarySupplierId,
+        string primaryModelId, string? backupSupplierId, string? backupModelId, bool enabled)
     {
+        if (enabled && modelId.HasValue && !AvailablePersonalModels().Any(m => m.Id == modelId))
+        {
+            throw new ApplicationException(409, "model-unavailable", "The selected company model is no longer available.");
+        }
+
+        var primary = ParseId(primarySupplierId);
+        var backup = ParseNullableId(backupSupplierId);
         var suppliers = UnitOfWork.Repository<PersonalSupplier>().Query(s => s.Models)
-            .Where(s => s.Id == route.PrimarySupplierId || s.Id == route.FallbackSupplierId).ToArray();
+            .Where(s => s.Id == primary || s.Id == backup).ToArray();
         foreach (var supplier in suppliers)
         {
-            if (supplier.EmployeeId != route.EmployeeId || supplier.Status != EntityStatus.Enabled || !supplier.PolicyConfirmed)
+            if (supplier.EmployeeId != Permissions.Current.SubjectId || supplier.Status != EntityStatus.Enabled || !supplier.PolicyConfirmed)
             {
                 throw new ApplicationException(409, "supplier-unavailable", "Personal routes require an enabled, owned supplier with accepted policy.");
             }
         }
 
-        var offer = UnitOfWork.Repository<PersonalModelOffer>().Query().SingleOrDefault(m => m.Id == route.PrimaryModelOfferId);
-        if (offer is null || offer.SupplierId != route.PrimarySupplierId || offer.Status != EntityStatus.Enabled)
+        var primaryOffer = ResolvePersonalModelOfferId(primarySupplierId, primaryModelId) ?? Guid.Empty;
+        var offer = UnitOfWork.Repository<PersonalModelOffer>().Query().SingleOrDefault(m => m.Id == primaryOffer);
+        if (offer is null || offer.SupplierId != primary || offer.Status != EntityStatus.Enabled)
         {
             throw new ApplicationException(400, "invalid-model", "The primary model does not belong to the selected supplier.");
         }
 
-        if (route.FallbackModelOfferId is { } fallback)
+        var backupOffer = ResolvePersonalModelOfferId(backupSupplierId, backupModelId);
+        if (backupOffer is { } fallback)
         {
-            var backup = UnitOfWork.Repository<PersonalModelOffer>().Query().SingleOrDefault(m => m.Id == fallback);
-            if (backup is null || backup.SupplierId != route.FallbackSupplierId || backup.Status != EntityStatus.Enabled)
+            var fallbackOffer = UnitOfWork.Repository<PersonalModelOffer>().Query().SingleOrDefault(m => m.Id == fallback);
+            if (fallbackOffer is null || fallbackOffer.SupplierId != backup || fallbackOffer.Status != EntityStatus.Enabled)
             {
                 throw new ApplicationException(400, "invalid-backup-model", "The backup model does not belong to the selected supplier.");
             }
         }
 
-        await Task.CompletedTask;
+        return (primaryOffer, backupOffer);
     }
 
     private RouteValidationResult Validate(RoutingDomain.RouteDefinition route)
@@ -459,9 +499,10 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
     }
 
     private static PersonalRouteSummary ToPersonalSummary(PersonalRoute route) =>
-        new(route.Id.ToString(), route.EmployeeId.ToString(), route.PrimaryModelOfferId.ToString(), route.ModelName,
+        new(route.Id.ToString(), route.EmployeeId.ToString(), (route.ModelDefinitionId ?? route.PrimaryModelOfferId).ToString(), route.ModelName,
             ToPersonalStrategy(route.Strategy), route.PrimarySupplierId.ToString(), route.PrimarySupplier?.Name ?? "Supplier",
-            route.FallbackSupplierId?.ToString(), route.FallbackSupplier?.Name, DtoMapping.ToContract(route.Status), route.StopReason);
+            route.FallbackSupplierId?.ToString(), route.FallbackSupplier?.Name, DtoMapping.ToContract(route.Status), route.StopReason,
+            route.ModelDefinition?.Code ?? route.ModelName, route.PrimaryModelOffer?.ModelName, route.FallbackModelOffer?.ModelName);
 
     private void EnsurePersonalOwner(PersonalRoute route)
     {

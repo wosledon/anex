@@ -16,6 +16,7 @@
 // Modified to retain cached input pricing on personal supplier offers (2026-12-25).
 // Modified to keep personal routes enabled when a supplier connection test fails (2026-12-25).
 // Modified to explicitly track newly added personal model offers (2026-12-25).
+// Modified to share employee catalog grants with personal routing (2026-12-31).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -199,19 +200,9 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
         ExecuteAsync(() =>
         {
             var context = Permissions.Current;
-            var organizationIds = OrganizationHierarchy.GetSelfAndAncestorIds(UnitOfWork, context.OrganizationId);
-            var roleIds = UnitOfWork.Repository<UserRole>().Query().Where(r => r.UserId == context.SubjectId)
-                .Select(r => r.RoleId).ToArray();
-            var grants = UnitOfWork.Repository<ModelGrant>().Query().Where(g => g.Enabled &&
-                (g.UserId == context.SubjectId ||
-                 (g.OrganizationId != null && organizationIds.Contains(g.OrganizationId.Value)) ||
-                 (g.RoleId != null && roleIds.Contains(g.RoleId.Value)) ||
-                 context.IsPlatformAdmin))
-                .Select(g => g.ModelId).ToHashSet();
-            var models = UnitOfWork.Repository<ModelDefinition>().Query(m => m.Prices, m => m.Aliases)
+            var models = ModelAccess.ForSubject(UnitOfWork, context, context.OrganizationId)
                 .Where(m => m.Status == EntityStatus.Enabled && (m.ConfigurationSource != "ModelsDev" || m.IsCustomOverride))
-                .OrderBy(m => m.Code).ToArray()
-                .Where(m => grants.Contains(m.Id) || grants.Count == 0)
+                .OrderBy(m => m.Code).ThenBy(m => m.Id).ToArray()
                 .Where(m => string.IsNullOrWhiteSpace(search) || m.DisplayName.Contains(search, StringComparison.OrdinalIgnoreCase))
                 .Where(m => capability is null || capability.ToLowerInvariant() switch
                 {
@@ -310,7 +301,7 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                     .Where(m => m.Status == EntityStatus.Enabled);
                 return new PersonalSupplierSummary(s.Id.ToString(), s.EmployeeId.ToString(),
                     s.Name, DtoMapping.ToContract(s.Protocol), DtoMapping.ToContract(s.Status), s.IsEnterpriseDefault,
-                    !string.IsNullOrWhiteSpace(s.EncryptedSecret), offers.Select(m => m.ModelName).ToArray(), s.Healthy);
+                    !string.IsNullOrWhiteSpace(s.EncryptedSecret), offers.Select(m => m.ModelName).ToArray(), s.Healthy, s.PolicyConfirmed);
             }).AsQueryable(), page, pageSize);
         });
 

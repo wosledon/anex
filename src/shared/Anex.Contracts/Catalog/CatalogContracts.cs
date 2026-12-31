@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for models.dev supplier and model selection (2026-12-22).
+// Modified to expose personal supplier policy readiness to route editors (2026-12-31).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -203,7 +204,8 @@ public sealed record PersonalSupplierSummary(
     [property: JsonPropertyName("isEnterpriseDefault")] bool IsEnterpriseDefault,
     [property: JsonPropertyName("credentialConfigured")] bool CredentialConfigured,
     [property: JsonPropertyName("modelIds")] IReadOnlyList<string> ModelIds,
-    [property: JsonPropertyName("healthy")] bool? Healthy = null);
+    [property: JsonPropertyName("healthy")] bool? Healthy = null,
+    [property: JsonPropertyName("policyConfirmed")] bool PolicyConfirmed = false);
 
 public sealed record PersonalSupplierDetail(
     [property: JsonPropertyName("supplier")] PersonalSupplierSummary Supplier,
