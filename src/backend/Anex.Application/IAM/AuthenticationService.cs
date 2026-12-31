@@ -18,6 +18,7 @@
 // Modified to resolve admin-managed identity providers from persistence (2026-12-25).
 // Modified to throttle last-activity writes during session validation (2026-12-29).
 // Modified to scope sign-in failure metrics and exclude non-login authentication failures (2026-12-29).
+// Modified to isolate session revocation and preserve verified authentication context (2026-12-31).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -493,7 +494,11 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             return new RevokeResponse(true, session.Id.ToString());
         });
 
-    public Task<Result<LogoutResponse>> LogoutAsync(LogoutRequest request) =>
+    public Task<Result<LogoutResponse>> LogoutAsync(LogoutRequest request) => RevokeOwnSessionsAsync(request, false);
+
+    public Task<Result<LogoutResponse>> RevokeOtherSessionsAsync() => RevokeOwnSessionsAsync(new LogoutRequest(null, false), true);
+
+    private Task<Result<LogoutResponse>> RevokeOwnSessionsAsync(LogoutRequest request, bool exceptCurrent) =>
         ExecuteAsync(async () =>
         {
             var context = Permissions.Current;
@@ -502,23 +507,39 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
                 throw new UnauthorizedAccessException();
             }
 
-            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query().Where(s => s.UserId == context.SubjectId &&
-                s.Status == EntityStatus.Enabled && s.RefreshExpiresAt > Clock.UtcNow);
-            if (!request.RevokeAllDevices)
+            var query = UnitOfWork.Repository<Session>().Query(s => s.RefreshTokens)
+                .Where(s => s.UserId == context.SubjectId && s.Status == EntityStatus.Enabled && s.RefreshExpiresAt > Clock.UtcNow);
+            if (exceptCurrent)
             {
-                var sessionId = request.SessionId is null ? context.SessionId?.ToString() : request.SessionId;
-                query = query.Where(s => s.Id == ParseId(sessionId!));
+                var currentId = RequireCurrentSession(context);
+                query = query.Where(s => s.Id != currentId);
+            }
+            else if (!request.RevokeAllDevices)
+            {
+                var sessionId = ParseId(request.SessionId ?? context.SessionId?.ToString() ?? string.Empty);
+                query = query.Where(s => s.Id == sessionId);
             }
 
             var sessions = query.ToArray();
-            foreach (var session in sessions)
+            var result = await UnitOfWork.InTransactionAsync(async () =>
             {
-                session.Revoke(Clock.UtcNow, "logout");
+                foreach (var session in sessions)
+                {
+                    session.Revoke(Clock.UtcNow, exceptCurrent ? "revoke-others" : "logout");
+                }
+
+                await UnitOfWork.SaveChangesAsync();
+                await AuditAsync(exceptCurrent ? "auth.sessions.revoke-others" : "auth.logout", "Session",
+                    context.SessionId?.ToString() ?? string.Empty, Serialize(new { count = sessions.Length }),
+                    category: "Authentication", organizationId: context.OrganizationId);
+                return Result.Success(new LogoutResponse(true, sessions.Length));
+            });
+            if (result.IsFailure)
+            {
+                throw new ApplicationException(409, "session-revoke-conflict", "The session revocation conflicted with another request.");
             }
 
-            await UnitOfWork.SaveChangesAsync();
-            await AuditAsync("auth.logout", "Session", context.SessionId?.ToString() ?? string.Empty, category: "Authentication", organizationId: context.OrganizationId);
-            return new LogoutResponse(true, sessions.Length);
+            return result.Value;
         });
 
     public Task<Result<UserInfoResponse>> GetUserInfoAsync() =>
@@ -550,45 +571,42 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
                 throw new UnauthorizedAccessException();
             }
 
-            return PageAsync(UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User).Where(s => s.UserId == context.SubjectId)
-                .OrderByDescending(s => s.LastActivityAt).ToArray().Select(s => ToDeviceSession(s, context.SessionId)).AsQueryable(), page, pageSize);
+            var query = UnitOfWork.Repository<Session>().Query(s => s.Device).Where(s => s.UserId == context.SubjectId)
+                .OrderByDescending(s => s.LastActivityAt).ThenByDescending(s => s.Id);
+            return PageAsync(query, page, pageSize, session => ToDeviceSession(session, context.SessionId));
         });
 
     public Task<Result<PagedResponse<DeviceSessionResponse>>> GetDevicesAsync(int page, int pageSize) =>
         ExecuteAsync(() =>
         {
-            Permissions.Current.Require(Anex.Domain.Permissions.SessionRead);
             var context = Permissions.Current;
-            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User);
-            if (!context.IsPlatformAdmin)
-            {
-                query = query.Where(s => s.UserId == context.SubjectId || context.OrganizationScope.Contains(s.OrganizationId));
-            }
-
-            return PageAsync(query.OrderByDescending(s => s.LastActivityAt).ToArray()
-                .Select(s => ToDeviceSession(s, context.SessionId)).AsQueryable(), page, pageSize);
+            var query = VisibleSessions(context).OrderByDescending(s => s.LastActivityAt).ThenByDescending(s => s.Id);
+            return PageAsync(query, page, pageSize, session => ToDeviceSession(session, context.SessionId));
         }, Anex.Domain.Permissions.SessionRead);
+
+    private IQueryable<Session> VisibleSessions(PermissionContext context)
+    {
+        context.Require(Anex.Domain.Permissions.SessionRead);
+        var query = UnitOfWork.Repository<Session>().Query(s => s.Device);
+        return context.IsPlatformAdmin ? query : query.Where(s =>
+            s.UserId == context.SubjectId || context.OrganizationScope.Contains(s.OrganizationId));
+    }
 
     public Task<Result<string>> ExportDevicesAsync() =>
         ExecuteAsync(() =>
         {
-            Permissions.Current.Require(Anex.Domain.Permissions.SessionRead);
-            var context = Permissions.Current;
-            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query(s => s.Device, s => s.User);
-            if (!context.IsPlatformAdmin)
-            {
-                query = query.Where(s => s.UserId == context.SubjectId || context.OrganizationScope.Contains(s.OrganizationId));
-            }
-
             var csv = new System.Text.StringBuilder("sessionId,employeeId,orgNodeId,clientType,device,lastActivityAt,status\n");
-            foreach (var session in query.ToArray())
+            foreach (var session in VisibleSessions(Permissions.Current).OrderByDescending(s => s.LastActivityAt).ThenByDescending(s => s.Id).ToArray())
             {
                 csv.AppendLine(Anex.Application.Common.CsvEncoder.Line(session.Id, session.UserId, session.OrganizationId, session.ClientId,
-                    session.Device?.DisplayName, session.LastActivityAt.ToString("O"), session.Status));
+                    session.Device?.DisplayName, session.LastActivityAt.ToString("O"), SessionStatus(session)));
             }
 
             return Task.FromResult(csv.ToString());
         }, Anex.Domain.Permissions.SessionRead);
+
+    private static Guid RequireCurrentSession(PermissionContext context) =>
+        context.SessionId is { } id && id != Guid.Empty ? id : throw new UnauthorizedAccessException();
 
     public Task<Result<RevokeResponse>> RevokeDeviceAsync(RevokeDeviceRequest request) =>
         ExecuteAsync(async () =>
@@ -600,8 +618,39 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             }
 
             var deviceId = ParseId(request.DeviceId);
+            if (request.SessionId is not null)
+            {
+                var selectedId = ParseId(request.SessionId);
+                if (selectedId == RequireCurrentSession(context))
+                {
+                    throw new ApplicationException(409, "current-session", "Use sign out to end the current session.");
+                }
+
+                var selected = UnitOfWork.Repository<Session>().Query(s => s.RefreshTokens).SingleOrDefault(s =>
+                    s.Id == selectedId && s.DeviceId == deviceId && s.UserId == context.SubjectId);
+                if (selected is null || !selected.IsActive(Clock.UtcNow))
+                {
+                    return new RevokeResponse(false, selectedId.ToString());
+                }
+
+                var revocation = await UnitOfWork.InTransactionAsync(async () =>
+                {
+                    selected.Revoke(Clock.UtcNow, "session-revoked");
+                    await UnitOfWork.SaveChangesAsync();
+                    await AuditAsync("auth.session.revoke", "Session", selectedId.ToString(),
+                        category: "Authentication", organizationId: selected.OrganizationId);
+                    return Result.Success(new RevokeResponse(true, selectedId.ToString()));
+                });
+                if (revocation.IsFailure)
+                {
+                    throw new ApplicationException(409, "session-revoke-conflict", "The session revocation conflicted with another request.");
+                }
+
+                return revocation.Value;
+            }
+
             var device = await UnitOfWork.Repository<Device>().FindAsync(deviceId);
-            var sessions = UnitOfWork.Repository<Session>().Query(s => s.Device).Where(s => s.DeviceId == deviceId).ToArray();
+            var sessions = UnitOfWork.Repository<Session>().Query(s => s.RefreshTokens).Where(s => s.DeviceId == deviceId).ToArray();
             if (sessions.Length == 0 && device is null)
             {
                 return new RevokeResponse(false, null);
@@ -629,6 +678,7 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
 
                 device?.Revoke(Clock.UtcNow);
                 await UnitOfWork.SaveChangesAsync();
+                await AuditAsync("auth.device.revoke", "Device", deviceId.ToString(), category: "Authentication", organizationId: organizationId);
                 return Result.Success();
             });
             if (result.IsFailure)
@@ -636,28 +686,31 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
                 throw new ApplicationException(409, "device-revoke-conflict", "The device revocation conflicted with another request.");
             }
 
-            await AuditAsync("auth.device.revoke", "Device", deviceId.ToString(), category: "Authentication", organizationId: organizationId);
-            return new RevokeResponse(true, sessions.FirstOrDefault()?.Id.ToString());
+            return new RevokeResponse(true, sessions.Length == 1 ? sessions[0].Id.ToString() : null);
         });
 
     public Task<Result<DeviceSecurityMetrics>> GetDeviceSecurityMetricsAsync() =>
         ExecuteAsync(() =>
         {
             var context = Permissions.Current;
-            Permissions.Current.Require(Anex.Domain.Permissions.SessionRead);
-            IQueryable<Session> query = UnitOfWork.Repository<Session>().Query(s => s.Device);
-            if (!context.IsPlatformAdmin)
+            var sessions = VisibleSessions(context);
+            var totals = sessions.GroupBy(_ => 1).Select(group => new
             {
-                query = query.Where(s => s.UserId == context.SubjectId);
-            }
-
-            var sessions = query.ToArray();
+                Renewals = group.Sum(s => (long)s.RefreshCount),
+                Replays = group.Sum(s => (long)s.ReplayCount),
+                Revoked = group.Count(s => s.Status == EntityStatus.Disabled),
+            }).SingleOrDefault();
+            var reportedMethods = sessions.Where(s => s.Status == EntityStatus.Enabled && s.RefreshExpiresAt > Clock.UtcNow &&
+                    (s.Device == null || s.Device.Status == EntityStatus.Enabled) && s.AuthenticationMethods != null && s.AuthenticationMethods != "")
+                .Select(s => s.AuthenticationMethods!).ToArray();
+            decimal? mfaCoverage = reportedMethods.Length == 0 ? null
+                : (decimal)reportedMethods.Count(methods => methods.Split(',').Contains("mfa", StringComparer.Ordinal)) / reportedMethods.Length;
             var organizationScope = context.OrganizationScope.Select(id => id.ToString()).ToHashSet();
             var failedLogins = UnitOfWork.Repository<AuditLog>().Query().Count(a =>
                 a.Action == "auth.password.failure" && a.Result == "Failure" &&
                 (context.IsPlatformAdmin || (a.OrganizationId != null && organizationScope.Contains(a.OrganizationId))));
-            return Task.FromResult(new DeviceSecurityMetrics(sessions.Sum(s => s.RefreshCount), sessions.Sum(s => s.ReplayCount),
-                sessions.Count(s => s.Status == EntityStatus.Disabled), failedLogins, sessions.Length > 0 ? 1m : 0m));
+            return Task.FromResult(new DeviceSecurityMetrics(totals?.Renewals ?? 0, totals?.Replays ?? 0,
+                totals?.Revoked ?? 0, failedLogins, mfaCoverage));
         }, Anex.Domain.Permissions.SessionRead);
 
     public Task<Result<SessionHeartbeatResponse>> HeartbeatAsync(SessionHeartbeatRequest request) =>
@@ -895,7 +948,7 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
             token.Consume(replacementId, Clock.UtcNow);
             session.RotateAccessToken(Clock.UtcNow, Clock.UtcNow.Add(tokenPolicy.AccessTokenLifetime));
             var response = await employeeTokens.IssueAsync(user!, device!, session, session.Scopes,
-                user!.LastLoginAt ?? Clock.UtcNow, (user.AuthenticationMethods ?? "pwd,mfa").Split(','));
+                session.AuthenticationTime ?? session.StartedAt, session.GetAuthenticationMethods());
             var replacement = new RefreshToken(replacementId, session.Id, Hash(response.RefreshToken!), token.ExpiresAt);
             await UnitOfWork.Repository<RefreshToken>().AddAsync(replacement);
             await UnitOfWork.SaveChangesAsync();
@@ -931,26 +984,37 @@ public sealed class AuthenticationService(IUnitOfWork unitOfWork, IPermissionCon
 
         device.Touch(Clock.UtcNow);
         var session = new Session(Guid.NewGuid(), user.Id, device.Id, user.OrganizationId, clientId, scopes,
-            Clock.UtcNow.Add(tokenPolicy.AccessTokenLifetime), Clock.UtcNow.Add(tokenPolicy.RefreshTokenLifetime));
+            Clock.UtcNow.Add(tokenPolicy.AccessTokenLifetime), Clock.UtcNow.Add(tokenPolicy.RefreshTokenLifetime),
+            authenticationTime, methods);
         await UnitOfWork.Repository<Session>().AddAsync(session);
-        var response = await employeeTokens.IssueAsync(user, device, session, scopes, authenticationTime, methods);
+        var response = await employeeTokens.IssueAsync(user, device, session, scopes, authenticationTime, session.GetAuthenticationMethods());
         await UnitOfWork.Repository<RefreshToken>().AddAsync(new RefreshToken(Guid.NewGuid(), session.Id,
             Hash(response.RefreshToken!), session.RefreshExpiresAt));
         user.RecordLogin(Clock.UtcNow, string.Join(',', methods));
         return response;
     }
 
-    private DeviceSessionResponse ToDeviceSession(Session session, Guid? currentSessionId) =>
-        new(new DeviceSummary(session.DeviceId.ToString(), session.UserId.ToString(), session.Device?.DisplayName ?? session.DeviceId.ToString(),
-                Enum.TryParse<ClientType>(session.ClientId, true, out var type) ? type : ClientType.Web,
-                session.Device?.OperatingSystem, null,
+    private TokenStatus SessionStatus(Session session) => session.Status != EntityStatus.Enabled ||
+        session.Device is { Status: not EntityStatus.Enabled } ? TokenStatus.Revoked
+        : session.IsActive(Clock.UtcNow) ? TokenStatus.Active : TokenStatus.Expired;
+
+    private static ClientType SessionClientType(string clientId) =>
+        Enum.TryParse<ClientType>(clientId.Replace("-", string.Empty), true, out var type) ? type : ClientType.Web;
+
+    private DeviceSessionResponse ToDeviceSession(Session session, Guid? currentSessionId)
+    {
+        var clientType = SessionClientType(session.ClientId);
+        return new DeviceSessionResponse(
+            new DeviceSummary(session.DeviceId.ToString(), session.UserId.ToString(), session.Device?.DisplayName ?? session.DeviceId.ToString(),
+                clientType, session.Device?.OperatingSystem, null,
                 session.Device?.Status == EntityStatus.Enabled ? DeviceStatus.Active : DeviceStatus.Revoked,
                 session.Device?.FirstSeenAt ?? session.StartedAt, session.Device?.LastSeenAt ?? session.LastActivityAt,
                 session.Id == currentSessionId),
             new SessionSummary(session.Id.ToString(), session.UserId.ToString(), session.OrganizationId.ToString(),
-                session.Device?.Identifier ?? session.DeviceId.ToString(), Enum.TryParse<ClientType>(session.ClientId, true, out var sessionType) ? sessionType : ClientType.Web,
-                session.Scopes, (session.User?.AuthenticationMethods ?? "pwd,mfa").Split(','), session.StartedAt, session.RefreshExpiresAt,
-                session.LastActivityAt, session.IsActive(Clock.UtcNow) ? TokenStatus.Active : TokenStatus.Revoked, session.Id == currentSessionId));
+                session.Device?.Identifier ?? session.DeviceId.ToString(), clientType, session.Scopes,
+                session.GetAuthenticationMethods(), session.StartedAt, session.RefreshExpiresAt, session.LastActivityAt,
+                SessionStatus(session), session.Id == currentSessionId));
+    }
 
     private static WorkloadIdentitySummary ToWorkloadSummary(WorkloadIdentity workload) =>
         new(workload.Id.ToString(), workload.Name, workload.OwnerUserId.ToString(), workload.OrganizationId.ToString(),

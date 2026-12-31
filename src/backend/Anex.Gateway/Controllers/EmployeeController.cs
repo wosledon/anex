@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified to publish personal routing and supplier response schemas (2026-12-31).
 // Modified to describe supplier writes and health probe results in OpenAPI (2026-12-31).
+// Modified to scope sign-out-others to the current employee session (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Application.Cost;
@@ -147,15 +148,12 @@ public sealed class EmployeeController(IAuthenticationService authentication, IC
     public Task<ActionResult> DevicesAsync([FromQuery] int page = 1, [FromQuery] int pageSize = 50) => Handle(authentication.GetMyDevicesAsync(page, pageSize));
 
     [HttpPost("me/devices/revoke")]
+    [ProducesResponseType(typeof(RevokeResponse), StatusCodes.Status200OK)]
     public Task<ActionResult> RevokeDeviceAsync(RevokeDeviceRequest request) => Handle(authentication.RevokeDeviceAsync(request));
 
     [HttpPost("me/devices/revoke-others")]
     [ProducesResponseType(typeof(LogoutResponse), StatusCodes.Status200OK)]
-    public async Task<ActionResult> RevokeOthersAsync()
-    {
-        var result = await authentication.LogoutAsync(new LogoutRequest(null, true));
-        return result.IsSuccess ? Ok(new LogoutResponse(true, result.Value.RevokedSessionCount)) : Handle(result);
-    }
+    public Task<ActionResult> RevokeOthersAsync() => Handle(authentication.RevokeOtherSessionsAsync());
 
     [HttpGet("me/approval-events")]
     public Task<ActionResult> ApprovalsAsync([FromQuery] string? status, [FromQuery] string? traceId,

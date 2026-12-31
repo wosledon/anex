@@ -233,6 +233,10 @@ aud, exp, iat, jti, auth_time, amr
 | POST | `/api/v1/admin/workloads/{id}/certificate` |
 | PUT | `/api/v1/admin/workloads/{id}` |
 
+`GET /api/v1/admin/devices` 按 `session.id` 分页，按最近活动和会话 ID 倒序排列。同一设备的不同登录分别返回，行标识使用 `session.id`，设备级撤销使用 `device.id`。已到期但未撤销的会话返回 `expired`，不返回 `active`。`POST /api/v1/admin/devices/{id}/revoke` 是设备级操作，撤销该设备在管理员可见范围内的全部会话并禁用设备，不等于退出单次登录。
+
+列表、导出和 `/metrics` 使用相同的本人或授权组织范围。`mfaCoverage` 为 `0..1` 的比例或 `null`：分母是当前范围内有认证方式记录的活跃会话数，分子是这些会话中明确上报 `amr=mfa` 的数量。没有可统计的活跃会话时返回 `null`，前端展示“未上报”，不推断为 0% 或 100%。
+
 ### 4.5 智能体资源与企业资产
 
 | 方法 | 路径 |
@@ -345,6 +349,10 @@ aud, exp, iat, jti, auth_time, amr
 | GET | `/api/v1/cli/connector/status` |
 
 员工接口不得返回公司路由映射、真实上游供应商、组织路由策略、公司调用量或公司成本。个人供应商凭据只写不可读。
+
+- `GET /api/v1/me/devices` 只返回本人会话。每行用 `session.id` 标识，`session.deviceId` 是设备标识，不能作为会话行 ID。
+- `POST /api/v1/me/devices/revoke` 传入 `deviceId` 和 `sessionId` 时仅撤销本人匹配的这一次登录，不封禁设备。当前会话返回 409，需使用正常退出；目标已失效、已撤销、标识不匹配或不属于本人时返回 `revoked=false`，不回退到设备级操作。仅传 `deviceId` 保留原有设备级撤销及共享设备权限校验。
+- `POST /api/v1/me/devices/revoke-others` 撤销本人除当前会话外的全部活跃会话，保留当前访问凭证和刷新 Cookie，返回实际撤销数量 `revokedSessionCount`；重复调用可为 0。它不会注销设备或影响其他员工，与 `POST /api/v1/auth/logout` 的全设备登出语义不同。
 
 事件信封字段：
 

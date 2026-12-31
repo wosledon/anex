@@ -7863,7 +7863,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfDeviceSessionResponse"];
+                        "application/json": components["schemas"]["PagedResponseOfDeviceSessionResponse"];
+                        "text/json": components["schemas"]["PagedResponseOfDeviceSessionResponse"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -8057,7 +8061,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["DeviceSecurityMetrics"];
+                        "application/json": components["schemas"]["DeviceSecurityMetrics"];
+                        "text/json": components["schemas"]["DeviceSecurityMetrics"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -8157,7 +8165,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["RevokeResponse"];
+                        "application/json": components["schemas"]["RevokeResponse"];
+                        "text/json": components["schemas"]["RevokeResponse"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -22290,7 +22302,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["RevokeResponse"];
+                        "application/json": components["schemas"]["RevokeResponse"];
+                        "text/json": components["schemas"]["RevokeResponse"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -23065,10 +23081,7 @@ export interface components {
         CallerType: "employee" | "workload";
         /** @enum {string} */
         CallStatus: "succeeded" | "failed" | "rejected" | "cancelled" | "timedOut";
-        /**
-         * @default 6
-         * @enum {string}
-         */
+        /** @enum {string} */
         ClientType: "anexCli" | "anexDesktop" | "codeCli" | "desktopAgent" | "idePlugin" | "zCode" | "web" | "service";
         ComplianceReportRequest: {
             standard: string;
@@ -23431,6 +23444,18 @@ export interface components {
             deviceId?: null | string;
             clientType: components["schemas"]["ClientType"];
             loginHint?: null | string;
+        };
+        DeviceSecurityMetrics: {
+            /** Format: int64 */
+            automaticRefreshCount: number | string;
+            /** Format: int64 */
+            replayDetectionCount: number | string;
+            /** Format: int64 */
+            forcedRevocationCount: number | string;
+            /** Format: int64 */
+            failedLoginCount: number | string;
+            /** Format: double */
+            mfaCoverage?: null | number | string;
         };
         DeviceSessionResponse: {
             device: components["schemas"]["DeviceSummary"];
@@ -24256,6 +24281,10 @@ export interface components {
             deviceId: string;
             sessionId?: null | string;
             reason?: null | string;
+        };
+        RevokeResponse: {
+            revoked: boolean;
+            sessionId?: null | string;
         };
         RevokeTokenRequest: {
             token: string;

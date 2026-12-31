@@ -13,6 +13,7 @@
 
 // Modified to retain the selected identity provider and verified authentication context (2026-12-24).
 // Modified to persist authentication time for the issued session (2026-12-24).
+// Modified to snapshot the authentication methods for each individual session (2026-12-31).
 
 namespace Anex.Domain.Iam;
 
@@ -66,7 +67,8 @@ public sealed class Device : AggregateRoot
 public sealed class Session : AggregateRoot
 {
     public Session(Guid id, Guid userId, Guid deviceId, Guid organizationId, string clientId,
-        string scopes, DateTimeOffset accessExpiresAt, DateTimeOffset refreshExpiresAt)
+        string scopes, DateTimeOffset accessExpiresAt, DateTimeOffset refreshExpiresAt,
+        DateTimeOffset? authenticationTime = null, IReadOnlyCollection<string>? authenticationMethods = null)
         : base(id)
     {
         UserId = userId;
@@ -76,6 +78,10 @@ public sealed class Session : AggregateRoot
         Scopes = Require(scopes, nameof(scopes));
         AccessExpiresAt = accessExpiresAt;
         RefreshExpiresAt = refreshExpiresAt;
+        AuthenticationTime = authenticationTime?.ToUniversalTime();
+        AuthenticationMethods = authenticationMethods is { Count: > 0 }
+            ? string.Join(',', authenticationMethods.Where(method => !string.IsNullOrWhiteSpace(method)).Select(method => method.Trim()).Distinct())
+            : null;
         StartedAt = DateTimeOffset.UtcNow;
         LastActivityAt = StartedAt;
         Status = EntityStatus.Enabled;
@@ -88,6 +94,8 @@ public sealed class Session : AggregateRoot
     public Guid OrganizationId { get; private set; }
     public string ClientId { get; private set; } = string.Empty;
     public string Scopes { get; private set; } = string.Empty;
+    public DateTimeOffset? AuthenticationTime { get; private set; }
+    public string? AuthenticationMethods { get; private set; }
     public DateTimeOffset StartedAt { get; private set; }
     public DateTimeOffset AccessExpiresAt { get; private set; }
     public DateTimeOffset RefreshExpiresAt { get; private set; }
@@ -103,6 +111,9 @@ public sealed class Session : AggregateRoot
 
     public bool IsActive(DateTimeOffset now) =>
         Status == EntityStatus.Enabled && now < RefreshExpiresAt;
+
+    public IReadOnlyList<string> GetAuthenticationMethods() => string.IsNullOrWhiteSpace(AuthenticationMethods)
+        ? [] : AuthenticationMethods.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     public bool HasScope(string scope) =>
         Scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(scope);

@@ -14,6 +14,7 @@
 // Modified to cover cached personal prices and reservation state transitions (2026-12-25).
 // Modified to cover fractional monetary and whole-number quota limits (2026-12-29).
 // Modified to cover pending reservation lease extension (2026-12-29).
+// Modified to verify immutable session authentication context during refresh (2026-12-31).
 
 using Anex.Domain;
 using Anex.Domain.Catalog;
@@ -44,6 +45,23 @@ public sealed class DomainInvariantTests
 
         Assert.True(Organization.WouldCreateCycle(root, grandchild, parents));
         Assert.False(Organization.WouldCreateCycle(grandchild, root, parents));
+    }
+
+    [Fact]
+    public void RefreshingASessionDoesNotReplaceItsOriginalAuthenticationContext()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var authenticatedAt = now.AddMinutes(-20).ToOffset(TimeSpan.FromHours(2));
+        var session = new Session(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "cli", "model:invoke",
+            now, now.AddHours(8), authenticatedAt, ["pwd", " pwd ", ""]);
+
+        session.RotateAccessToken(now.AddMinutes(5), now.AddMinutes(20));
+
+        Assert.Equal(authenticatedAt, session.AuthenticationTime);
+        Assert.Equal(TimeSpan.Zero, session.AuthenticationTime!.Value.Offset);
+        Assert.Equal(["pwd"], session.GetAuthenticationMethods());
+        Assert.Empty(new Session(Guid.NewGuid(), session.UserId, session.DeviceId, session.OrganizationId, "cli", "model:invoke",
+            now, now.AddHours(8)).GetAuthenticationMethods());
     }
 
     [Fact]
