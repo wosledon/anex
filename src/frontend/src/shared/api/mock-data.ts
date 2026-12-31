@@ -20,6 +20,8 @@
 // Modified to match case-insensitive offer IDs and prevent rapid mock organization collisions (2026-12-31).
 // Modified to preview and apply distinct employee transfers and organization subtree moves (2026-12-31).
 // Modified to model individual sign-outs, other sessions and device-wide revocation (2026-12-31).
+// Modified to return native employee model test responses (2026-12-31).
+// Modified to honor scoped call filters, server pagination and filtered exports (2026-12-31).
 
 import type { components } from '../api-schema'
 import { collectDescendants } from '../organization-tree'
@@ -2399,6 +2401,47 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
     users = users.filter((item) => item.id !== id)
     adjustMembershipTotals(current.organizationId, undefined)
     return { id, deleted: true } as T
+  }
+  if (method === 'POST' && ['/v1/chat/completions', '/v1/responses', '/v1/messages', '/v1/embeddings', '/v1/rerank'].includes(url.pathname)) {
+    const { model } = JSON.parse(String(init.body ?? '{}')) as { model: string }
+    const traceId = new Headers(init.headers).get('X-Trace-Id')
+    if (traceId && /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(traceId) && !usage.some((row) => row.traceId === traceId)) {
+      const retrieval = url.pathname === '/v1/embeddings' || url.pathname === '/v1/rerank'
+      usage.unshift({
+        id: `usage-${traceId}`, occurredAt: new Date().toISOString(), resource: model, resourceId: model,
+        type: 'model', status: 'success', tokens: retrieval ? 12 : 16, cost: 0.001, currency: 'CNY', latency: 84, traceId,
+      })
+    }
+    if (url.pathname === '/v1/embeddings') {
+      return {
+        object: 'list', model, data: [{ object: 'embedding', index: 0, embedding: [0.1, 0.2, 0.3] }],
+        usage: { prompt_tokens: 12, total_tokens: 12 },
+      } as T
+    }
+    if (url.pathname === '/v1/rerank') {
+      return {
+        id: 'rerank-mock', object: 'list', model, results: [{ index: 0, relevance_score: 0.9 }, { index: 1, relevance_score: 0.4 }],
+        usage: { input_tokens: 12, total_tokens: 12 },
+      } as T
+    }
+    if (url.pathname === '/v1/messages') {
+      return {
+        id: 'msg-mock', type: 'message', role: 'assistant', model, content: [{ type: 'text', text: 'Mock response.' }],
+        stop_reason: 'end_turn', usage: { input_tokens: 12, output_tokens: 4 },
+      } as T
+    }
+    if (url.pathname === '/v1/responses') {
+      return {
+        id: 'resp-mock', object: 'response', status: 'completed', model,
+        output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Mock response.' }] }],
+        usage: { input_tokens: 12, output_tokens: 4, total_tokens: 16 },
+      } as T
+    }
+    return {
+      id: 'chatcmpl-mock', object: 'chat.completion', model,
+      choices: [{ index: 0, message: { role: 'assistant', content: 'Mock response.' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 },
+    } as T
   }
   if (method !== 'GET' && method !== 'HEAD') {
     return { ok: true, id: `created-${Date.now()}` } as T

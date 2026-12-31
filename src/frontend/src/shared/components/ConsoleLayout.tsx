@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to keep page titles and mobile account shortcuts readable (2026-12-31).
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the cross-surface Anex console redesign (2026-12-20).
 // Modified for the soot and lime console redesign (2026-12-23).
@@ -532,7 +533,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                 sx={{ color: 'text.disabled', fontSize: 14, display: { xs: 'none', sm: 'block' } }}
                 aria-hidden="true"
               />
-              <Typography noWrap sx={{ fontSize: 13, fontWeight: 500, minWidth: 0, lineHeight: 1.35 }}>
+              <Typography noWrap title={t(current?.label ?? 'Overview')} sx={{ fontSize: 13, fontWeight: 500, minWidth: 0, lineHeight: 1.35 }}>
                 {t(current?.label ?? 'Overview')}
               </Typography>
             </Stack>
@@ -549,7 +550,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                     : t('Live updates reconnecting')
               }
             >
-              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mr: { xs: 0, sm: 1 } }}>
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mr: { xs: 0, sm: 1 }, display: simulated ? { xs: 'none', sm: 'flex' } : 'flex' }}>
                 <Box
                   role="img"
                   aria-label={t(simulated ? 'Demo realtime stream' : connected ? 'Live updates connected' : 'Live updates reconnecting')}
@@ -587,7 +588,7 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
                   to={quickPath}
                   aria-label={t(quickLabel)}
                   sx={{
-                    display: variant === 'admin' ? { xs: 'none', sm: 'inline-flex' } : 'inline-flex',
+                    display: { xs: 'none', sm: 'inline-flex' },
                     width: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
                     height: { xs: tokens.buttonHeightLarge, md: tokens.controlHeight },
                   }}
@@ -660,6 +661,11 @@ export function ConsoleLayout({ variant, children }: { variant: 'admin' | 'emplo
             </Box>
           </MenuItem>
           <Divider sx={{ borderColor: 'divider', my: 0.5 }} />
+          {quickPage ? (
+            <MenuItem component={Link} to={quickPath} onClick={() => setAnchor(null)} sx={{ display: { xs: 'flex', sm: 'none' } }}>
+              {t(quickLabel)}
+            </MenuItem>
+          ) : null}
           {canOpenDevices ? (
             <MenuItem component={Link} to={devicesPath} onClick={() => setAnchor(null)}>
               {t(variant === 'admin' ? 'Login & devices' : 'Login devices')}

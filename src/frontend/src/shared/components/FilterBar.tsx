@@ -13,6 +13,7 @@
 // Modified to prevent mobile filter fields from stretching over the results (2026-12-30).
 // Modified to allow atomic reset of URL-backed filters (2026-12-31).
 // Modified to preserve user-provided organization labels while translating system copy (2026-12-31).
+// Modified to give empty filters explicit labels and flexible sizing (2026-12-31).
 
 import { type ReactNode } from 'react'
 import Stack from '@mui/material/Stack'
@@ -26,6 +27,8 @@ export type SelectFilter = {
   label: string
   value: string
   options: { value: string; label: ReactNode }[]
+  emptyLabel?: string
+  width?: number
   onChange: (value: string) => void
 }
 
@@ -75,9 +78,11 @@ export function FilterBar({
           label={t(filter.label)}
           value={filter.value}
           onChange={(event) => filter.onChange(event.target.value)}
-          options={filter.options}
+          options={filter.emptyLabel && !filter.options.some((option) => option.value === '')
+            ? [{ value: '', label: filter.emptyLabel }, ...filter.options]
+            : filter.options}
           fullWidth={false}
-          sx={{ width: { xs: '100%', sm: 148 }, minWidth: 0 }}
+          sx={{ width: { xs: '100%', sm: filter.width ?? 148 }, minWidth: 0 }}
         />
       ))}
       <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: { md: 0 }, flexShrink: 0, alignSelf: { sm: 'flex-end' } }} flexWrap="wrap">
