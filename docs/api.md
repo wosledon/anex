@@ -1,6 +1,6 @@
 # Anex API 文档
 
-> 2026-12-31 修改：补充个人路由的模型绑定、展示字段和旧客户端兼容行为。
+> 2026-12-31 修改：补充个人路由的模型绑定、原生协议、供应商政策与旧客户端兼容行为。
 
 > 本文按当前 Gateway Controller、OpenAPI 生成结果和前端/客户端调用方式整理。2026-12-20 的运行快照包含 178 个 OpenAPI 路径、214 个操作；请求参数、响应 Schema 和持续变化以部署环境的 `/openapi/v1.json` 为准。
 
@@ -75,10 +75,12 @@ Gateway 必须以 Development、临时 SQLite 数据库和 `Auth:DevelopmentIden
 
 ### 个人路由
 
+- `/api/v1/me/models` 返回员工的 `logicalName`、`displayName` 和原生 `protocol`；协议用于筛选兼容的个人供应商，不返回公司上游映射。
 - `POST /api/v1/me/routes` 的 `modelId` 使用 `/api/v1/me/models` 返回的已授权模型 ID；`modelName` 是员工设置的路由名称。`PUT /api/v1/me/routes/{id}` 可以改名、修改策略和启停，不改变绑定的公司模型。
-- 列表、详情和保存响应的 `modelId`、`modelCode` 标识公司模型，`primaryModelName`、`backupModelName` 显示员工自己的主备报价名称。详情中的 `primaryModelId`、`backupModelId` 仍是个人报价 ID；新建和更新也支持按供应商下的模型名称提交。员工供应商列表的 `policyConfirmed` 表示是否已确认数据使用政策。企业默认供应商不返回真实 Endpoint 或凭据。
+- 列表、详情和保存响应中的 `modelId`、`modelCode` 标识公司模型，`primaryModelName`、`backupModelName` 显示员工自己的主备报价名称。详情中的 `primaryModelId`、`backupModelId` 仍是个人报价 ID；新建和更新也支持按供应商下的模型名称提交，形如 GUID 的报价名称同样有效。员工供应商列表的 `policyConfirmed` 表示是否已确认数据使用政策。企业默认供应商不返回真实 Endpoint 或凭据。
+- 启用绑定路由时，主备供应商均须与模型使用相同的原生协议。调用时跳过未确认政策、未启用、不健康或协议不匹配的供应商，不转换协议；临时健康检查失败不等同于路由停用。
 - 调用时按已授权模型 ID 匹配本人启用的路由；同一编码有多个候选时优先明确绑定的路由，再按创建时间和 ID 确定顺序。无绑定记录时兼容旧客户端按模型编码匹配，不把报价 ID 或任意路由别名解释成公司模型编码。
-- 旧记录不根据可能重复的名称或编码自动回填绑定。SQLite 和 PostgreSQL 迁移均允许旧记录的模型 ID 为空；绑定模型被停用或失去授权后，查询路由会停止该路由并返回原因，不能直接重新启用。
+- 旧记录不根据可能重复的名称或编码自动回填绑定。SQLite 和 PostgreSQL 迁移均允许旧记录的模型 ID 为空；旧路由响应的 `modelId` 和 `modelCode` 仍为调用编码，不能用主报价 ID 代替。旧路由不能改为无法匹配公司模型的别名。绑定模型被停用或失去授权后，查询路由会停止该路由并返回原因，不能直接重新启用。
 
 ### Web Cookie 会话
 

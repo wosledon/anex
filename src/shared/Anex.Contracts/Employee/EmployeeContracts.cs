@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to expose the native protocol needed for personal route selection (2026-12-31).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Auth;
@@ -27,7 +28,8 @@ public sealed record EmployeeModelSummary(
     [property: JsonPropertyName("status")] ModelStatus Status,
     [property: JsonPropertyName("successRate")] decimal? SuccessRate,
     [property: JsonPropertyName("averageLatencyMilliseconds")] decimal? AverageLatencyMilliseconds,
-    [property: JsonPropertyName("usageScenarios")] IReadOnlyList<string> UsageScenarios);
+    [property: JsonPropertyName("usageScenarios")] IReadOnlyList<string> UsageScenarios,
+    [property: JsonPropertyName("protocol")] ModelProtocol? Protocol = null);
 
 public sealed record EmployeeCallSummary(
     [property: JsonPropertyName("id")] string Id,

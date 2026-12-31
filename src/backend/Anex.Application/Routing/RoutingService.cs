@@ -14,6 +14,7 @@
 // Modified to compare route candidates in the configured base currency with locked rates (2026-12-25).
 // Modified to resolve enterprise routes for an explicitly selected model identity (2026-12-29).
 // Modified to bind personal routes to authorized models and return readable offer names (2026-12-31).
+// Modified to preserve legacy model codes and reject incompatible personal routes (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Application.Common;
@@ -225,7 +226,7 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             var backupNodeId = $"supplier:{route.FallbackSupplierId}";
             var nodes = new List<PersonalRouteNode>
             {
-                new(modelNodeId, RouteNodeKind.ModelEntry, route.ModelName, route.PrimaryModelOfferId.ToString()),
+                new(modelNodeId, RouteNodeKind.ModelEntry, route.ModelName, route.ModelDefinitionId?.ToString() ?? route.ModelName),
                 new(strategyNodeId, RouteNodeKind.Strategy, route.Strategy.ToString(), null, null, ToPersonalStrategy(route.Strategy)),
                 new(primaryNodeId, RouteNodeKind.Supplier, route.PrimarySupplier?.Name ?? "Primary supplier",
                     null, route.PrimarySupplierId.ToString(), ToPersonalStrategy(route.Strategy))
@@ -251,7 +252,7 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
         {
             var model = ResolvePersonalModel(request.ModelId);
             var enabled = DtoMapping.ToDomain(request.Status) == EntityStatus.Enabled;
-            var (primaryOffer, backupOffer) = ValidatePersonalRoute(model?.Id, request.PrimarySupplierId,
+            var (primaryOffer, backupOffer) = ValidatePersonalRoute(model, request.PrimarySupplierId,
                 request.PrimaryModelId, request.BackupSupplierId, request.BackupModelId, enabled);
             var route = new PersonalRoute(Guid.NewGuid(), Permissions.Current.SubjectId, request.ModelName,
                 ToDomainStrategy(request.Strategy), ParseId(request.PrimarySupplierId), primaryOffer,
@@ -269,8 +270,13 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             var route = PersonalRoutesWithDetails().SingleOrDefault(r => r.Id == ParseId(id)) ?? throw new KeyNotFoundException();
             EnsurePersonalOwner(route);
             var enabled = DtoMapping.ToDomain(request.Status) == EntityStatus.Enabled;
-            var (primaryOffer, backupOffer) = ValidatePersonalRoute(route.ModelDefinitionId, request.PrimarySupplierId,
-                request.PrimaryModelId, request.BackupSupplierId, request.BackupModelId, enabled);
+            if (enabled && route.ModelDefinitionId.HasValue && !AvailablePersonalModels().Any(m => m.Id == route.ModelDefinitionId))
+            {
+                throw new ApplicationException(409, "model-unavailable", "The selected company model is no longer available.");
+            }
+            var (primaryOffer, backupOffer) = ValidatePersonalRoute(route.ModelDefinition, request.PrimarySupplierId,
+                request.PrimaryModelId, request.BackupSupplierId, request.BackupModelId, enabled,
+                route.ModelDefinitionId is null ? request.ModelName : null);
             route.Update(request.ModelName, ToDomainStrategy(request.Strategy), ParseId(request.PrimarySupplierId),
                 primaryOffer, ParseNullableId(request.BackupSupplierId), backupOffer, Clock.UtcNow);
             route.SetEnabled(enabled, Clock.UtcNow);
@@ -361,18 +367,24 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
 
         var routes = PersonalRoutesWithDetails()
             .Where(r => r.EmployeeId == user.Id && r.Status == EntityStatus.Enabled && r.StopReason == null).ToArray();
-        var availableModelIds = routes.Any(r => r.ModelDefinitionId.HasValue)
-            ? AvailablePersonalModels().Select(m => m.Id).ToHashSet() : [];
+        var boundIds = routes.Where(r => r.ModelDefinitionId.HasValue).Select(r => r.ModelDefinitionId!.Value).ToArray();
+        var legacyCodes = routes.Where(r => !r.ModelDefinitionId.HasValue).Select(r => r.ModelName).ToArray();
+        var availableModels = routes.Length == 0 ? [] : AvailablePersonalModels()
+            .Where(m => boundIds.Contains(m.Id) || legacyCodes.Contains(m.Code))
+            .Select(m => new { m.Id, m.Code, m.Protocol }).ToArray();
         var stopped = false;
         foreach (var route in routes)
         {
-            var modelInvalid = route.ModelDefinitionId.HasValue && !availableModelIds.Contains(route.ModelDefinitionId.Value);
+            var modelInvalid = !availableModels.Any(m =>
+                (route.ModelDefinitionId is { } id ? m.Id == id : m.Code == route.ModelName) &&
+                m.Protocol == route.PrimarySupplier?.Protocol &&
+                (route.FallbackSupplierId is null || m.Protocol == route.FallbackSupplier?.Protocol));
             var primaryInvalid = modelInvalid || route.PrimarySupplier is null || route.PrimarySupplier.Status != EntityStatus.Enabled ||
-                                 route.PrimarySupplier.EmployeeId != user.Id || route.PrimaryModelOffer is null ||
+                                 !route.PrimarySupplier.PolicyConfirmed || route.PrimarySupplier.EmployeeId != user.Id || route.PrimaryModelOffer is null ||
                                  route.PrimaryModelOffer.Status != EntityStatus.Enabled || route.PrimaryModelOffer.SupplierId != route.PrimarySupplierId;
             var backupInvalid = route.FallbackSupplierId is not null &&
                                  (route.FallbackSupplier is null || route.FallbackSupplier.Status != EntityStatus.Enabled ||
-                                  route.FallbackSupplier.EmployeeId != user.Id || route.FallbackModelOffer is null ||
+                                  !route.FallbackSupplier.PolicyConfirmed || route.FallbackSupplier.EmployeeId != user.Id || route.FallbackModelOffer is null ||
                                   route.FallbackModelOffer.Status != EntityStatus.Enabled || route.FallbackModelOffer.SupplierId != route.FallbackSupplierId);
             if (primaryInvalid || backupInvalid)
             {
@@ -414,27 +426,24 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             return null;
         }
 
-        if (Guid.TryParse(modelId, out var offerId))
+        if (supplierId is not null)
         {
-            return offerId;
+            var supplier = ParseId(supplierId);
+            var offer = UnitOfWork.Repository<PersonalModelOffer>().Query()
+                .SingleOrDefault(m => m.SupplierId == supplier && m.ModelName == modelId);
+            if (offer is not null)
+            {
+                return offer.Id;
+            }
         }
 
-        var supplier = ParseId(supplierId ?? throw new ApplicationException(400, "invalid-model",
-            "A supplier is required when selecting a personal model by its logical identifier."));
-        var offer = UnitOfWork.Repository<PersonalModelOffer>().Query()
-            .SingleOrDefault(m => m.SupplierId == supplier && m.ModelName == modelId);
-        return offer?.Id ?? throw new ApplicationException(400, "invalid-model",
+        return Guid.TryParse(modelId, out var offerId) ? offerId : throw new ApplicationException(400, "invalid-model",
             "The selected personal model does not belong to the supplier.");
     }
 
-    private (Guid Primary, Guid? Backup) ValidatePersonalRoute(Guid? modelId, string primarySupplierId,
-        string primaryModelId, string? backupSupplierId, string? backupModelId, bool enabled)
+    private (Guid Primary, Guid? Backup) ValidatePersonalRoute(ModelDefinition? model, string primarySupplierId,
+        string primaryModelId, string? backupSupplierId, string? backupModelId, bool enabled, string? legacyCode = null)
     {
-        if (enabled && modelId.HasValue && !AvailablePersonalModels().Any(m => m.Id == modelId))
-        {
-            throw new ApplicationException(409, "model-unavailable", "The selected company model is no longer available.");
-        }
-
         var primary = ParseId(primarySupplierId);
         var backup = ParseNullableId(backupSupplierId);
         var suppliers = UnitOfWork.Repository<PersonalSupplier>().Query(s => s.Models)
@@ -445,6 +454,16 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
             {
                 throw new ApplicationException(409, "supplier-unavailable", "Personal routes require an enabled, owned supplier with accepted policy.");
             }
+        }
+
+        if (enabled && legacyCode is not null && !AvailablePersonalModels().Any(m => m.Code == legacyCode &&
+                suppliers.Any(s => s.Id == primary && s.Protocol == m.Protocol)))
+        {
+            throw new ApplicationException(409, "model-unavailable", "The legacy model code is no longer available.");
+        }
+        if (enabled && model is not null && suppliers.Where(s => s.Id == primary || s.Id == backup).Any(s => s.Protocol != model.Protocol))
+        {
+            throw new ApplicationException(409, "protocol-mismatch", "Personal suppliers must use the model's native protocol.");
         }
 
         var primaryOffer = ResolvePersonalModelOfferId(primarySupplierId, primaryModelId) ?? Guid.Empty;
@@ -499,7 +518,7 @@ public sealed class RoutingService(IUnitOfWork unitOfWork, IPermissionContextAcc
     }
 
     private static PersonalRouteSummary ToPersonalSummary(PersonalRoute route) =>
-        new(route.Id.ToString(), route.EmployeeId.ToString(), (route.ModelDefinitionId ?? route.PrimaryModelOfferId).ToString(), route.ModelName,
+        new(route.Id.ToString(), route.EmployeeId.ToString(), route.ModelDefinitionId?.ToString() ?? route.ModelName, route.ModelName,
             ToPersonalStrategy(route.Strategy), route.PrimarySupplierId.ToString(), route.PrimarySupplier?.Name ?? "Supplier",
             route.FallbackSupplierId?.ToString(), route.FallbackSupplier?.Name, DtoMapping.ToContract(route.Status), route.StopReason,
             route.ModelDefinition?.Code ?? route.ModelName, route.PrimaryModelOffer?.ModelName, route.FallbackModelOffer?.ModelName);

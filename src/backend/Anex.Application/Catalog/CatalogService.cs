@@ -481,7 +481,7 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
         var successRate = (decimal)model.SuccessRate;
         return new Anex.Contracts.Employee.EmployeeModelSummary(model.Id.ToString(), model.Code, model.DisplayName,
             model.Description ?? model.DisplayName, capabilities with { ContextWindow = model.ContextLength, MaxOutputTokens = model.MaxOutputTokens },
-            status, successRate, (decimal)model.AverageLatencyMs, []);
+            status, successRate, (decimal)model.AverageLatencyMs, [], DtoMapping.ToContract(model.Protocol));
     }
 
     private static ModelSummary ToModelSummary(ModelDefinition model, bool includeUpstream)

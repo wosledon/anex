@@ -8,7 +8,7 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- * Modified to include personal route and supplier response contracts (2026-12-31).
+ * Modified to include employee model protocols and personal routing contracts (2026-12-31).
  */
 
 /**
@@ -23502,6 +23502,7 @@ export interface components {
             /** Format: double */
             averageLatencyMilliseconds?: null | number | string;
             usageScenarios: string[];
+            protocol?: null | components["schemas"]["ModelProtocol"];
         };
         EmployeeOverviewResponse: {
             user: components["schemas"]["UserInfoResponse"];

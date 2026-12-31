@@ -17,6 +17,7 @@
 // Modified to commit call records and reservation settlement atomically (2026-12-29).
 // Modified to resolve duplicate model codes deterministically and scope concurrency quotas (2026-12-29).
 // Modified to invoke the catalog model bound to a named personal route (2026-12-31).
+// Modified to require an accepted policy on personal routing targets (2026-12-31).
 
 using System.Diagnostics;
 using System.Net;
@@ -538,7 +539,8 @@ public sealed class ModelInvocationService(IUnitOfWork unitOfWork, IPermissionCo
                 (Supplier: route.PrimarySupplier, Offer: route.PrimaryModelOffer),
                 (Supplier: route.FallbackSupplier, Offer: route.FallbackModelOffer)
             }.Where(pair => pair.Supplier is not null && pair.Offer is not null &&
-                pair.Supplier.EmployeeId == route.EmployeeId && pair.Supplier.Status == EntityStatus.Enabled && pair.Supplier.Healthy &&
+                pair.Supplier.EmployeeId == route.EmployeeId && pair.Supplier.Status == EntityStatus.Enabled &&
+                pair.Supplier.PolicyConfirmed && pair.Supplier.Healthy &&
                 pair.Supplier.Protocol == protocol && pair.Offer.Status == EntityStatus.Enabled &&
                 pair.Offer.SupplierId == pair.Supplier.Id).ToArray();
             var offers = candidates.Select(pair => pair.Offer!).DistinctBy(offer => offer.Id).ToArray();

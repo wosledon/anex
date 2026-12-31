@@ -15,6 +15,7 @@
 // Modified to verify successful calls retain reservations when telemetry persistence fails (2026-12-29).
 // Modified to test transient supplier health recovery (2026-12-25).
 // Modified to cover configured personal-route cost selection and failover (2026-12-25).
+// Modified to require confirmed supplier policies for personal route targets (2026-12-31).
 // Modified to cover streaming concurrency permit lifetime (2026-12-25).
 // Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
 // Modified to cover organization sync conflicts and departed users (2026-12-25).
@@ -369,16 +370,20 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         using var client = factory.CreateClient();
         var login = await LoginAsync(client, "dev-employee");
         client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
+        Guid backupId;
         using (var scope = factory.Services.CreateScope())
         {
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
             var employee = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
             var primary = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Primary",
                 ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:5022/v1"), "BearerToken", "protected");
+            primary.ConfirmPolicy(false, DateTimeOffset.UtcNow);
             primary.AddModel("company-default", "configured-primary", 10, 10, "CNY", 4096);
             primary.AddModel("other", "unconfigured-primary", 0, 0, "CNY", 4096);
             var backup = new Anex.Domain.Catalog.PersonalSupplier(Guid.NewGuid(), employee.Id, "Backup",
                 ModelProtocol.OpenAiCompletions, new Uri("http://127.0.0.1:5022/v1"), "BearerToken", "protected");
+            backup.ConfirmPolicy(false, DateTimeOffset.UtcNow);
+            backupId = backup.Id;
             backup.AddModel("other", "unconfigured-backup", 0, 0, "CNY", 4096);
             backup.AddModel("company-default", "configured-backup", 1, 1, "CNY", 4096);
             var route = new Anex.Domain.Routing.PersonalRoute(Guid.NewGuid(), employee.Id, "company-default",
@@ -400,6 +405,23 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         });
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         Assert.Equal(new[] { "configured-backup", "configured-primary" }, transport.RequestedModels.ToArray());
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var backup = unitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>().Query().Single(item => item.Id == backupId);
+            backup.UpdateConnection(backup.Name, backup.Endpoint, backup.AuthenticationMode, null,
+                Anex.Domain.EntityStatus.Enabled, false, DateTimeOffset.UtcNow);
+            await unitOfWork.SaveChangesAsync();
+        }
+        using var afterRevocation = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = "company-default",
+            max_tokens = 20,
+            messages = new[] { new { role = "user", content = "hello" } }
+        });
+        Assert.True(afterRevocation.IsSuccessStatusCode, await afterRevocation.Content.ReadAsStringAsync());
+        Assert.Equal(new[] { "configured-backup", "configured-primary", "configured-primary" }, transport.RequestedModels.ToArray());
     }
 
     [Fact]
