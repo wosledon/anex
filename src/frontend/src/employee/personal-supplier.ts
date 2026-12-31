@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to preserve personal supplier configuration and identify affected routes (2026-12-31).
+// Modified to keep unset regions and match model IDs case-insensitively (2026-12-31).
 
 import type { PersonalRouteView, PersonalSupplierView } from '../shared/api/view-models'
 import type { PersonalSupplierFormValues } from '../shared/forms/schemas'
@@ -38,7 +39,7 @@ export function personalSupplierValues(supplier?: PersonalSupplierView): Persona
       models: [{ ...emptySupplierModel }], dataPolicyAccepted: false, enabled: true,
     }
   }
-  if (supplier.kind !== 'personal' || !supplier.endpoint || !supplier.authenticationMethod || !supplier.models.length || !supplier.modelPricing) {
+  if (supplier.kind !== 'personal' || !supplier.endpoint || !supplier.authenticationMethod || !supplier.modelPricing) {
     throw new Error('Incomplete personal supplier configuration.')
   }
   const prices = new Map(supplier.modelPricing.map((price) => [price.modelId, price]))
@@ -47,7 +48,7 @@ export function personalSupplierValues(supplier?: PersonalSupplierView): Persona
     protocol: supplier.protocol,
     endpoint: supplier.endpoint,
     authenticationMethod: supplier.authenticationMethod,
-    region: supplier.region || 'personal',
+    region: supplier.region ?? null,
     credential: '',
     models: supplier.models.map((modelId) => {
       const price = prices.get(modelId)
@@ -65,9 +66,10 @@ export function personalSupplierValues(supplier?: PersonalSupplierView): Persona
 }
 
 export function affectedSupplierRoutes(routes: PersonalRouteView[], supplierId: string, retainedModels?: string[]) {
-  const retained = retainedModels && new Set(retainedModels)
+  const retained = retainedModels && new Set(retainedModels.map((model) => model.trim().toLowerCase()))
+  const removed = (model: string) => !retained?.has(model.trim().toLowerCase())
   return routes.filter((route) => route.status === 'active' && (
-    (route.primarySupplierId === supplierId && (!retained || !retained.has(route.primaryModel))) ||
-    (route.backupSupplierId === supplierId && (!retained || !retained.has(route.backupModel)))
+    (route.primarySupplierId === supplierId && removed(route.primaryModel)) ||
+    (route.backupSupplierId === supplierId && removed(route.backupModel))
   ))
 }

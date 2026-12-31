@@ -9,6 +9,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to exercise supplier detail, probe and write failure recovery (2026-12-31).
+// Modified to cover route lookup failures, preflight locking and legacy offer repair (2026-12-31).
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -74,9 +75,11 @@ describe('personal supplier workflow', () => {
     expect(screen.getByLabelText('Replace credential (optional)')).toHaveValue('')
     expect(screen.getByLabelText('1: Input price / 1M')).toHaveValue(0.3)
     expect(screen.getAllByRole('textbox', { name: /Model ID/ }).map((input) => (input as HTMLInputElement).value)).toEqual(['qwen-coder-32b', 'deepseek-r1'])
+    fireEvent.change(screen.getAllByRole('textbox', { name: /Model ID/ })[0], { target: { value: 'QWEN-coder-32b' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Remove model 2' }))
     await waitFor(() => expect(screen.getAllByRole('textbox', { name: /Model ID/ })).toHaveLength(1))
-    expect(screen.getByRole('textbox', { name: /Model ID/ })).toHaveValue('qwen-coder-32b')
+    expect(screen.getByRole('textbox', { name: /Model ID/ })).toHaveValue('QWEN-coder-32b')
     expect(await screen.findByRole('alert')).toHaveTextContent(/^These routes will stop when you save: Deep research\./)
     expect(vi.mocked(apiRequest).mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
   })
@@ -134,8 +137,11 @@ describe('personal supplier workflow', () => {
     let rejectDelete!: (reason: Error) => void
     vi.mocked(apiRequest).mockReturnValueOnce(new Promise((_, reject) => { rejectDelete = reject }) as never)
     const confirm = screen.getByRole('button', { name: 'Delete supplier' })
+    vi.mocked(apiRequest).mockClear()
+    fireEvent.click(confirm)
     fireEvent.click(confirm)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled())
+    expect(apiRequest).toHaveBeenCalledTimes(1)
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     expect(confirm).toBeDisabled()
     rejectDelete(new Error('Offline'))
@@ -146,12 +152,86 @@ describe('personal supplier workflow', () => {
     expect(screen.queryByRole('article', { name: supplier.name })).not.toBeInTheDocument()
   })
 
+  it('blocks configuration changes until route dependencies can be checked', async () => {
+    createSupplier('Guarded supplier')
+    vi.mocked(apiRequest).mockImplementation(async (path, init) => {
+      if (path === '/api/v1/me/routes?pageSize=500') throw new Error('Routes unavailable')
+      return getMockResponse(path, init) as never
+    })
+    renderSuppliers()
+    const edit = await screen.findByRole('button', { name: 'Edit Guarded supplier' })
+    expect(await screen.findByText('Could not check which personal routes use these suppliers.')).toBeVisible()
+    expect(edit).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Delete Guarded supplier' })).toBeDisabled()
+    vi.mocked(apiRequest).mockImplementation(async (path, init) => getMockResponse(path, init) as never)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(edit).toBeEnabled())
+  })
+
+  it('locks a status confirmation during the detail read and submits only one update', async () => {
+    const supplier = createSupplier('Delayed status')
+    renderSuppliers()
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop Delayed status' }))
+    let release!: () => void
+    vi.mocked(apiRequest).mockClear().mockReturnValueOnce(new Promise((resolve) => {
+      release = () => resolve(getMockResponse(`/api/v1/me/suppliers/${supplier.id}`))
+    }) as never)
+    const confirm = screen.getByRole('button', { name: 'Stop supplier' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(confirm).toBeDisabled())
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(apiRequest).toHaveBeenCalledTimes(1)
+    release()
+    expect(await screen.findByText('Supplier stopped.')).toBeVisible()
+    expect(vi.mocked(apiRequest).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
+  })
+
+  it.each([
+    { kind: 'empty', models: [] },
+    { kind: 'duplicate', models: ['Review', ' review '] },
+  ])('allows repairing a legacy $kind offer list', async ({ kind, models }) => {
+    const supplier = createSupplier(`Legacy ${kind} supplier`)
+    vi.mocked(apiRequest).mockImplementation(async (path, init) => {
+      if (path === `/api/v1/me/suppliers/${supplier.id}`) {
+        if (init?.method === 'PUT') return {} as never
+        return { ...supplier, models, modelPricing: [] } as never
+      }
+      return getMockResponse(path, init) as never
+    })
+    renderSuppliers()
+    fireEvent.click(await screen.findByRole('button', { name: `Stop ${supplier.name}` }))
+    fireEvent.click(screen.getByRole('button', { name: 'Stop supplier' }))
+    expect(await screen.findByText(/Edit the supplier to fix missing or duplicate models/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: `Edit ${supplier.name}` }))
+    if (models.length) fireEvent.click(await screen.findByRole('button', { name: 'Remove model 2' }))
+    else fireEvent.click(await screen.findByRole('button', { name: 'Add model' }))
+    fireEvent.change(screen.getByRole('textbox', { name: /Model ID/ }), { target: { value: 'Fixed model' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save supplier' }))
+    expect(await screen.findByText('Personal supplier updated.')).toBeVisible()
+    const [, update] = vi.mocked(apiRequest).mock.calls.find(([, init]) => init?.method === 'PUT')!
+    expect(JSON.parse(String(update?.body)).models).toEqual([{ modelId: 'Fixed model', displayName: 'Fixed model', price: null }])
+  })
+
   it('reports a rejected probe instead of HTTP success and refreshes the supplier list', async () => {
     const supplier = createSupplier('Rejected probe')
     renderSuppliers()
     const row = await screen.findByRole('article', { name: supplier.name })
     fireEvent.click(within(row).getByRole('button', { name: 'Test Rejected probe' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Run test' }))
+    const run = screen.getByRole('button', { name: 'Run test' })
+    let release!: () => void
+    vi.mocked(apiRequest).mockClear().mockReturnValueOnce(new Promise((resolve) => {
+      release = () => resolve(getMockResponse(`/api/v1/me/suppliers/${supplier.id}/test`, { method: 'POST' }))
+    }) as never)
+    fireEvent.click(run)
+    fireEvent.click(run)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled())
+    expect(apiRequest).toHaveBeenCalledTimes(1)
+    release()
     expect(await screen.findByText(/The supplier could not be reached/)).toBeVisible()
     expect(screen.queryByText('Supplier connection test passed.')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))

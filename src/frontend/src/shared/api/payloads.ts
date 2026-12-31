@@ -14,6 +14,7 @@
 // Modified to send personal supplier model pricing including cached input prices (2026-12-25).
 // Modified to preserve the catalog model ID on personal route creation (2026-12-31).
 // Modified to submit native supplier protocols and explicit personal offer prices (2026-12-31).
+// Modified to distinguish an unset region from the default for new connections (2026-12-31).
 
 import type { components } from '../api-schema'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
@@ -239,7 +240,7 @@ export function personalSupplierRequest(
     name: values.name,
     endpoint: values.endpoint,
     authenticationMethod: values.authenticationMethod,
-    region: values.region || null,
+    region: editing ? values.region : values.region || 'personal',
     secret: values.credential || null,
     models: values.models.map((model) => ({
       modelId: model.modelId,

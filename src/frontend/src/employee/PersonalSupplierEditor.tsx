@@ -9,8 +9,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to edit complete supplier configurations without losing route dependencies (2026-12-31).
+// Modified to allow repair of legacy offer lists and preserve heading order (2026-12-31).
 
-import { useId } from 'react'
+import { useId, useRef } from 'react'
 import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import Alert from '@mui/material/Alert'
@@ -58,10 +59,11 @@ function currencyOptions(currency: string): AppSelectOption[] {
   return options
 }
 
-export function PersonalSupplierEditor({ supplier, routes, saving, saveError, onSaveErrorReset, onSave, onClose }: {
+export function PersonalSupplierEditor({ supplier, routes, saving, saveDisabled, saveError, onSaveErrorReset, onSave, onClose }: {
   supplier?: PersonalSupplierView
   routes: PersonalRouteView[]
   saving: boolean
+  saveDisabled?: boolean
   saveError?: string
   onSaveErrorReset: () => void
   onSave: (values: PersonalSupplierFormValues) => Promise<void>
@@ -69,6 +71,7 @@ export function PersonalSupplierEditor({ supplier, routes, saving, saveError, on
 }) {
   const { t } = useI18n()
   const formId = useId()
+  const submitting = useRef(false)
   const form = useForm<PersonalSupplierFormValues>({
     resolver: zodResolver(supplier ? personalSupplierSchema : personalSupplierCreateSchema),
     defaultValues: personalSupplierValues(supplier),
@@ -81,7 +84,7 @@ export function PersonalSupplierEditor({ supplier, routes, saving, saveError, on
     control: form.control,
     name: ['models', 'enabled'],
     compute: ([models, enabled]) => supplier
-      ? affectedSupplierRoutes(routes, supplier.id, enabled ? models.map((model) => model.modelId.trim()) : undefined)
+      ? affectedSupplierRoutes(routes, supplier.id, enabled ? (models ?? []).map((model) => model.modelId) : undefined)
           .map((route) => route.name).join(' · ')
       : '',
   })
@@ -94,21 +97,27 @@ export function PersonalSupplierEditor({ supplier, routes, saving, saveError, on
   if (!authOptions.some((option) => option.value === authentication)) {
     authOptions.push({ value: authentication, label: authenticationLabels[authentication] })
   }
-  const submit = form.handleSubmit(async (values) => {
-    if (busy) return
+  const save = async (values: PersonalSupplierFormValues) => {
+    if (busy || saveDisabled || submitting.current) return
     if (supplier?.credentialStatus === 'not-configured' && values.enabled && !values.credential?.trim()) {
       form.setError('credential', { message: 'Enter a supplier credential.' }, { shouldFocus: true })
       return
     }
-    await onSave(values)
-  }, () => {
+    submitting.current = true
+    try {
+      await onSave(values)
+    } finally {
+      submitting.current = false
+    }
+  }
+  const focusInvalidField = () => {
     onSaveErrorReset()
     requestAnimationFrame(() => {
       document.getElementById(formId)?.querySelector<HTMLElement>(
         'input[aria-invalid="true"], [role="combobox"][aria-invalid="true"], [role="group"][aria-invalid="true"]',
       )?.focus()
     })
-  })
+  }
 
   return (
     <>
@@ -122,11 +131,12 @@ export function PersonalSupplierEditor({ supplier, routes, saving, saveError, on
         actions={
           <>
             <AppButton color="inherit" onClick={closeGuard.requestClose} disabled={busy}>{t('Cancel')}</AppButton>
-            <AppButton type="submit" form={formId} variant="contained" loading={busy}>{t('Save supplier')}</AppButton>
+            <AppButton type="submit" form={formId} variant="contained" loading={busy} disabled={saveDisabled}>{t('Save supplier')}</AppButton>
           </>
         }
       >
-        <Stack component="form" id={formId} noValidate onSubmit={submit} onChange={onSaveErrorReset} spacing={2.5} aria-busy={busy}>
+        <Stack component="form" id={formId} noValidate onChange={onSaveErrorReset} spacing={2.5} aria-busy={busy}
+          onSubmit={(event) => void form.handleSubmit(save, focusInvalidField)(event)}>
           {saveError ? <Alert severity="error">{saveError}</Alert> : null}
           {affected ? (
             <Alert severity="warning">
@@ -185,7 +195,7 @@ export function PersonalSupplierEditor({ supplier, routes, saving, saveError, on
               <Stack key={row.id} component="section" aria-label={t('Model {index}', { index: index + 1 })}
                 spacing={1.5} sx={{ pb: 2.5, borderBottom: index < fields.length - 1 ? 1 : 0, borderColor: 'divider' }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                  <Typography variant="subtitle2">{t('Model {index}', { index: index + 1 })}</Typography>
+                  <Typography variant="subtitle2" component="h4">{t('Model {index}', { index: index + 1 })}</Typography>
                   {fields.length > 1 ? (
                     <AppButton size="small" color="inherit" disabled={busy} onClick={() => remove(index)}
                       aria-label={t('Remove model {index}', { index: index + 1 })}>{t('Remove model')}</AppButton>

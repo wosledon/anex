@@ -15,10 +15,11 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to cover admin identity provider mock operations (2026-12-25).
 // Modified to exercise supplier probe results, personal supplier changes and distinct organization IDs (2026-12-31).
+// Modified to verify case-only model ID changes preserve dependent routes (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { getMockResponse } from './mock-data'
-import type { PersonalSupplierView, QueryPage } from './view-models'
+import type { PersonalRouteView, PersonalSupplierView, QueryPage } from './view-models'
 
 const paths = [
   '/api/v1/admin/overview',
@@ -115,6 +116,13 @@ describe('mock API fixture coverage', () => {
     expect(getMockResponse<QueryPage<PersonalSupplierView>>(path).items.find((item) => item.id === created.id)?.health).toBe('unhealthy')
     getMockResponse(detail, { method: 'DELETE' })
     expect(() => getMockResponse(detail)).toThrow(/no longer exists/)
+    getMockResponse(`${path}/ps-1`, {
+      method: 'PUT', body: JSON.stringify({ name: 'My private pool', endpoint: 'https://llm.home.internal/v1',
+        authenticationMethod: 'bearerToken', region: 'home', models: [{ modelId: 'QWEN-coder-32b' }, { modelId: 'deepseek-r1' }],
+        status: 'active', dataPolicyAccepted: true }),
+    })
+    const daily = getMockResponse<QueryPage<PersonalRouteView>>('/api/v1/me/routes').items.find((route) => route.id === 'pr-1')
+    expect(daily?.status).toBe('active')
     expect(() => getMockResponse(`${path}/ps-1`, { method: 'DELETE' })).toThrow(/personal routes/)
   })
 

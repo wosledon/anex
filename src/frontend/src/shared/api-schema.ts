@@ -8,7 +8,7 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- * Modified to include employee model protocols and personal routing contracts (2026-12-31).
+ * Modified to include the current Gateway contract (2026-12-31).
  */
 
 /**

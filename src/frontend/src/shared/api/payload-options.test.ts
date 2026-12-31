@@ -10,6 +10,7 @@
 // limitations under the License.
 // Modified to check stable catalog IDs across personal route updates (2026-12-31).
 // Modified to verify personal supplier native protocols and price payloads (2026-12-31).
+// Modified to preserve null supplier regions on edits (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import {
@@ -94,6 +95,8 @@ describe('payload option mapping', () => {
     const update = personalSupplierRequest({ ...values, credential: '', enabled: false }, true)
     expect(update).toMatchObject({ authenticationMethod: 'bearerToken', region: 'cn', secret: null, status: 'inactive' })
     expect(update).not.toHaveProperty('protocol')
+    expect(personalSupplierRequest({ ...values, region: null }, true)).toHaveProperty('region', null)
+    expect(personalSupplierRequest({ ...values, region: null })).toHaveProperty('region', 'personal')
   })
 
   it.each([

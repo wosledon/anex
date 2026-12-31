@@ -15,6 +15,7 @@
 // Modified to map admin-managed identity providers (2026-12-25).
 // Modified to cover named personal routes, legacy offers and supplier policy readiness (2026-12-31).
 // Modified to separate supplier summaries from complete editable configurations (2026-12-31).
+// Modified to cover legacy offer repair and paginated route dependency checks (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -646,6 +647,42 @@ describe('live API adapters', () => {
     ]) {
       await expect(adaptLiveResponse(path, { ...detail, ...incomplete }, request)).rejects.toThrow('Incomplete personal supplier')
     }
+  })
+
+  it('allows legacy offer lists to be repaired without treating a missing detail response as empty', async () => {
+    const supplier = { id: 'legacy', name: 'Legacy', protocol: 'openAiResponses', isEnterpriseDefault: false, status: 'active' }
+    const path = '/api/v1/me/suppliers/legacy'
+    const detail = { supplier, endpoint: 'https://legacy.example/v1', region: null, authenticationMethod: 'bearerToken', models: [] }
+    await expect(adaptLiveResponse(path, { ...detail, supplier: { ...supplier, modelIds: ['old'] } }, request)).rejects.toThrow('Incomplete')
+    await expect(adaptLiveResponse(path, detail, request)).resolves.toMatchObject({ models: [], modelPricing: [], region: null })
+    const models = [{ modelId: 'Review' }, { modelId: ' review ' }]
+    await expect(adaptLiveResponse(path, { ...detail, models }, request)).resolves.toMatchObject({ models: ['Review', ' review '] })
+  })
+
+  it('loads later catalog pages for supplier and route dependencies and rejects incomplete pages', async () => {
+    const paths: string[] = []
+    const summary = (id: string) => ({
+      id, status: 'active', strategy: 'priority', primaryModelName: 'offer', protocol: 'openAiResponses',
+      isEnterpriseDefault: false, modelIds: ['offer'], policyConfirmed: true,
+    })
+    const pageRequest = async <T>(path: string): Promise<T> => {
+      paths.push(path)
+      return { items: [summary('next')], totalCount: 2 } as T
+    }
+    for (const resource of ['routes', 'suppliers']) {
+      const path = `/api/v1/me/${resource}`
+      const result = await adaptLiveResponse<{ items: Array<{ id: string }>; total: number }>(
+        `${path}?pageSize=500`, { items: [summary('first')], totalCount: 2 }, pageRequest,
+      )
+      expect(result.items.map((item) => item.id)).toEqual(['first', 'next'])
+      expect(result.total).toBe(2)
+      for (const payload of [{ items: [], totalCount: 1 }, { totalCount: 0 }, { items: [summary('next')], totalCount: 2 }]) {
+        await expect(adaptLiveResponse(`${path}?pageSize=500`, payload, pageRequest)).rejects.toThrow('Incomplete personal catalog')
+      }
+    }
+    expect(paths).toEqual(['routes', 'routes', 'suppliers', 'suppliers'].map((resource) =>
+      `/api/v1/me/${resource}?pageSize=1&page=2`,
+    ))
   })
 
   it('maps catalog, identity, resource, asset and device summaries', async () => {

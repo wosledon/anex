@@ -15,7 +15,9 @@
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
 // Modified to space supplier labels and align supplier headings (2026-12-30).
 // Modified to preserve supplier settings, show route impact and recover from failed actions (2026-12-31).
-import { useMemo, useState } from 'react'
+// Modified to protect dependency checks and the entire status-change preflight (2026-12-31).
+
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
@@ -30,7 +32,7 @@ import { DetailField } from '../../shared/components/DetailField'
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
-import type { PersonalSupplierFormValues } from '../../shared/forms/schemas'
+import { personalSupplierSchema, type PersonalSupplierFormValues } from '../../shared/forms/schemas'
 import { personalSupplierRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { useI18n } from '../../shared/i18n'
@@ -50,6 +52,9 @@ export function SuppliersPage() {
   const [deleting, setDeleting] = useState<PersonalSupplierView | null>(null)
   const [statusChanging, setStatusChanging] = useState<PersonalSupplierView | null>(null)
   const [loadingId, setLoadingId] = useState<string>()
+  const [checkingStatus, setCheckingStatus] = useState(false)
+  const statusInFlight = useRef(false)
+  const deletionInFlight = useRef(false)
   const [detailErrorId, setDetailErrorId] = useState<string>()
   const [saveError, setSaveError] = useState<string>()
   const { data, isLoading, isError, refetch } = usePersonalSuppliers()
@@ -66,7 +71,9 @@ export function SuppliersPage() {
     path: ({ id }) => `/api/v1/me/suppliers/${encodeURIComponent(id)}`, method: 'DELETE', invalidate,
   })
   const saving = save.isPending || update.isPending
-  const busy = saving || remove.isPending || Boolean(loadingId)
+  const confirmingStatus = checkingStatus || saving
+  const busy = confirmingStatus || remove.isPending || Boolean(loadingId)
+  const canCheckRoutes = Boolean(routes.data) && !routes.isError
   const enterprise = data?.items.find((supplier) => supplier.kind === 'enterprise-default')
   const personal = data?.items.filter((supplier) => supplier.kind === 'personal') ?? []
   const routesBySupplier = useMemo(() => {
@@ -89,18 +96,25 @@ export function SuppliersPage() {
     (dependencyNames.length > 2 ? ` +${dependencyNames.length - 2}` : '')
 
   const changeStatus = async () => {
-    if (!statusChanging || saving || !statusChanging.dataPolicyAccepted) return
+    if (!statusChanging || busy || !canCheckRoutes || !statusChanging.dataPolicyAccepted || statusInFlight.current) return
+    statusInFlight.current = true
+    setCheckingStatus(true)
+    setSaveError(undefined)
     try {
       const current = await loadConfiguration(statusChanging.id)
-      const values = personalSupplierValues(current)
-      await update.mutateAsync({
-        id: current.id,
-        ...personalSupplierRequest({ ...values, enabled: statusChanging.status === 'stopped' }, true),
-      })
+      const values = { ...personalSupplierValues(current), enabled: statusChanging.status === 'stopped' }
+      if (!personalSupplierSchema.safeParse(values).success) {
+        setSaveError(t('Edit the supplier to fix missing or duplicate models before changing its status.'))
+        return
+      }
+      await update.mutateAsync({ id: current.id, ...personalSupplierRequest(values, true) })
       setStatusChanging(null)
-      showSnackbar(t(current.status === 'active' ? 'Supplier stopped.' : 'Supplier enabled.'))
+      showSnackbar(t(values.enabled ? 'Supplier enabled.' : 'Supplier stopped.'))
     } catch {
       setSaveError(t('Could not change the supplier status. Please try again.'))
+    } finally {
+      statusInFlight.current = false
+      setCheckingStatus(false)
     }
   }
 
@@ -111,6 +125,7 @@ export function SuppliersPage() {
       setEditor({})
       return
     }
+    if (busy || !canCheckRoutes) return
     setLoadingId(supplier.id)
     try {
       const current = await loadConfiguration(supplier.id)
@@ -124,6 +139,10 @@ export function SuppliersPage() {
 
   const saveSupplier = async (values: PersonalSupplierFormValues) => {
     const supplier = editor?.supplier
+    if (supplier && !canCheckRoutes) {
+      setSaveError(t('Could not check which personal routes use these suppliers.'))
+      return
+    }
     const body = personalSupplierRequest(values, Boolean(supplier))
     try {
       if (supplier) await update.mutateAsync({ ...body, id: supplier.id })
@@ -180,6 +199,7 @@ export function SuppliersPage() {
               'Personal suppliers only affect your personal routes. They remain subject to organization egress, quota and security policy.',
             )}
           >
+            {routes.isLoading ? <Typography role="status" variant="body2">{t('Checking route dependencies…')}</Typography> : null}
             {routes.isError ? (
               <Alert severity="warning" action={<AppButton size="small" color="inherit" onClick={() => void routes.refetch()}>{t('Try again')}</AppButton>}>
                 {t('Could not check which personal routes use these suppliers.')}
@@ -195,7 +215,6 @@ export function SuppliersPage() {
                   const dependencies = routesBySupplier.get(supplier.id) ?? []
                   const active = supplier.status === 'active'
                   const configured = supplier.credentialStatus === 'configured'
-                  const canCheckRoutes = Boolean(routes.data) && !routes.isError
                   return (
                     <Stack key={supplier.id} component="article" aria-label={supplier.name} spacing={1.5} sx={{ py: 2.25 }}>
                       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ lg: 'center' }}>
@@ -215,7 +234,7 @@ export function SuppliersPage() {
                         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, auto)' }, gap: 0.5, flexShrink: 0 }}>
                           <AppButton size="small" disabled={busy || !configured} aria-label={t('Test {name}', { name: supplier.name })}
                             onClick={() => setTesting(supplier)}>{t('Test')}</AppButton>
-                          <AppButton size="small" disabled={busy} loading={loadingId === supplier.id}
+                          <AppButton size="small" disabled={busy || !canCheckRoutes} loading={loadingId === supplier.id}
                             aria-label={t('Edit {name}', { name: supplier.name })} onClick={() => openEditor(supplier)}>{t('Edit')}</AppButton>
                           <AppButton size="small" color={active ? 'inherit' : 'primary'}
                             disabled={busy || !canCheckRoutes || !supplier.dataPolicyAccepted || (!active && !configured)}
@@ -279,6 +298,7 @@ export function SuppliersPage() {
           supplier={editor.supplier}
           routes={routes.data?.items ?? []}
           saving={saving}
+          saveDisabled={!canCheckRoutes}
           saveError={saveError}
           onSaveErrorReset={() => setSaveError(undefined)}
           onSave={saveSupplier}
@@ -288,7 +308,7 @@ export function SuppliersPage() {
       {testing ? <SupplierConnectionTest supplier={testing} onClose={() => setTesting(null)} /> : null}
       <ConfirmDialog
         open={Boolean(statusChanging)}
-        onClose={() => { if (!saving) setStatusChanging(null) }}
+        onClose={() => { if (!confirmingStatus) setStatusChanging(null) }}
         title={t(stopping ? 'Stop personal supplier?' : 'Enable personal supplier?')}
         description={stopping
           ? activeDependencies
@@ -298,7 +318,7 @@ export function SuppliersPage() {
             : t('Stop {name}? You can enable it again later.', { name: statusChanging?.name ?? '' })
           : t('Enable {name}? Routes that already stopped will stay stopped.', { name: statusChanging?.name ?? '' })}
         confirmLabel={t(stopping ? 'Stop supplier' : 'Enable supplier')}
-        loading={saving}
+        loading={confirmingStatus}
         error={saveError}
         onConfirm={changeStatus}
       />
@@ -312,13 +332,16 @@ export function SuppliersPage() {
         loading={remove.isPending}
         error={remove.isError ? t('Could not delete this supplier. Check its routes and try again.') : undefined}
         onConfirm={async () => {
-          if (!deleting || remove.isPending) return
+          if (!deleting || !canCheckRoutes || deletionInFlight.current) return
+          deletionInFlight.current = true
           try {
             await remove.mutateAsync({ id: deleting.id })
             showSnackbar(t('Personal supplier deleted.'))
             setDeleting(null)
           } catch {
             // Keep the confirmation open so the employee can retry or cancel.
+          } finally {
+            deletionInFlight.current = false
           }
         }}
       />

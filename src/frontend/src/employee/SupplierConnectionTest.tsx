@@ -9,7 +9,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to show personal supplier probe results and support a deliberate retry (2026-12-31).
+// Modified to prevent duplicate probe submissions before the pending state renders (2026-12-31).
 
+import { useRef } from 'react'
 import Alert from '@mui/material/Alert'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
@@ -24,6 +26,7 @@ import { useI18n } from '../shared/i18n'
 
 export function SupplierConnectionTest({ supplier, onClose }: { supplier: PersonalSupplierView; onClose: () => void }) {
   const { t } = useI18n()
+  const inFlight = useRef(false)
   const test = useApiMutation<{ id: string }, components['schemas']['SupplierHealthResponse']>({
     path: ({ id }) => `/api/v1/me/suppliers/${encodeURIComponent(id)}/test`,
     invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')],
@@ -32,7 +35,9 @@ export function SupplierConnectionTest({ supplier, onClose }: { supplier: Person
   const healthy = result?.healthy === true
   const latency = result?.latencyMilliseconds
   const run = () => {
-    if (!test.isPending) test.mutate({ id: supplier.id })
+    if (inFlight.current) return
+    inFlight.current = true
+    test.mutate({ id: supplier.id }, { onSettled: () => { inFlight.current = false } })
   }
   return (
     <AppDialog

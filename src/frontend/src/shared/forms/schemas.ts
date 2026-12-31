@@ -12,6 +12,7 @@
 // Modified to configure personal supplier model pricing including cached input prices (2026-12-25).
 // Modified to distinguish catalog model IDs from personal offer names (2026-12-31).
 // Modified to validate personal supplier authentication and distinct priced offers (2026-12-31).
+// Modified to preserve the absence of a configured supplier region (2026-12-31).
 
 import { z } from 'zod'
 
@@ -52,6 +53,7 @@ export const personalSupplierSchema = supplierSchema
   .extend({
     endpoint: z.string().trim().url('Enter a valid endpoint.').regex(/^https?:\/\//i, 'Use an HTTP or HTTPS endpoint.'),
     authenticationMethod: z.enum(['apiKeyHeader', 'bearerToken', 'mtls', 'signedRequest', 'none']),
+    region: z.string().trim().nullable(),
     models: z.array(personalSupplierModelSchema).min(1, 'Add at least one model.'),
     dataPolicyAccepted: z.boolean().refine((value) => value, 'Confirm the data-use policy before saving.'),
     enabled: z.boolean(),

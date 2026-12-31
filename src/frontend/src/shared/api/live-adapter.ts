@@ -16,6 +16,7 @@
 // Modified to map admin-managed identity providers (2026-12-25).
 // Modified to separate personal route labels, catalog IDs, and supplier offers (2026-12-31).
 // Modified to load complete personal supplier configurations only on demand (2026-12-31).
+// Modified to allow legacy offer repair and check all pages of route dependencies (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -1193,8 +1194,29 @@ function mapPersonalRoute(value: PersonalRouteWire, detail?: PersonalRouteDetail
   }
 }
 
-async function adaptPersonalRoutes(payload: unknown, request: RawRequest) {
-  const routes = items<PersonalRouteWire>(payload)
+async function personalCatalogItems<T extends { id: string }>(path: string, payload: unknown, request: RawRequest) {
+  const rows = items<T>(payload)
+  const total = Number(record(payload).totalCount ?? rows.length)
+  if (!Array.isArray(record(payload).items) || !Number.isSafeInteger(total) || total < rows.length || rows.some((row) => !row.id)) {
+    throw new Error('Incomplete personal catalog response.')
+  }
+  if (total === rows.length) return { rows, total }
+  if (!rows.length) throw new Error('Incomplete personal catalog response.')
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const url = new URL(path, 'https://anex.internal')
+  url.searchParams.set('pageSize', String(rows.length))
+  for (let page = 2; byId.size < total; page++) {
+    url.searchParams.set('page', String(page))
+    const next = await request<Page<T>>(`${url.pathname}${url.search}`)
+    const previousSize = byId.size
+    for (const row of items<T>(next)) byId.set(row.id, row)
+    if (byId.size === previousSize) throw new Error('Incomplete personal catalog response.')
+  }
+  return { rows: [...byId.values()], total }
+}
+
+async function adaptPersonalRoutes(path: string, payload: unknown, request: RawRequest) {
+  const { rows: routes, total } = await personalCatalogItems<PersonalRouteWire>(path, payload, request)
   const details = await Promise.all(
     routes.map((route) =>
       route.primaryModelName != null && (!route.backupSupplierId || route.backupModelName != null)
@@ -1203,16 +1225,14 @@ async function adaptPersonalRoutes(payload: unknown, request: RawRequest) {
     ),
   )
   const mapped = routes.map((route, index) => mapPersonalRoute(route, details[index]))
-  return { items: mapped, total: mapped.length }
+  return { items: mapped, total }
 }
 
-function hasCompleteSupplierConfiguration(detail: PersonalSupplierDetailWire) {
-  if (!detail.endpoint || !detail.authenticationMethod || !Array.isArray(detail.models) || !detail.models.length) return false
-  const ids = new Set<string>()
+function hasCompleteSupplierConfiguration(detail: PersonalSupplierDetailWire, summary: PersonalSupplierWire) {
+  if (!detail.endpoint || !detail.authenticationMethod || !Array.isArray(detail.models)) return false
+  if (summary.modelIds?.length && !detail.models.length) return false
   for (const { modelId, price } of detail.models) {
-    const id = modelId?.trim().toLowerCase()
-    if (!id || ids.has(id)) return false
-    ids.add(id)
+    if (typeof modelId !== 'string') return false
     if (!price) continue
     if (!price.currency?.trim() || price.inputPerMillionTokens == null || price.outputPerMillionTokens == null) return false
     const amounts = [price.inputPerMillionTokens, price.outputPerMillionTokens, price.cachedInputPerMillionTokens]
@@ -1223,7 +1243,7 @@ function hasCompleteSupplierConfiguration(detail: PersonalSupplierDetailWire) {
 
 function mapPersonalSupplier(supplier: PersonalSupplierWire, detail?: PersonalSupplierDetailWire): PersonalSupplierView {
   const personal = !supplier.isEnterpriseDefault
-  if (personal && detail && !hasCompleteSupplierConfiguration(detail)) {
+  if (personal && detail && !hasCompleteSupplierConfiguration(detail, supplier)) {
     throw new Error('Incomplete personal supplier configuration.')
   }
   return {
@@ -1233,7 +1253,7 @@ function mapPersonalSupplier(supplier: PersonalSupplierWire, detail?: PersonalSu
     protocol: protocol(supplier.protocol),
     endpoint: personal ? detail?.endpoint ?? undefined : undefined,
     authenticationMethod: personal ? detail?.authenticationMethod : undefined,
-    region: personal ? detail?.region ?? undefined : undefined,
+    region: personal ? detail && (detail.region ?? null) : undefined,
     credentialStatus: supplier.credentialConfigured ? 'configured' : 'not-configured',
     health: health(supplier.healthy),
     models: detail?.models.map((model) => model.modelId) ?? supplier.modelIds,
@@ -1892,14 +1912,13 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
       adapted = { items: items<Schema['EmployeeModelSummary']>(payload).map(mapEmployeeModel), total: numeric(record(payload).totalCount) }
       break
     case '/api/v1/me/routes':
-      adapted = await adaptPersonalRoutes(payload, request)
+      adapted = await adaptPersonalRoutes(path, payload, request)
       break
-    case '/api/v1/me/suppliers':
-      adapted = {
-        items: items<PersonalSupplierWire>(payload).map((supplier) => mapPersonalSupplier(supplier)),
-        total: numeric(record(payload).totalCount),
-      }
+    case '/api/v1/me/suppliers': {
+      const { rows, total } = await personalCatalogItems<PersonalSupplierWire>(path, payload, request)
+      adapted = { items: rows.map((supplier) => mapPersonalSupplier(supplier)), total }
       break
+    }
     case '/api/v1/me/usage':
       adapted = { items: items<CallWire>(payload).map(mapUsage), total: numeric(record(payload).totalCount) }
       break

@@ -17,6 +17,7 @@
 // Modified to support admin-managed identity providers in mock mode (2026-12-25).
 // Modified to give personal routes stable catalog and supplier references (2026-12-31).
 // Modified to exercise personal supplier configuration, route dependencies and probes (2026-12-31).
+// Modified to match case-insensitive offer IDs and prevent rapid mock organization collisions (2026-12-31).
 
 import type { components } from '../api-schema'
 import type {
@@ -1566,9 +1567,10 @@ export function getMockResponse<T>(path: string, init: RequestInit = {}): T {
         status: 'status' in request && request.status === 'inactive' ? 'stopped' : 'active',
         dataPolicyAccepted: request.dataPolicyAccepted,
       }
+      const retainedIds = new Set(modelIds.map((id) => id.toLowerCase()))
       for (const route of affectedRoutes) {
-        const primaryRemoved = route.primarySupplierId === supplier.id && !modelIds.includes(route.primaryModel)
-        const backupRemoved = route.backupSupplierId === supplier.id && !modelIds.includes(route.backupModel)
+        const primaryRemoved = route.primarySupplierId === supplier.id && !retainedIds.has(route.primaryModel.toLowerCase())
+        const backupRemoved = route.backupSupplierId === supplier.id && !retainedIds.has(route.backupModel.toLowerCase())
         if (supplier.status === 'stopped' || primaryRemoved || backupRemoved) {
           route.status = 'stopped'
           route.reason = 'Referenced model or supplier is unavailable.'

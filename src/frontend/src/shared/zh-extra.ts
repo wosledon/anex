@@ -24,6 +24,7 @@
 // Modified to translate admin configuration discard confirmations (2026-12-29).
 // Modified to translate complete model count summaries (2026-12-30).
 // Modified to explain personal supplier configuration, health results and route impact (2026-12-31).
+// Modified to translate dependency lookup and legacy model repair feedback (2026-12-31).
 export const zhExtra: Record<string, string> = {
   'Supplier actions for {supplier}': '{supplier} 的供应商操作',
   'Configure {model}': '配置 {model}',
@@ -1416,6 +1417,8 @@ export const zhExtra: Record<string, string> = {
   'Could not save this supplier. Your changes have been kept.': '无法保存供应商，已保留你的修改。',
   'Could not load the full supplier configuration. No changes were made.': '无法加载完整的供应商配置，未做任何修改。',
   'Could not check which personal routes use these suppliers.': '暂时无法检查哪些个人路由正在使用这些供应商。',
+  'Checking route dependencies…': '正在检查关联路由…',
+  'Edit the supplier to fix missing or duplicate models before changing its status.': '模型列表为空或存在重复项。请先编辑供应商，再更改状态。',
   'Could not change the supplier status. Please try again.': '无法更改供应商状态，请重试。',
   'Could not delete this supplier. Check its routes and try again.': '无法删除供应商，请检查关联路由后重试。',
   'Delete {name} and its encrypted credential? This cannot be undone.': '确定删除 {name} 及其加密凭据吗？此操作无法撤销。',
