@@ -15,6 +15,7 @@
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to protect unsaved catalog edits and support adding models to existing suppliers (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
+// Modified to keep supplier details in sync with the actual health probe result (2026-12-31).
 import { useState } from 'react'
 import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -47,6 +48,7 @@ import { Panel } from '../../shared/components/Panel'
 import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiMutation, useApiQuery } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
+import { supplierProbeFailure } from '../../shared/api/supplier-health'
 import { modelRequest, modelStatusRequest, supplierRequest } from '../../shared/api/payloads'
 import type { ModelView, QueryPage, SupplierView } from '../../shared/api/view-models'
 import { compact, money, number } from '../../shared/format'
@@ -117,7 +119,7 @@ export function SupplierModelCatalog() {
   const [status, setStatus] = useState('')
   const [grouped, setGrouped] = useState(true)
   const [dialog, setDialog] = useState<CatalogDialog | null>(null)
-  const [selectedSupplier, setSelectedSupplier] = useState<SupplierView | null>(null)
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>()
   const [createSource, setCreateSource] = useState<'catalog' | 'custom'>('catalog')
   const [catalogSuppliers, setCatalogSuppliers] = useState<ModelsDevSupplier[]>([])
   const [catalogPreview, setCatalogPreview] = useState<ModelsDevPreview | null>(null)
@@ -164,7 +166,7 @@ export function SupplierModelCatalog() {
     path: (body) => `/api/v1/admin/suppliers/${body.supplierId}/credentials`,
     method: 'POST',
   })
-  const testMutation = useApiMutation<{ id: string }>({
+  const testMutation = useApiMutation<{ id: string }, Schema['SupplierHealthResponse']>({
     path: (body) => `/api/v1/admin/suppliers/${body.id}/test`,
     method: 'POST',
     invalidate: [queryKeys.admin('suppliers')],
@@ -188,6 +190,7 @@ export function SupplierModelCatalog() {
     ...supplier,
     models: modelItems.filter((model) => model.supplierId === supplier.id).length,
   }))
+  const selectedSupplier = supplierItems.find((supplier) => supplier.id === selectedSupplierId)
   const supplierMatches = (supplier: SupplierView) =>
     !normalizedSearch ||
     `${supplier.name} ${supplier.region} ${supplier.protocol}`.toLowerCase().includes(normalizedSearch)
@@ -325,7 +328,7 @@ export function SupplierModelCatalog() {
         model?.currency === 'USD' || model?.currency === 'EUR' || model?.currency === 'CNY' ? model.currency : 'CNY',
       status: model?.status ?? 'active',
     })
-    setSelectedSupplier(null)
+    setSelectedSupplierId(undefined)
     setDialog(model ? { mode: 'edit-model', model } : { mode: 'model', supplier: supplier! })
   }
   const save = form.handleSubmit(async (values) => {
@@ -537,7 +540,7 @@ export function SupplierModelCatalog() {
             aria-label={t('Supplier actions for {supplier}', { supplier: row.supplier.name })}
             onClick={(event) => {
               if (canManageSuppliers) setRowMenu({ anchor: event.currentTarget, supplier: row.supplier })
-              else setSelectedSupplier(row.supplier)
+              else setSelectedSupplierId(row.supplier.id)
             }}
           >
             <MoreVertOutlinedIcon fontSize="small" />
@@ -671,7 +674,7 @@ export function SupplierModelCatalog() {
       >
         <MenuItem
           onClick={() => {
-            if (rowMenu) setSelectedSupplier(rowMenu.supplier)
+            if (rowMenu) setSelectedSupplierId(rowMenu.supplier.id)
             setRowMenu(null)
           }}
         >
@@ -1050,7 +1053,7 @@ export function SupplierModelCatalog() {
 
       <DetailDrawer
         open={Boolean(selectedSupplier)}
-        onClose={() => setSelectedSupplier(null)}
+        onClose={() => setSelectedSupplierId(undefined)}
         title={selectedSupplier?.name ?? t('Supplier')}
         subtitle={selectedSupplier?.endpoint}
         actions={
@@ -1060,14 +1063,13 @@ export function SupplierModelCatalog() {
                 <AppButton
                   variant="outlined"
                   loading={testMutation.isPending}
-                  onClick={async () => {
-                    try {
-                      await testMutation.mutateAsync({ id: selectedSupplier.id })
-                      showSnackbar(t('Connection test completed successfully.'))
-                    } catch (error) {
-                      showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
-                    }
-                  }}
+                  onClick={() => testMutation.mutate({ id: selectedSupplier.id }, {
+                    onSuccess: (result) => {
+                      if (result.healthy === true) showSnackbar(t('Connection test completed successfully.'))
+                      else showSnackbar(t(supplierProbeFailure(result)), 'error')
+                    },
+                    onError: () => showSnackbar(t(supplierProbeFailure()), 'error'),
+                  })}
                 >
                   {t('Test connection')}
                 </AppButton>

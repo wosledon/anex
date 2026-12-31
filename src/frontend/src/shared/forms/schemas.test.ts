@@ -9,9 +9,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to verify the selected catalog ID for personal routes (2026-12-31).
+// Modified to cover personal supplier model and credential validation (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
-import { personalRouteSchema, personalSupplierSchema, quotaSchema, alertRuleSchema, supplierModelSchema } from './schemas'
+import { personalRouteSchema, personalSupplierCreateSchema, personalSupplierSchema, quotaSchema, alertRuleSchema, supplierModelSchema } from './schemas'
 
 const route = {
   name: 'Coding',
@@ -63,6 +64,7 @@ describe('frontend form schemas', () => {
       protocol: 'openai',
       endpoint: 'https://private.example/v1',
       region: 'personal',
+      authenticationMethod: 'apiKeyHeader',
       credential: 'secret-value',
       models: [],
       dataPolicyAccepted: false,
@@ -95,6 +97,21 @@ describe('frontend form schemas', () => {
         dataPolicyAccepted: true,
       }).success,
     ).toBe(true)
+  })
+
+  it('requires a new supplier credential and rejects duplicate model IDs after trimming', () => {
+    const model = { modelId: 'Reasoner', inputPrice: 0, outputPrice: 0, cachedInputPrice: 0, currency: 'JPY' }
+    const supplier = {
+      name: 'Research', protocol: 'openai-responses', endpoint: 'http://127.0.0.1:8787/v1',
+      authenticationMethod: 'bearerToken', region: 'personal', credential: '',
+      models: [model], enabled: true, dataPolicyAccepted: true,
+    }
+    expect(personalSupplierSchema.safeParse(supplier).success).toBe(true)
+    expect(personalSupplierCreateSchema.safeParse(supplier).success).toBe(false)
+    expect(personalSupplierCreateSchema.safeParse({ ...supplier, credential: 'test-only' }).success).toBe(true)
+    expect(personalSupplierSchema.safeParse({ ...supplier, endpoint: 'file:///invalid' }).success).toBe(false)
+    const duplicate = personalSupplierSchema.safeParse({ ...supplier, models: [model, { ...model, modelId: ' reasoner ' }] })
+    expect(duplicate.error?.issues).toContainEqual(expect.objectContaining({ path: ['models', 1, 'modelId'] }))
   })
 
   it('rejects non-positive quotas and permits explicit notification-then-allow', () => {

@@ -12,6 +12,7 @@
 // Modified for the responsive dialog system (2026-12-23).
 // Modified for localized model counts and heading hierarchy (2026-12-30).
 // Modified to link to personal routing by stable, URL-encoded model ID (2026-12-31).
+// Modified to share the personal supplier summary query (2026-12-31).
 
 import { useMemo, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
@@ -32,7 +33,8 @@ import { number, percent } from '../../shared/format'
 import { useI18n } from '../../shared/i18n'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
 import { safeReturnPath } from '../../shared/permissions'
-import type { EmployeeModelView, PersonalRouteView, PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
+import type { EmployeeModelView, PersonalRouteView, QueryPage } from '../../shared/api/view-models'
+import { usePersonalSuppliers } from '../use-personal-suppliers'
 import { tokens } from '../../theme/tokens'
 import { modelTestRequest } from '../../shared/api/payloads'
 import { availableRouteSuppliers } from '../personal-route'
@@ -60,7 +62,7 @@ export function ModelsPage() {
   const { showSnackbar } = useSnackbar()
   const models = useApiQuery<QueryPage<EmployeeModelView>>(queryKeys.employee('models'), '/api/v1/me/models')
   const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes?pageSize=500')
-  const suppliers = useApiQuery<QueryPage<PersonalSupplierView>>(queryKeys.employee('suppliers'), '/api/v1/me/suppliers?pageSize=500')
+  const suppliers = usePersonalSuppliers()
   const availableSuppliers = useMemo(() => availableRouteSuppliers(suppliers.data?.items ?? []), [suppliers.data])
   const test = useApiMutation<ReturnType<typeof modelTestRequest>>({
     path: '/v1/chat/completions',

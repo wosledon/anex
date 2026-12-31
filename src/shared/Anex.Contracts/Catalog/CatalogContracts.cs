@@ -11,6 +11,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for models.dev supplier and model selection (2026-12-22).
 // Modified to expose personal supplier policy readiness to route editors (2026-12-31).
+// Modified to distinguish missing personal supplier prices from explicit zero prices (2026-12-31).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -220,6 +221,17 @@ public sealed record PersonalSupplierModel(
     [property: JsonPropertyName("displayName")] string DisplayName,
     [property: JsonPropertyName("price")] ModelPrice? Price);
 
+public sealed record PersonalSupplierOfferInput(
+    [property: JsonPropertyName("modelId")] string ModelId,
+    [property: JsonPropertyName("displayName")] string DisplayName,
+    [property: JsonPropertyName("price")] PersonalSupplierPriceInput? Price);
+
+public sealed record PersonalSupplierPriceInput(
+    [property: JsonPropertyName("inputPerMillionTokens")] decimal? InputPerMillionTokens,
+    [property: JsonPropertyName("outputPerMillionTokens")] decimal? OutputPerMillionTokens,
+    [property: JsonPropertyName("cachedInputPerMillionTokens")] decimal? CachedInputPerMillionTokens,
+    [property: JsonPropertyName("currency")] string Currency = "CNY");
+
 public sealed record CreatePersonalSupplierRequest(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("protocol")] ModelProtocol Protocol,
@@ -227,7 +239,7 @@ public sealed record CreatePersonalSupplierRequest(
     [property: JsonPropertyName("authenticationMethod")] SupplierAuthenticationMethod AuthenticationMethod,
     [property: JsonPropertyName("secret")] string? Secret,
     [property: JsonPropertyName("region")] string? Region,
-    [property: JsonPropertyName("models")] IReadOnlyList<PersonalSupplierModel> Models,
+    [property: JsonPropertyName("models")] IReadOnlyList<PersonalSupplierOfferInput> Models,
     [property: JsonPropertyName("dataPolicyAccepted")] bool DataPolicyAccepted);
 
 public sealed record UpdatePersonalSupplierRequest(
@@ -236,7 +248,7 @@ public sealed record UpdatePersonalSupplierRequest(
     [property: JsonPropertyName("authenticationMethod")] SupplierAuthenticationMethod AuthenticationMethod,
     [property: JsonPropertyName("region")] string? Region,
     [property: JsonPropertyName("secret")] string? Secret,
-    [property: JsonPropertyName("models")] IReadOnlyList<PersonalSupplierModel> Models,
+    [property: JsonPropertyName("models")] IReadOnlyList<PersonalSupplierOfferInput> Models,
     [property: JsonPropertyName("status")] EntityStatus Status,
     [property: JsonPropertyName("dataPolicyAccepted")] bool DataPolicyAccepted);
 

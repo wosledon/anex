@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to expose selectable models.dev catalog metadata (2026-12-22).
+// Modified to describe the supplier probe response in OpenAPI (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Contracts.Catalog;
@@ -57,6 +58,7 @@ public sealed class AdminCatalogController(ICatalogService catalog) : ApiControl
     public Task<ActionResult> ReplaceCredentialAsync(string id, ReplaceSupplierCredentialRequest request) => Handle(catalog.ReplaceCredentialAsync(id, request));
 
     [HttpPost("admin/suppliers/{id}/test")]
+    [ProducesResponseType(typeof(SupplierHealthResponse), StatusCodes.Status200OK)]
     public Task<ActionResult> TestSupplierAsync(string id) => Handle(catalog.TestSupplierAsync(id));
 
     [HttpGet("admin/models")]

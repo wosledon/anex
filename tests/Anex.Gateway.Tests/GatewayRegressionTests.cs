@@ -13,6 +13,7 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified to verify personal supplier offer persistence across updates (2026-12-25).
 // Modified to exercise renamed personal routes and their employee API projections (2026-12-31).
+// Modified to check personal supplier validation and native connection settings (2026-12-31).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -308,6 +309,13 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
         Assert.DoesNotContain(paths, path => path.StartsWith("/api/v1/v1/", StringComparison.Ordinal));
         Assert.DoesNotContain(paths, path => path.StartsWith("/mock/", StringComparison.Ordinal));
         Assert.DoesNotContain("/api/v1/auth/development/login", paths);
+        foreach (var path in new[] { "/api/v1/admin/suppliers/{id}/test", "/api/v1/me/suppliers/{id}/test" })
+        {
+            var result = document.RootElement.GetProperty("paths").GetProperty(path).GetProperty("post")
+                .GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json");
+            Assert.Equal("#/components/schemas/SupplierHealthResponse", result.GetProperty("schema").GetProperty("$ref").GetString());
+        }
+
         var adminResponses = document.RootElement.GetProperty("paths").GetProperty("/api/v1/admin/users")
             .GetProperty("get").GetProperty("responses").EnumerateObject().Select(response => response.Name).ToArray();
         foreach (var status in new[] { "400", "401", "403", "404", "409", "429", "500" })
@@ -441,7 +449,7 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
         using var supplierResponse = await client.PostAsJsonAsync("/api/v1/me/suppliers", new CreatePersonalSupplierRequest(
             "Personal precedence", CatalogModelProtocol.OpenAiChatCompletions, "http://127.0.0.1:8787/v1",
             SupplierAuthenticationMethod.BearerToken, "test-only", null,
-            [new PersonalSupplierModel("offer", "Personal upstream", null)], true));
+            [new PersonalSupplierOfferInput("offer", "Personal upstream", null)], true));
         supplierResponse.EnsureSuccessStatusCode();
         using var supplierScope = factory.Services.CreateScope();
         var supplierUnitOfWork = supplierScope.ServiceProvider.GetRequiredService<Anex.Application.Common.IUnitOfWork>();
@@ -494,6 +502,54 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task PersonalSupplierRejectsAmbiguousOffersBeforeChangingTheConnection()
+    {
+        using var client = factory.CreateClient();
+        var login = await LoginAsync(client, "dev-employee");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login.AccessToken);
+        var name = "Personal validation " + Guid.NewGuid().ToString("N");
+        var original = new PersonalSupplierOfferInput("Review", "Review", null);
+        var duplicate = new PersonalSupplierOfferInput(" review ", "Review copy", null);
+        using var invalidCreate = await client.PostAsJsonAsync("/api/v1/me/suppliers", new CreatePersonalSupplierRequest(
+            name, CatalogModelProtocol.OpenAiResponses, "http://127.0.0.1:8787/v1",
+            SupplierAuthenticationMethod.BearerToken, "test-only", null, [original, duplicate], true));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCreate.StatusCode);
+
+        using var create = await client.PostAsJsonAsync("/api/v1/me/suppliers", new CreatePersonalSupplierRequest(
+            name, CatalogModelProtocol.OpenAiResponses, "http://127.0.0.1:8787/v1",
+            SupplierAuthenticationMethod.BearerToken, "test-only", "personal-region", [original], true));
+        create.EnsureSuccessStatusCode();
+        var saved = (await create.Content.ReadFromJsonAsync<PersonalSupplierSummary>(ContractJson.DefaultOptions))!;
+        Assert.True(saved.PolicyConfirmed);
+        Assert.True(saved.Healthy);
+        var path = $"/api/v1/me/suppliers/{saved.Id}";
+        using var invalidUpdate = await client.PutAsJsonAsync(path, new UpdatePersonalSupplierRequest(
+            name, "http://127.0.0.1:8787/v2", SupplierAuthenticationMethod.ApiKeyHeader, null, null,
+            [original, duplicate], EntityStatus.Inactive, true));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidUpdate.StatusCode);
+        var incompleteOffer = JsonSerializer.SerializeToElement(new
+        {
+            modelId = "Review",
+            displayName = "Review",
+            price = new { inputPerMillionTokens = 1, currency = "USD" }
+        }, ContractJson.DefaultOptions).Deserialize<PersonalSupplierOfferInput>(ContractJson.DefaultOptions)!;
+        using var missingOutput = await client.PutAsJsonAsync(path, new UpdatePersonalSupplierRequest(
+            name, "http://127.0.0.1:8787/v2", SupplierAuthenticationMethod.ApiKeyHeader, null, null,
+            [incompleteOffer], EntityStatus.Inactive, true));
+        Assert.Equal(HttpStatusCode.BadRequest, missingOutput.StatusCode);
+
+        var detail = (await client.GetFromJsonAsync<PersonalSupplierDetail>(path, ContractJson.DefaultOptions))!;
+        Assert.Equal(CatalogModelProtocol.OpenAiResponses, detail.Supplier.Protocol);
+        Assert.Equal(EntityStatus.Active, detail.Supplier.Status);
+        Assert.Equal(SupplierAuthenticationMethod.BearerToken, detail.AuthenticationMethod);
+        Assert.Equal("personal-region", detail.Region);
+        Assert.Equal("http://127.0.0.1:8787/v1", detail.Endpoint);
+        Assert.Equal("Review", Assert.Single(detail.Models).ModelId);
+        Assert.Null(detail.Models[0].Price);
+        Assert.DoesNotContain("test-only", JsonSerializer.Serialize(detail), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task PersonalSupplierUpdatePreservesOffersAndPersistsNewModels()
     {
         using var client = factory.CreateClient();
@@ -503,7 +559,7 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
         using var createResponse = await client.PostAsJsonAsync("/api/v1/me/suppliers", new CreatePersonalSupplierRequest(
             name, CatalogModelProtocol.OpenAiChatCompletions, "http://127.0.0.1:8787/v1",
             SupplierAuthenticationMethod.BearerToken, "test-only", null,
-            [new PersonalSupplierModel("keep-model", "Keep model", null)], true));
+            [new PersonalSupplierOfferInput("keep-model", "Keep model", null)], true));
         createResponse.EnsureSuccessStatusCode();
         Guid supplierId;
         Guid originalOfferId;
@@ -520,8 +576,8 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
             new UpdatePersonalSupplierRequest(name, "http://127.0.0.1:8787/v1",
                 SupplierAuthenticationMethod.BearerToken, null, null,
                 [
-                    new PersonalSupplierModel("keep-model", "Keep model", new ModelPrice("keep", "keep-model", 2m, 3m, null, "CNY", DateTimeOffset.UtcNow)),
-                    new PersonalSupplierModel("new-model", "New model", new ModelPrice("new", "new-model", 1m, 2m, null, "CNY", DateTimeOffset.UtcNow))
+                    new PersonalSupplierOfferInput("keep-model", "Keep model", new PersonalSupplierPriceInput(0m, 3m, null, "CNY")),
+                    new PersonalSupplierOfferInput("new-model", "New model", new PersonalSupplierPriceInput(1m, 2m, null, "CNY"))
                 ],
                 EntityStatus.Active, true));
         updateResponse.EnsureSuccessStatusCode();
@@ -531,7 +587,7 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
             .Query(s => s.Models).Single(item => item.Id == supplierId);
         Assert.Equal(2, updated.Models.Count);
         Assert.Equal(originalOfferId, updated.Models.Single(model => model.ModelName == "keep-model").Id);
-        Assert.Equal(2m, updated.Models.Single(model => model.ModelName == "keep-model").InputPricePerMillion);
+        Assert.Equal(0m, updated.Models.Single(model => model.ModelName == "keep-model").InputPricePerMillion);
         Assert.Contains(updated.Models, model => model.ModelName == "new-model");
     }
 

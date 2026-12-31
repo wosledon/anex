@@ -73,7 +73,7 @@ Gateway 必须以 Development、临时 SQLite 数据库和 `Auth:DevelopmentIden
 
 外部身份绑定与本地密码管理接口只允许平台管理员调用，并使用统一 Problem Details、TraceId 和审计日志。身份源配置通过部署配置管理；Client Secret 等秘密不由 API 回显。
 
-### 个人路由
+### 个人路由与供应商
 
 - `/api/v1/me/models` 返回员工的 `logicalName`、`displayName` 和原生 `protocol`；协议用于筛选兼容的个人供应商，不返回公司上游映射。
 - `POST /api/v1/me/routes` 的 `modelId` 使用 `/api/v1/me/models` 返回的已授权模型 ID；`modelName` 是员工设置的路由名称。`PUT /api/v1/me/routes/{id}` 可以改名、修改策略和启停，不改变绑定的公司模型。
@@ -81,6 +81,9 @@ Gateway 必须以 Development、临时 SQLite 数据库和 `Auth:DevelopmentIden
 - 启用绑定路由时，主备供应商均须与模型使用相同的原生协议。调用时跳过未确认政策、未启用、不健康或协议不匹配的供应商，不转换协议；临时健康检查失败不等同于路由停用。
 - 调用时按已授权模型 ID 匹配本人启用的路由；同一编码有多个候选时优先明确绑定的路由，再按创建时间和 ID 确定顺序。无绑定记录时兼容旧客户端按模型编码匹配，不把报价 ID 或任意路由别名解释成公司模型编码。
 - 旧记录不根据可能重复的名称或编码自动回填绑定。SQLite 和 PostgreSQL 迁移均允许旧记录的模型 ID 为空；旧路由响应的 `modelId` 和 `modelCode` 仍为调用编码，不能用主报价 ID 代替。旧路由不能改为无法匹配公司模型的别名。绑定模型被停用或失去授权后，查询路由会停止该路由并返回原因，不能直接重新启用。
+- `POST /api/v1/me/suppliers` 支持 `openAiChatCompletions`、`openAiResponses` 和 `anthropicMessages`。`PUT /api/v1/me/suppliers/{id}` 沿用原协议，完整提交连接、认证方式、区域、状态和报价；`secret` 为空时保留原凭据。编辑或启停前应读取最新详情，不能把缺失的报价或认证信息当作空配置提交。
+- 新建和更新时至少提交一个模型，空列表返回 400 `personal-models-required`；供应商内模型 ID 去除首尾空白后按不区分大小写判重，重复时返回 400 `duplicate-personal-model`。写入使用 `PersonalSupplierOfferInput` 和 `PersonalSupplierPriceInput`，价格仅需提交输入、输出、缓存输入单价和币种；详情仍返回 `ModelPrice`。输入、输出价格必须同时提供或同时留空，显式的 `0` 是有效价格；缺少一侧返回 400 `incomplete-model-price`。校验失败不修改原连接和报价。
+- `POST /api/v1/me/suppliers/{id}/test` 通过 `healthy`、`message` 和 `latencyMilliseconds` 返回探测结果；请求成功但 `healthy=false` 表示上游拒绝或不可达，健康状态会更新，不自动停用个人路由。
 
 ### Web Cookie 会话
 

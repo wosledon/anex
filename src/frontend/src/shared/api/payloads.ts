@@ -13,6 +13,8 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to send personal supplier model pricing including cached input prices (2026-12-25).
 // Modified to preserve the catalog model ID on personal route creation (2026-12-31).
+// Modified to submit native supplier protocols and explicit personal offer prices (2026-12-31).
+// Modified to distinguish an unset region from the default for new connections (2026-12-31).
 
 import type { components } from '../api-schema'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
@@ -34,16 +36,14 @@ type Schema = components['schemas']
 
 const enumString = <T>(value: string) => value as unknown as T
 
+function supplierProtocol(protocol: SupplierFormValues['protocol']): Schema['ModelProtocol'] {
+  return protocol === 'openai' ? 'openAiChatCompletions' : protocol === 'openai-responses' ? 'openAiResponses' : 'anthropicMessages'
+}
+
 export function supplierRequest(values: SupplierFormValues): Schema['CreateSupplierRequest'] {
   return {
     name: values.name,
-    protocol: enumString(
-      values.protocol === 'openai'
-        ? 'openAiChatCompletions'
-        : values.protocol === 'openai-responses'
-          ? 'openAiResponses'
-          : 'anthropicMessages',
-    ),
+    protocol: supplierProtocol(values.protocol),
     endpoint: values.endpoint,
     region: values.region,
     authenticationMethod: enumString(values.credential ? 'apiKeyHeader' : 'bearerToken'),
@@ -238,12 +238,9 @@ export function personalSupplierRequest(
 ): Schema['CreatePersonalSupplierRequest'] | Schema['UpdatePersonalSupplierRequest'] {
   const common = {
     name: values.name,
-    protocol: enumString<Schema['ModelProtocol']>(
-      values.protocol === 'anthropic' ? 'anthropicMessages' : 'openAiChatCompletions',
-    ),
     endpoint: values.endpoint,
-    authenticationMethod: enumString<Schema['SupplierAuthenticationMethod']>('apiKeyHeader'),
-    region: values.region || null,
+    authenticationMethod: values.authenticationMethod,
+    region: editing ? values.region : values.region || 'personal',
     secret: values.credential || null,
     models: values.models.map((model) => ({
       modelId: model.modelId,
@@ -252,22 +249,17 @@ export function personalSupplierRequest(
         model.inputPrice === null || model.outputPrice === null
           ? null
           : {
-              id: '',
-              modelId: model.modelId,
               inputPerMillionTokens: model.inputPrice,
               outputPerMillionTokens: model.outputPrice,
               cachedInputPerMillionTokens: model.cachedInputPrice,
               currency: model.currency,
-              effectiveFrom: new Date().toISOString(),
-              effectiveTo: null,
-              exchangeRateToDefaultCurrency: null,
             },
     })),
     dataPolicyAccepted: values.dataPolicyAccepted,
   }
   return editing
     ? { ...common, status: enumString<Schema['EntityStatus']>(values.enabled ? 'active' : 'inactive') }
-    : common
+    : { ...common, protocol: supplierProtocol(values.protocol) }
 }
 
 export function userStatusRequest(active: boolean): Schema['SetUserStatusRequest'] {

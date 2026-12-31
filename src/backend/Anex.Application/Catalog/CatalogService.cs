@@ -17,6 +17,7 @@
 // Modified to keep personal routes enabled when a supplier connection test fails (2026-12-25).
 // Modified to explicitly track newly added personal model offers (2026-12-25).
 // Modified to share employee catalog grants with personal routing (2026-12-31).
+// Modified to validate personal supplier offers before applying connection changes (2026-12-31).
 
 using Anex.Application.Common;
 using Anex.Contracts.Catalog;
@@ -336,12 +337,13 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                 throw new ApplicationException(400, "credential-required", "A supplier credential is required.");
             }
 
+            var models = ValidatePersonalModels(request.Models);
             var supplier = new PersonalSupplier(Guid.NewGuid(), Permissions.Current.SubjectId, request.Name,
                 DtoMapping.ToDomain(request.Protocol), OutboundEndpointValidator.Validate(request.Endpoint, endpointPolicy.AllowLoopback), request.AuthenticationMethod.ToString(),
                 await secrets.ProtectAsync(request.Secret));
             supplier.UpdateConnection(request.Name, supplier.Endpoint, supplier.AuthenticationMode, request.Region,
                 EntityStatus.Enabled, true, Clock.UtcNow);
-            AddPersonalModels(supplier, request.Models);
+            AddPersonalModels(supplier, models);
             await UnitOfWork.Repository<PersonalSupplier>().AddAsync(supplier);
             await UnitOfWork.SaveChangesAsync();
             await AuditAsync("personal-supplier.create", "PersonalSupplier", supplier.Id.ToString(),
@@ -365,6 +367,7 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                 throw new ApplicationException(400, "policy-required", "The supplier data policy must be accepted.");
             }
 
+            var models = ValidatePersonalModels(request.Models);
             supplier.UpdateConnection(request.Name, OutboundEndpointValidator.Validate(request.Endpoint, endpointPolicy.AllowLoopback), request.AuthenticationMethod.ToString(), request.Region,
                 DtoMapping.ToDomain(request.Status), true, Clock.UtcNow);
             if (!string.IsNullOrWhiteSpace(request.Secret))
@@ -372,10 +375,7 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
                 supplier.ReplaceCredential(await secrets.ProtectAsync(request.Secret), Clock.UtcNow);
             }
 
-            var requestedModels = request.Models
-                .GroupBy(model => model.ModelId, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .ToArray();
+            var requestedModels = models;
             var requestedNames = requestedModels.Select(model => model.ModelId).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var disabledOfferIds = new HashSet<Guid>();
             foreach (var offer in supplier.Models.Where(model => !requestedNames.Contains(model.ModelName)))
@@ -466,7 +466,8 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
     private static PersonalSupplierSummary ToPersonalSummary(PersonalSupplier supplier) =>
         new(supplier.Id.ToString(), supplier.EmployeeId.ToString(), supplier.Name, DtoMapping.ToContract(supplier.Protocol),
             DtoMapping.ToContract(supplier.Status), supplier.IsEnterpriseDefault, !string.IsNullOrWhiteSpace(supplier.EncryptedSecret),
-            supplier.Models.Where(model => model.Status == EntityStatus.Enabled).Select(m => m.ModelName).ToArray(), supplier.Healthy);
+            supplier.Models.Where(model => model.Status == EntityStatus.Enabled).Select(m => m.ModelName).ToArray(),
+            supplier.Healthy, supplier.PolicyConfirmed);
 
     private static SupplierSummary ToSupplierSummary(Supplier supplier) =>
         new(supplier.Id.ToString(), supplier.Name, DtoMapping.ToContract(supplier.Protocol), supplier.Region,
@@ -500,7 +501,36 @@ public sealed class CatalogService(IUnitOfWork unitOfWork, IPermissionContextAcc
         new(price.Id.ToString(), price.ModelId.ToString(), price.InputPerMillion, price.OutputPerMillion,
             price.CachedInputPerMillion, price.Currency, price.EffectiveFrom);
 
-    private static void AddPersonalModels(PersonalSupplier supplier, IReadOnlyCollection<PersonalSupplierModel> models)
+    private static PersonalSupplierOfferInput[] ValidatePersonalModels(IReadOnlyCollection<PersonalSupplierOfferInput> models)
+    {
+        if (models is not { Count: > 0 })
+        {
+            throw new ApplicationException(400, "personal-models-required", "A personal supplier requires at least one model.");
+        }
+
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var normalized = new PersonalSupplierOfferInput[models.Count];
+        var index = 0;
+        foreach (var model in models)
+        {
+            var id = model.ModelId?.Trim();
+            if (string.IsNullOrEmpty(id) || !ids.Add(id))
+            {
+                throw new ApplicationException(400, "duplicate-personal-model", "Personal model IDs must be non-empty and unique.");
+            }
+
+            if ((model.Price?.InputPerMillionTokens is null) != (model.Price?.OutputPerMillionTokens is null))
+            {
+                throw new ApplicationException(400, "incomplete-model-price", "Input and output prices must be provided together.");
+            }
+
+            normalized[index++] = model with { ModelId = id, DisplayName = id };
+        }
+
+        return normalized;
+    }
+
+    private static void AddPersonalModels(PersonalSupplier supplier, IReadOnlyCollection<PersonalSupplierOfferInput> models)
     {
         foreach (var model in models)
         {

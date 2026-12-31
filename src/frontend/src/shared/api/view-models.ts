@@ -15,6 +15,9 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to include personal supplier model pricing in views (2026-12-25).
 // Modified to retain stable personal route model and supplier references (2026-12-31).
+// Modified to retain personal supplier connection settings for safe edits (2026-12-31).
+
+import type { components } from '../api-schema'
 
 export type Protocol = 'openai' | 'openai-responses' | 'anthropic'
 export type Health = 'healthy' | 'degraded' | 'unhealthy'
@@ -181,6 +184,8 @@ export type PersonalSupplierView = {
   kind: 'enterprise-default' | 'personal'
   protocol: Protocol
   endpoint?: string
+  authenticationMethod?: components['schemas']['SupplierAuthenticationMethod']
+  region?: string
   credentialStatus: 'configured' | 'not-configured'
   health: Health
   models: string[]

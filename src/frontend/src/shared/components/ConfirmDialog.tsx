@@ -11,7 +11,9 @@
 // Modified for the responsive dialog system (2026-12-23).
 // Modified to prevent dismissal while a confirmed action is pending (2026-12-29).
 // Modified to support context-specific cancel labels for unsaved changes (2026-12-29).
+// Modified to keep recoverable action failures inside the confirmation dialog (2026-12-31).
 
+import Alert from '@mui/material/Alert'
 import { AppDialog } from '../../components/ui/AppDialog'
 import { AppButton } from '../../components/ui/AppButton'
 import { useI18n } from '../i18n'
@@ -24,12 +26,14 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   tone = 'primary',
   loading,
+  error,
   onConfirm,
   onClose,
 }: {
   open: boolean
   title: string
   description: string
+  error?: string
   confirmLabel?: string
   cancelLabel?: string
   tone?: 'primary' | 'error'
@@ -56,6 +60,8 @@ export function ConfirmDialog({
           </AppButton>
         </>
       }
-    />
+    >
+      {error ? <Alert severity="error">{t(error)}</Alert> : null}
+    </AppDialog>
   )
 }

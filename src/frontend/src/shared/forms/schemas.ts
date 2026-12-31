@@ -11,6 +11,8 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to configure personal supplier model pricing including cached input prices (2026-12-25).
 // Modified to distinguish catalog model IDs from personal offer names (2026-12-31).
+// Modified to validate personal supplier authentication and distinct priced offers (2026-12-31).
+// Modified to preserve the absence of a configured supplier region (2026-12-31).
 
 import { z } from 'zod'
 
@@ -32,7 +34,7 @@ export const personalSupplierModelSchema = z
     inputPrice: z.number().nonnegative().nullable(),
     outputPrice: z.number().nonnegative().nullable(),
     cachedInputPrice: z.number().nonnegative().nullable(),
-    currency: z.enum(['CNY', 'USD', 'EUR']),
+    currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code.'),
   })
   .superRefine((model, context) => {
     if ((model.inputPrice === null) !== (model.outputPrice === null)) {
@@ -47,11 +49,30 @@ export const personalSupplierModelSchema = z
     }
   })
 
-export const personalSupplierSchema = supplierSchema.extend({
-  models: z.array(personalSupplierModelSchema).min(1, 'Add at least one model.'),
-  dataPolicyAccepted: z.boolean().refine((value) => value, 'Confirm the data-use policy before enabling.'),
-  enabled: z.boolean(),
-})
+export const personalSupplierSchema = supplierSchema
+  .extend({
+    endpoint: z.string().trim().url('Enter a valid endpoint.').regex(/^https?:\/\//i, 'Use an HTTP or HTTPS endpoint.'),
+    authenticationMethod: z.enum(['apiKeyHeader', 'bearerToken', 'mtls', 'signedRequest', 'none']),
+    region: z.string().trim().nullable(),
+    models: z.array(personalSupplierModelSchema).min(1, 'Add at least one model.'),
+    dataPolicyAccepted: z.boolean().refine((value) => value, 'Confirm the data-use policy before saving.'),
+    enabled: z.boolean(),
+  })
+  .superRefine(({ models }, context) => {
+    const ids = new Set<string>()
+    models.forEach(({ modelId }, index) => {
+      const normalized = modelId.toLowerCase()
+      if (ids.has(normalized)) {
+        context.addIssue({ code: 'custom', path: ['models', index, 'modelId'], message: 'Model IDs must be unique.' })
+      }
+      ids.add(normalized)
+    })
+  })
+
+export const personalSupplierCreateSchema = personalSupplierSchema.refine(
+  ({ credential }) => Boolean(credential?.trim()),
+  { path: ['credential'], message: 'Enter a supplier credential.' },
+)
 
 export const personalRouteSchema = z
   .object({

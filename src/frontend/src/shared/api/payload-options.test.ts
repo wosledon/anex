@@ -9,10 +9,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to check stable catalog IDs across personal route updates (2026-12-31).
+// Modified to verify personal supplier native protocols and price payloads (2026-12-31).
+// Modified to preserve null supplier regions on edits (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import {
   personalRouteRequest,
+  personalSupplierRequest,
   quotaRequest,
   resourceRequest,
   routeDefinitionRequest,
@@ -20,7 +23,7 @@ import {
   supplierRequest,
   workloadRequest,
 } from './payloads'
-import type { PersonalRouteFormValues, QuotaFormValues, SupplierFormValues } from '../forms/schemas'
+import type { PersonalRouteFormValues, PersonalSupplierFormValues, QuotaFormValues, SupplierFormValues } from '../forms/schemas'
 import type { RouteGraphView } from './view-models'
 
 const reliability: RouteGraphView['reliability'] = {
@@ -47,6 +50,17 @@ const supplier: SupplierFormValues = {
   credential: 'secret-value',
 }
 
+const personalSupplier: PersonalSupplierFormValues = {
+  ...supplier,
+  authenticationMethod: 'bearerToken',
+  enabled: true,
+  dataPolicyAccepted: true,
+  models: [
+    { modelId: 'chat', inputPrice: 0, outputPrice: 2, cachedInputPrice: 0, currency: 'USD' },
+    { modelId: 'local', inputPrice: null, outputPrice: null, cachedInputPrice: null, currency: 'JPY' },
+  ],
+}
+
 const quota: QuotaFormValues = {
   scope: 'emp-1',
   dimension: 'requests',
@@ -65,6 +79,26 @@ const route: PersonalRouteFormValues = {
 }
 
 describe('payload option mapping', () => {
+  it.each([
+    ['openai', 'openAiChatCompletions'],
+    ['openai-responses', 'openAiResponses'],
+    ['anthropic', 'anthropicMessages'],
+  ] as const)('creates a native %s supplier and preserves connection settings on edit', (protocol, expected) => {
+    const values = { ...personalSupplier, protocol }
+    expect(personalSupplierRequest(values)).toMatchObject({
+      protocol: expected, authenticationMethod: 'bearerToken', region: 'cn',
+      models: [
+        { modelId: 'chat', price: { inputPerMillionTokens: 0, outputPerMillionTokens: 2, cachedInputPerMillionTokens: 0, currency: 'USD' } },
+        { modelId: 'local', price: null },
+      ],
+    })
+    const update = personalSupplierRequest({ ...values, credential: '', enabled: false }, true)
+    expect(update).toMatchObject({ authenticationMethod: 'bearerToken', region: 'cn', secret: null, status: 'inactive' })
+    expect(update).not.toHaveProperty('protocol')
+    expect(personalSupplierRequest({ ...values, region: null }, true)).toHaveProperty('region', null)
+    expect(personalSupplierRequest({ ...values, region: null })).toHaveProperty('region', 'personal')
+  })
+
   it.each([
     ['priority', 'priority'],
     ['weighted', 'weighted'],

@@ -14,22 +14,17 @@
 // Modified to confirm before discarding unsaved supplier details or credentials (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
 // Modified to space supplier labels and align supplier headings (2026-12-30).
-import { useI18n } from '../../shared/i18n'
+// Modified to preserve supplier settings, show route impact and recover from failed actions (2026-12-31).
+// Modified to protect dependency checks and the entire status-change preflight (2026-12-31).
 
-import { useState } from 'react'
-import { useFieldArray, useForm, Controller } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
+import { useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import Alert from '@mui/material/Alert'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { AppButton } from '../../components/ui/AppButton'
-import { AppTextField } from '../../components/ui/AppTextField'
-import { AppSelect } from '../../components/ui/AppSelect'
-import { AppSwitch } from '../../components/ui/AppSwitch'
-import { AppCheckboxGroup } from '../../components/ui/AppCheckboxGroup'
-import { AppDialog } from '../../components/ui/AppDialog'
 import { StatusChip } from '../../components/ui/StatusChip'
 import { LoadingState, ErrorState } from '../../components/ui/StatePanels'
 import { Panel } from '../../shared/components/Panel'
@@ -38,144 +33,134 @@ import { ConfirmDialog } from '../../shared/components/ConfirmDialog'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { personalSupplierSchema, type PersonalSupplierFormValues } from '../../shared/forms/schemas'
-import { useDiscardChanges } from '../../shared/forms/useDiscardChanges'
 import { personalSupplierRequest } from '../../shared/api/payloads'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
-import type { PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
+import { useI18n } from '../../shared/i18n'
+import type { PersonalRouteView, PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
+import { PersonalSupplierEditor } from '../PersonalSupplierEditor'
+import { SupplierConnectionTest } from '../SupplierConnectionTest'
+import { affectedSupplierRoutes, personalSupplierValues, supplierProtocolLabels } from '../personal-supplier'
+import { usePersonalSupplierConfiguration, usePersonalSuppliers } from '../use-personal-suppliers'
 
-type SupplierModelFormRow = PersonalSupplierFormValues['models'][number]
-
-const emptyModel: SupplierModelFormRow = {
-  modelId: '',
-  inputPrice: null,
-  outputPrice: null,
-  cachedInputPrice: null,
-  currency: 'CNY',
-}
-
-const emptySupplier: PersonalSupplierFormValues = {
-  name: '',
-  protocol: 'openai',
-  endpoint: '',
-  region: 'personal',
-  credential: '',
-  models: [emptyModel],
-  dataPolicyAccepted: false,
-  enabled: true,
-}
-
-const modelRows = (supplier: PersonalSupplierView): SupplierModelFormRow[] => {
-  const pricing = supplier.modelPricing ?? []
-  return supplier.models.map((modelId) => {
-    const price = pricing.find((item) => item.modelId === modelId)
-    return {
-      modelId,
-      inputPrice: price?.inputPrice ?? null,
-      outputPrice: price?.outputPrice ?? null,
-      cachedInputPrice: price?.cachedInputPrice ?? null,
-      currency: price?.currency === 'USD' || price?.currency === 'EUR' ? price.currency : 'CNY',
-    }
-  })
-}
+type SupplierUpdate = ReturnType<typeof personalSupplierRequest> & { id: string }
 
 export function SuppliersPage() {
   const { t } = useI18n()
-
-  const [open, setOpen] = useState(false)
-  const [editing, setEditing] = useState<PersonalSupplierView | null>(null)
+  const { showSnackbar } = useSnackbar()
+  const [editor, setEditor] = useState<{ supplier?: PersonalSupplierView } | null>(null)
   const [testing, setTesting] = useState<PersonalSupplierView | null>(null)
   const [deleting, setDeleting] = useState<PersonalSupplierView | null>(null)
   const [statusChanging, setStatusChanging] = useState<PersonalSupplierView | null>(null)
-  const [testError, setTestError] = useState<string | null>(null)
-  const { showSnackbar } = useSnackbar()
-  const { data, isLoading, isError, refetch } = useApiQuery<QueryPage<PersonalSupplierView>>(
-    queryKeys.employee('suppliers'),
-    '/api/v1/me/suppliers',
-  )
-  const save = useApiMutation<ReturnType<typeof personalSupplierRequest> & { id?: string }>({
-    path: '/api/v1/me/suppliers',
-    method: 'POST',
-    invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')],
+  const [loadingId, setLoadingId] = useState<string>()
+  const [checkingStatus, setCheckingStatus] = useState(false)
+  const statusInFlight = useRef(false)
+  const deletionInFlight = useRef(false)
+  const [detailErrorId, setDetailErrorId] = useState<string>()
+  const [saveError, setSaveError] = useState<string>()
+  const { data, isLoading, isError, refetch } = usePersonalSuppliers()
+  const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes?pageSize=500')
+  const loadConfiguration = usePersonalSupplierConfiguration()
+  const invalidate = [queryKeys.employee('suppliers'), queryKeys.employee('routes')]
+  const save = useApiMutation<ReturnType<typeof personalSupplierRequest>>({
+    path: '/api/v1/me/suppliers', invalidate,
   })
-  const update = useApiMutation<ReturnType<typeof personalSupplierRequest> & { id?: string }>({
-    path: (body) => `/api/v1/me/suppliers/${(body as { id?: string }).id}`,
-    method: 'PUT',
-    invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')],
+  const update = useApiMutation<SupplierUpdate>({
+    path: ({ id }) => `/api/v1/me/suppliers/${encodeURIComponent(id)}`, method: 'PUT', invalidate,
   })
   const remove = useApiMutation<{ id: string }>({
-    path: (body) => `/api/v1/me/suppliers/${body.id}`,
-    method: 'DELETE',
-    invalidate: [queryKeys.employee('suppliers'), queryKeys.employee('routes')],
+    path: ({ id }) => `/api/v1/me/suppliers/${encodeURIComponent(id)}`, method: 'DELETE', invalidate,
   })
-  const test = useApiMutation<{ id: string }>({
-    path: (body) => `/api/v1/me/suppliers/${body.id}/test`,
-    method: 'POST',
-  })
-  const form = useForm<PersonalSupplierFormValues>({
-    resolver: zodResolver(personalSupplierSchema),
-    defaultValues: emptySupplier,
-  })
-  const modelFields = useFieldArray({ control: form.control, name: 'models' })
   const saving = save.isPending || update.isPending
-  const closeGuard = useDiscardChanges(form.formState.isDirty, () => setOpen(false))
+  const confirmingStatus = checkingStatus || saving
+  const busy = confirmingStatus || remove.isPending || Boolean(loadingId)
+  const canCheckRoutes = Boolean(routes.data) && !routes.isError
   const enterprise = data?.items.find((supplier) => supplier.kind === 'enterprise-default')
   const personal = data?.items.filter((supplier) => supplier.kind === 'personal') ?? []
+  const routesBySupplier = useMemo(() => {
+    const groups = new Map<string, PersonalRouteView[]>()
+    for (const route of routes.data?.items ?? []) {
+      for (const id of new Set([route.primarySupplierId, route.backupSupplierId])) {
+        if (!id) continue
+        const group = groups.get(id) ?? []
+        group.push(route)
+        groups.set(id, group)
+      }
+    }
+    return groups
+  }, [routes.data])
+  const stopping = statusChanging?.status === 'active'
+  const dependencyNames = statusChanging
+    ? affectedSupplierRoutes(routes.data?.items ?? [], statusChanging.id).map((route) => route.name)
+    : []
+  const activeDependencies = dependencyNames.slice(0, 2).join(' · ') +
+    (dependencyNames.length > 2 ? ` +${dependencyNames.length - 2}` : '')
 
-  const changeStatus = async (supplier: PersonalSupplierView) => {
-    const stopping = supplier.status === 'active'
+  const changeStatus = async () => {
+    if (!statusChanging || busy || !canCheckRoutes || !statusChanging.dataPolicyAccepted || statusInFlight.current) return
+    statusInFlight.current = true
+    setCheckingStatus(true)
+    setSaveError(undefined)
     try {
-      await update.mutateAsync({
-        id: supplier.id,
-        ...personalSupplierRequest(
-          {
-            name: supplier.name,
-            protocol: supplier.protocol === 'anthropic' ? 'anthropic' : 'openai',
-            endpoint: supplier.endpoint ?? '',
-            region: 'personal',
-            credential: '',
-            models: modelRows(supplier),
-            dataPolicyAccepted: supplier.dataPolicyAccepted,
-            enabled: !stopping,
-          },
-          true,
-        ),
-      })
+      const current = await loadConfiguration(statusChanging.id)
+      const values = { ...personalSupplierValues(current), enabled: statusChanging.status === 'stopped' }
+      if (!personalSupplierSchema.safeParse(values).success) {
+        setSaveError(t('Edit the supplier to fix missing or duplicate models before changing its status.'))
+        return
+      }
+      await update.mutateAsync({ id: current.id, ...personalSupplierRequest(values, true) })
       setStatusChanging(null)
-      showSnackbar(t(stopping ? 'Supplier stopped.' : 'Supplier enabled.'))
-    } catch (error: unknown) {
-      showSnackbar(error instanceof Error ? error.message : t('Please try again.'), 'error')
+      showSnackbar(t(values.enabled ? 'Supplier enabled.' : 'Supplier stopped.'))
+    } catch {
+      setSaveError(t('Could not change the supplier status. Please try again.'))
+    } finally {
+      statusInFlight.current = false
+      setCheckingStatus(false)
     }
   }
 
-  const openCreate = () => {
-    setEditing(null)
-    form.reset({ ...emptySupplier, models: [{ ...emptyModel }] })
-    setOpen(true)
+  const openEditor = async (supplier?: PersonalSupplierView) => {
+    setSaveError(undefined)
+    setDetailErrorId(undefined)
+    if (!supplier) {
+      setEditor({})
+      return
+    }
+    if (busy || !canCheckRoutes) return
+    setLoadingId(supplier.id)
+    try {
+      const current = await loadConfiguration(supplier.id)
+      setEditor({ supplier: current })
+    } catch {
+      setDetailErrorId(supplier.id)
+    } finally {
+      setLoadingId(undefined)
+    }
   }
-  const openEdit = (supplier: PersonalSupplierView) => {
-    setEditing(supplier)
-    form.reset({
-      name: supplier.name,
-      protocol: supplier.protocol === 'openai-responses' ? 'openai' : supplier.protocol,
-      endpoint: supplier.endpoint ?? '',
-      region: 'personal',
-      credential: '',
-      models: modelRows(supplier),
-      dataPolicyAccepted: supplier.dataPolicyAccepted,
-      enabled: supplier.status === 'active',
-    })
-    setOpen(true)
+
+  const saveSupplier = async (values: PersonalSupplierFormValues) => {
+    const supplier = editor?.supplier
+    if (supplier && !canCheckRoutes) {
+      setSaveError(t('Could not check which personal routes use these suppliers.'))
+      return
+    }
+    const body = personalSupplierRequest(values, Boolean(supplier))
+    try {
+      if (supplier) await update.mutateAsync({ ...body, id: supplier.id })
+      else await save.mutateAsync(body)
+      setEditor(null)
+      showSnackbar(t(supplier ? 'Personal supplier updated.' : 'Personal supplier created.'))
+    } catch {
+      setSaveError(t('Could not save this supplier. Your changes have been kept.'))
+    }
   }
 
   return (
     <>
       <PageHeader
         title={t('Supplier configuration')}
-        description={t(
-          'Maintain personal upstream dependencies for your own routes. Credentials are encrypted, write-only and never returned by Anex.',
-        )}
+        description={t('Manage connections for your personal routes. Credentials are encrypted and write-only.')}
         actions={
-          <AppButton variant="contained" onClick={openCreate}>
+          <AppButton variant="contained" disabled={busy} onClick={() => openEditor()}>
             {t('Add personal supplier')}
           </AppButton>
         }
@@ -194,15 +179,17 @@ export function SuppliersPage() {
               )}
               actions={<StatusChip label={t('company managed')} tone="info" variant="outlined" />}
             >
-              <Stack spacing={1.5}>
-                <Typography variant="h3">{enterprise.name}</Typography>
-                <DetailField label="Available models:" color="text.secondary">
+              <Stack spacing={1}>
+                <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+                  <Typography variant="h4" component="h3" sx={{ overflowWrap: 'anywhere' }}>{enterprise.name}</Typography>
+                  <StatusChip label={enterprise.health} />
+                </Stack>
+                <DetailField label="Available models:" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
                   {enterprise.models.join(', ')}
                 </DetailField>
                 <Typography variant="body2" color="text.secondary">
                   {t('Endpoint and credentials are not exposed. This supplier cannot be deleted.')}
                 </Typography>
-                <StatusChip label={enterprise.health} variant="outlined" />
               </Stack>
             </Panel>
           ) : null}
@@ -212,63 +199,79 @@ export function SuppliersPage() {
               'Personal suppliers only affect your personal routes. They remain subject to organization egress, quota and security policy.',
             )}
           >
+            {routes.isLoading ? <Typography role="status" variant="body2">{t('Checking route dependencies…')}</Typography> : null}
+            {routes.isError ? (
+              <Alert severity="warning" action={<AppButton size="small" color="inherit" onClick={() => void routes.refetch()}>{t('Try again')}</AppButton>}>
+                {t('Could not check which personal routes use these suppliers.')}
+              </Alert>
+            ) : null}
             {personal.length === 0 ? (
               <Typography color="text.secondary">
                 {t('No personal suppliers yet. Add one to use your own upstream in a personal route.')}
               </Typography>
             ) : (
               <Stack divider={<Box sx={{ borderBottom: 1, borderColor: 'divider' }} />}>
-                {personal.map((supplier) => (
-                  <Stack
-                    key={supplier.id}
-                    direction={{ xs: 'column', md: 'row' }}
-                    spacing={2}
-                    justifyContent="space-between"
-                    alignItems={{ md: 'center' }}
-                    sx={{ py: 2.25 }}
-                  >
-                    <Box sx={{ minWidth: 0 }}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Typography variant="h4" component="h3">{supplier.name}</Typography>
-                        <StatusChip label={t(String(supplier.health))} variant="outlined" />
-                        <StatusChip label={t(String(supplier.status))} />
+                {personal.map((supplier) => {
+                  const dependencies = routesBySupplier.get(supplier.id) ?? []
+                  const active = supplier.status === 'active'
+                  const configured = supplier.credentialStatus === 'configured'
+                  return (
+                    <Stack key={supplier.id} component="article" aria-label={supplier.name} spacing={1.5} sx={{ py: 2.25 }}>
+                      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ lg: 'center' }}>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+                            <Typography variant="h4" component="h3" sx={{ overflowWrap: 'anywhere' }}>{supplier.name}</Typography>
+                            <StatusChip label={supplier.health} />
+                            <StatusChip label={supplier.status} tone={active ? 'success' : 'default'} />
+                          </Stack>
+                          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                            {t(supplierProtocolLabels[supplier.protocol])} · {configured ? t('Credential configured') : t('Credential missing')}
+                          </Typography>
+                          <DetailField label="Models:" variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                            {supplier.models.join(', ')}
+                          </DetailField>
+                        </Box>
+                        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, auto)' }, gap: 0.5, flexShrink: 0 }}>
+                          <AppButton size="small" disabled={busy || !configured} aria-label={t('Test {name}', { name: supplier.name })}
+                            onClick={() => setTesting(supplier)}>{t('Test')}</AppButton>
+                          <AppButton size="small" disabled={busy || !canCheckRoutes} loading={loadingId === supplier.id}
+                            aria-label={t('Edit {name}', { name: supplier.name })} onClick={() => openEditor(supplier)}>{t('Edit')}</AppButton>
+                          <AppButton size="small" color={active ? 'inherit' : 'primary'}
+                            disabled={busy || !canCheckRoutes || !supplier.dataPolicyAccepted || (!active && !configured)}
+                            aria-label={t(active ? 'Stop {name}' : 'Enable {name}', { name: supplier.name })}
+                            onClick={() => { setSaveError(undefined); setStatusChanging(supplier) }}>
+                            {active ? t('Stop') : t('Enable')}
+                          </AppButton>
+                          <AppButton size="small" color="error" disabled={busy || !canCheckRoutes || dependencies.length > 0}
+                            aria-label={t('Delete {name}', { name: supplier.name })} onClick={() => setDeleting(supplier)}>{t('Delete')}</AppButton>
+                        </Box>
                       </Stack>
-                      <Typography variant="body2" color="text.secondary">
-                        {supplier.protocol} · {supplier.endpoint}
-                      </Typography>
-                      <DetailField label="Models:" variant="caption" color="text.secondary">
-                        {supplier.models.join(', ')}
-                      </DetailField>
-                    </Box>
-                    <Stack direction="row" spacing={1} flexWrap="wrap" justifyContent="flex-end">
-                      <StatusChip
-                        label={
-                          supplier.credentialStatus === 'configured'
-                            ? t('Credential configured')
-                            : t('Credential missing')
-                        }
-                        tone={supplier.credentialStatus === 'configured' ? 'success' : 'warning'}
-                        variant="outlined"
-                      />
-                      <AppButton size="small" onClick={() => { setTestError(null); setTesting(supplier) }}>
-                        {t('Test')}
-                      </AppButton>
-                      <AppButton size="small" onClick={() => openEdit(supplier)}>
-                        {t('Edit')}
-                      </AppButton>
-                      <AppButton
-                        size="small"
-                        color={supplier.status === 'active' ? 'inherit' : 'primary'}
-                        onClick={() => setStatusChanging(supplier)}
-                      >
-                        {supplier.status === 'active' ? t('Stop') : t('Enable')}
-                      </AppButton>
-                      <AppButton size="small" color="error" onClick={() => setDeleting(supplier)}>
-                        {t('Delete')}
-                      </AppButton>
+                      {detailErrorId === supplier.id ? (
+                        <Alert severity="error" action={
+                          <AppButton color="inherit" size="small" disabled={busy} onClick={() => openEditor(supplier)}>{t('Try again')}</AppButton>
+                        }>{t('Could not load the full supplier configuration. No changes were made.')}</Alert>
+                      ) : null}
+                      {!supplier.dataPolicyAccepted ? (
+                        <Typography variant="body2" color="text.secondary">
+                          {t('Edit this supplier to confirm its data policy and add a credential before enabling it.')}
+                        </Typography>
+                      ) : null}
+                      {dependencies.length ? (
+                        <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+                          <Typography variant="caption" color="text.secondary">
+                            {dependencies.length === 1
+                              ? t('Used by {name}. Remove this dependency before deleting the supplier.', { name: dependencies[0].name })
+                              : t('Used by {count} personal routes. Remove these dependencies before deleting the supplier.', { count: dependencies.length })}
+                          </Typography>
+                          <AppButton component={Link} size="small" to={`/employee/routing?route=${encodeURIComponent(dependencies[0].id)}`}
+                            aria-label={t('View route {name}', { name: dependencies[0].name })}>
+                            {dependencies.length === 1 ? t('View route') : t('View first route')}
+                          </AppButton>
+                        </Stack>
+                      ) : null}
                     </Stack>
-                  </Stack>
-                ))}
+                  )
+                })}
               </Stack>
             )}
           </Panel>
@@ -278,7 +281,7 @@ export function SuppliersPage() {
                 {t('• Credentials can be replaced, stopped or deleted, but never read.')}
               </Typography>
               <Typography variant="body2">
-                {t('• A supplier referenced by an active personal route cannot be deleted.')}
+                {t('• Remove the supplier from all personal routes before deleting it.')}
               </Typography>
               <Typography variant="body2">
                 {t('• Account disablement immediately stops personal suppliers and routes.')}
@@ -290,311 +293,56 @@ export function SuppliersPage() {
           </Panel>
         </Stack>
       )}
-      <AppDialog
-        open={open && !closeGuard.discardOpen}
-        onClose={closeGuard.requestClose}
-        dismissDisabled={saving}
-        title={editing ? t('Edit {name}', { name: editing.name }) : t('Add personal supplier')}
-        description={t('Enable the supplier only after confirming its data-use, retention and compliance policy.')}
-        size="lg"
-        actions={
-          <>
-            <AppButton color="inherit" onClick={closeGuard.requestClose} disabled={saving}>
-              {t('Cancel')}
-            </AppButton>
-            <AppButton
-              variant="contained"
-              loading={saving}
-              onClick={form.handleSubmit(async (values) => {
-                if (!editing && !values.credential) {
-                  form.setError('credential', { message: 'Enter a credential for a new supplier.' })
-                  return
-                }
-                const body = { ...personalSupplierRequest(values, Boolean(editing)), id: editing?.id }
-                await (editing ? update.mutateAsync(body) : save.mutateAsync(body))
-                showSnackbar(editing ? t('Personal supplier updated.') : t('Personal supplier created.'))
-                setOpen(false)
-              })}
-            >
-              {t('Save supplier')}
-            </AppButton>
-          </>
-        }
-      >
-        <Stack component="form" spacing={2.5} sx={{ pt: 1 }}>
-          <Controller
-            name="name"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <AppTextField
-                {...field}
-                label={t('Supplier name')}
-                error={fieldState.invalid}
-                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-              />
-            )}
-          />
-          <Controller
-            name="protocol"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <AppSelect
-                {...field}
-                label={t('Protocol')}
-                error={fieldState.invalid}
-                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-                options={[
-                  { value: 'openai', label: t('OpenAI compatible') },
-                  { value: 'anthropic', label: t('Anthropic Messages') },
-                ]}
-              />
-            )}
-          />
-          <Controller
-            name="endpoint"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <AppTextField
-                {...field}
-                label={t('Endpoint')}
-                error={fieldState.invalid}
-                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-              />
-            )}
-          />
-          <Controller
-            name="credential"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <AppTextField
-                {...field}
-                label={editing ? 'Replace credential (optional)' : 'Supplier credential'}
-                type="password"
-                autoComplete="new-password"
-                error={fieldState.invalid}
-                helperText={
-                  fieldState.error?.message ??
-                  (editing
-                    ? 'Leave blank to keep the existing encrypted credential.'
-                    : 'Write-only. Anex never displays this value again.')
-                }
-              />
-            )}
-          />
-          <Stack spacing={1.5}>
-            <Typography variant="subtitle2">{t('Provided models')}</Typography>
-            <Typography variant="caption" color="text.secondary">
-              {t(
-                'Optionally set input, output, and cached input prices per 1M tokens. Enter both input and output prices to enable lowest-cost personal routing for a model.',
-              )}
-            </Typography>
-            {modelFields.fields.map((item, index) => (
-              <Stack
-                key={item.id}
-                spacing={1.5}
-                sx={{ p: 2, border: 1, borderColor: 'divider', borderRadius: 2 }}
-              >
-                <Controller
-                  name={`models.${index}.modelId`}
-                  control={form.control}
-                  render={({ field, fieldState }) => (
-                    <AppTextField
-                      {...field}
-                      label={t('Model ID')}
-                      error={fieldState.invalid}
-                      helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-                    />
-                  )}
-                />
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
-                  <Controller
-                    name={`models.${index}.inputPrice`}
-                    control={form.control}
-                    render={({ field, fieldState }) => (
-                      <AppTextField
-                        {...field}
-                        value={field.value ?? ''}
-                        onChange={(event) =>
-                          field.onChange(event.target.value === '' ? null : Number(event.target.value))
-                        }
-                        label={t('Input price / 1M')}
-                        type="number"
-                        error={fieldState.invalid}
-                        helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-                      />
-                    )}
-                  />
-                  <Controller
-                    name={`models.${index}.outputPrice`}
-                    control={form.control}
-                    render={({ field, fieldState }) => (
-                      <AppTextField
-                        {...field}
-                        value={field.value ?? ''}
-                        onChange={(event) =>
-                          field.onChange(event.target.value === '' ? null : Number(event.target.value))
-                        }
-                        label={t('Output price / 1M')}
-                        type="number"
-                        error={fieldState.invalid}
-                        helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-                      />
-                    )}
-                  />
-                  <Controller
-                    name={`models.${index}.cachedInputPrice`}
-                    control={form.control}
-                    render={({ field, fieldState }) => (
-                      <AppTextField
-                        {...field}
-                        value={field.value ?? ''}
-                        onChange={(event) =>
-                          field.onChange(event.target.value === '' ? null : Number(event.target.value))
-                        }
-                        label={t('Cached input price / 1M')}
-                        type="number"
-                        error={fieldState.invalid}
-                        helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-                      />
-                    )}
-                  />
-                  <Controller
-                    name={`models.${index}.currency`}
-                    control={form.control}
-                    render={({ field }) => (
-                      <AppSelect
-                        {...field}
-                        label={t('Currency')}
-                        options={['CNY', 'USD', 'EUR'].map((value) => ({ value, label: value }))}
-                      />
-                    )}
-                  />
-                </Stack>
-                <Stack direction="row" justifyContent="flex-end">
-                  <AppButton
-                    type="button"
-                    size="small"
-                    color="inherit"
-                    disabled={modelFields.fields.length <= 1}
-                    onClick={() => modelFields.remove(index)}
-                  >
-                    {t('Remove model')}
-                  </AppButton>
-                </Stack>
-              </Stack>
-            ))}
-            <Box>
-              <AppButton
-                type="button"
-                variant="outlined"
-                onClick={() => modelFields.append({ ...emptyModel })}
-              >
-                {t('Add model')}
-              </AppButton>
-            </Box>
-          </Stack>
-          <Controller
-            name="dataPolicyAccepted"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <AppCheckboxGroup
-                label={t('Data policy')}
-                value={field.value ? ['accepted'] : []}
-                onChange={(values) => field.onChange(values.includes('accepted'))}
-                options={[
-                  { value: 'accepted', label: t('I confirm the supplier data-use, retention and compliance policy.') },
-                ]}
-                error={fieldState.invalid}
-                helperText={fieldState.error?.message ? t(fieldState.error.message) : undefined}
-              />
-            )}
-          />
-          <Controller
-            name="enabled"
-            control={form.control}
-            render={({ field }) => (
-              <AppSwitch checked={field.value} onChange={field.onChange} label={t('Enable supplier')} />
-            )}
-          />
-        </Stack>
-      </AppDialog>
-      <ConfirmDialog
-        open={closeGuard.discardOpen}
-        onClose={closeGuard.keepEditing}
-        title={t('Discard unsaved changes?')}
-        description={t('Your supplier details and any entered credential will be lost. This cannot be undone.')}
-        cancelLabel={t('Keep editing')}
-        confirmLabel={t('Discard changes')}
-        tone="error"
-        onConfirm={closeGuard.discardChanges}
-      />
-      <AppDialog
-        open={Boolean(testing)}
-        onClose={() => setTesting(null)}
-        title={t('Test {name}', { name: testing?.name ?? t('Supplier') })}
-        description={t('A connection test uses the stored credential and does not reveal it.')}
-        size="md"
-        actions={
-          <>
-            <AppButton color="inherit" onClick={() => setTesting(null)}>
-              {t('Close')}
-            </AppButton>
-            <AppButton
-              variant="contained"
-              loading={test.isPending}
-              onClick={async () => {
-                if (!testing) return
-                setTestError(null)
-                try {
-                  await test.mutateAsync({ id: testing.id })
-                  showSnackbar(t('Supplier connection test passed.'))
-                  setTesting(null)
-                } catch (error: unknown) {
-                  setTestError(error instanceof Error ? error.message : t('Please try again.'))
-                }
-              }}
-            >
-              {t('Run test')}
-            </AppButton>
-          </>
-        }
-      >
-        <Typography variant="body2" color="text.secondary">
-          {t(
-            'The test checks endpoint reachability, authentication and model discovery. It does not send workspace content.',
-          )}
-        </Typography>
-        {testError ? <Alert severity="error">{testError}</Alert> : null}
-      </AppDialog>
+      {editor ? (
+        <PersonalSupplierEditor
+          supplier={editor.supplier}
+          routes={routes.data?.items ?? []}
+          saving={saving}
+          saveDisabled={!canCheckRoutes}
+          saveError={saveError}
+          onSaveErrorReset={() => setSaveError(undefined)}
+          onSave={saveSupplier}
+          onClose={() => setEditor(null)}
+        />
+      ) : null}
+      {testing ? <SupplierConnectionTest supplier={testing} onClose={() => setTesting(null)} /> : null}
       <ConfirmDialog
         open={Boolean(statusChanging)}
-        onClose={() => setStatusChanging(null)}
-        title={t(statusChanging?.status === 'active' ? 'Stop personal supplier?' : 'Enable personal supplier?')}
-        description={t(
-          statusChanging?.status === 'active'
-            ? 'Stopping {name} also stops personal routes that depend on it. You can enable the supplier again later.'
-            : 'Enable {name} so its personal routes can be used again.',
-          { name: statusChanging?.name ?? '' },
-        )}
-        confirmLabel={t(statusChanging?.status === 'active' ? 'Stop supplier' : 'Enable supplier')}
-        loading={update.isPending}
-        onConfirm={() => (statusChanging ? changeStatus(statusChanging) : Promise.resolve())}
+        onClose={() => { if (!confirmingStatus) setStatusChanging(null) }}
+        title={t(stopping ? 'Stop personal supplier?' : 'Enable personal supplier?')}
+        description={stopping
+          ? activeDependencies
+            ? t('Stopping {name} will also stop: {routes}. Re-enabling the supplier will not restart these routes.', {
+                name: statusChanging?.name ?? '', routes: activeDependencies,
+              })
+            : t('Stop {name}? You can enable it again later.', { name: statusChanging?.name ?? '' })
+          : t('Enable {name}? Routes that already stopped will stay stopped.', { name: statusChanging?.name ?? '' })}
+        confirmLabel={t(stopping ? 'Stop supplier' : 'Enable supplier')}
+        loading={confirmingStatus}
+        error={saveError}
+        onConfirm={changeStatus}
       />
       <ConfirmDialog
         open={Boolean(deleting)}
-        onClose={() => setDeleting(null)}
+        onClose={() => { if (!remove.isPending) setDeleting(null) }}
         title={t('Delete personal supplier?')}
-        description={t(
-          '{name} and its encrypted credential will be permanently removed. Anex will block deletion if an active route still references it.',
-          { name: deleting?.name ?? '' },
-        )}
+        description={t('Delete {name} and its encrypted credential? This cannot be undone.', { name: deleting?.name ?? '' })}
         confirmLabel={t('Delete supplier')}
         tone="error"
+        loading={remove.isPending}
+        error={remove.isError ? t('Could not delete this supplier. Check its routes and try again.') : undefined}
         onConfirm={async () => {
-          if (!deleting) return
-          await remove.mutateAsync({ id: deleting.id })
-          showSnackbar(t('Personal supplier deleted.'))
-          setDeleting(null)
+          if (!deleting || !canCheckRoutes || deletionInFlight.current) return
+          deletionInFlight.current = true
+          try {
+            await remove.mutateAsync({ id: deleting.id })
+            showSnackbar(t('Personal supplier deleted.'))
+            setDeleting(null)
+          } catch {
+            // Keep the confirmation open so the employee can retry or cancel.
+          } finally {
+            deletionInFlight.current = false
+          }
         }}
       />
     </>

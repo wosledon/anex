@@ -14,9 +14,12 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to cover admin identity provider mock operations (2026-12-25).
+// Modified to exercise supplier probe results, personal supplier changes and distinct organization IDs (2026-12-31).
+// Modified to verify case-only model ID changes preserve dependent routes (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { getMockResponse } from './mock-data'
+import type { PersonalRouteView, PersonalSupplierView, QueryPage } from './view-models'
 
 const paths = [
   '/api/v1/admin/overview',
@@ -87,7 +90,40 @@ describe('mock API fixture coverage', () => {
       getMockResponse<{ pathNodeIds: string[] }>('/api/v1/admin/routing/simulate', { method: 'POST' }).pathNodeIds
         .length,
     ).toBeGreaterThan(0)
-    expect(getMockResponse<{ ok: boolean }>('/api/v1/admin/suppliers/sup-1/test', { method: 'POST' }).ok).toBe(true)
+    expect(getMockResponse<{ healthy: boolean }>('/api/v1/admin/suppliers/sup-1/test', { method: 'POST' }).healthy).toBe(true)
+  })
+
+  it('persists supplier edits in mock mode and guards dependent routes without retaining credentials', () => {
+    const path = '/api/v1/me/suppliers'
+    const created = getMockResponse<PersonalSupplierView>(path, {
+      method: 'POST', body: JSON.stringify({
+        name: 'Native Responses', protocol: 'openAiResponses', endpoint: 'https://native.example/v1',
+        authenticationMethod: 'bearerToken', region: 'custom', secret: 'local-only-test-value', dataPolicyAccepted: true,
+        models: [{ modelId: 'review', price: { inputPerMillionTokens: 0, outputPerMillionTokens: 2, currency: 'JPY' } }],
+      }),
+    })
+    expect(created).toMatchObject({ protocol: 'openai-responses', status: 'active', dataPolicyAccepted: true })
+    expect(JSON.stringify(created)).not.toContain('local-only-test-value')
+    expect(getMockResponse<QueryPage<PersonalSupplierView>>(path).items).toContainEqual(expect.objectContaining({ id: created.id }))
+    const detail = `${path}/${created.id}`
+    expect(getMockResponse<PersonalSupplierView>(detail)).toMatchObject({ region: 'custom', authenticationMethod: 'bearerToken' })
+    const stopped = getMockResponse<PersonalSupplierView>(detail, {
+      method: 'PUT', body: JSON.stringify({ name: 'Renamed', endpoint: 'https://unreachable.invalid/v1',
+        authenticationMethod: 'bearerToken', region: 'custom', models: [{ modelId: 'review', price: null }], status: 'inactive', dataPolicyAccepted: true }),
+    })
+    expect(stopped).toMatchObject({ name: 'Renamed', protocol: 'openai-responses', status: 'stopped' })
+    expect(getMockResponse<{ healthy: boolean }>(`${detail}/test`, { method: 'POST' }).healthy).toBe(false)
+    expect(getMockResponse<QueryPage<PersonalSupplierView>>(path).items.find((item) => item.id === created.id)?.health).toBe('unhealthy')
+    getMockResponse(detail, { method: 'DELETE' })
+    expect(() => getMockResponse(detail)).toThrow(/no longer exists/)
+    getMockResponse(`${path}/ps-1`, {
+      method: 'PUT', body: JSON.stringify({ name: 'My private pool', endpoint: 'https://llm.home.internal/v1',
+        authenticationMethod: 'bearerToken', region: 'home', models: [{ modelId: 'QWEN-coder-32b' }, { modelId: 'deepseek-r1' }],
+        status: 'active', dataPolicyAccepted: true }),
+    })
+    const daily = getMockResponse<QueryPage<PersonalRouteView>>('/api/v1/me/routes').items.find((route) => route.id === 'pr-1')
+    expect(daily?.status).toBe('active')
+    expect(() => getMockResponse(`${path}/ps-1`, { method: 'DELETE' })).toThrow(/personal routes/)
   })
 
   it('creates and revokes API keys without exposing secrets in the list', () => {
@@ -155,6 +191,7 @@ describe('mock API fixture coverage', () => {
       method: 'POST',
       body: JSON.stringify({ parentId: created.id, name: 'CRUD Child', code: 'CRUD-CHILD' }),
     })
+    expect(child.id).not.toBe(created.id)
     expect(() => getMockResponse(`/api/v1/admin/organizations/${created.id}`, { method: 'DELETE' })).toThrow(
       /child organization/,
     )
