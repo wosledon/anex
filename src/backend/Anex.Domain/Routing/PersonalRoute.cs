@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to compare personal offer costs using locked currency conversion (2026-12-25).
+// Modified to bind personal routes to a catalog model independently of their name (2026-12-31).
 
 using Anex.Domain.Catalog;
 using Anex.Domain.Iam;
@@ -21,9 +22,11 @@ public sealed class PersonalRoute : AggregateRoot
 {
     public PersonalRoute(Guid id, Guid employeeId, string modelName, RouteStrategy strategy,
         Guid primarySupplierId, Guid primaryModelOfferId, Guid? fallbackSupplierId,
-        Guid? fallbackModelOfferId) : base(id)
+        Guid? fallbackModelOfferId, ModelDefinition? modelDefinition = null) : base(id)
     {
         EmployeeId = employeeId;
+        ModelDefinition = modelDefinition;
+        ModelDefinitionId = modelDefinition?.Id;
         ModelName = Require(modelName, nameof(modelName));
         Strategy = strategy;
         PrimarySupplierId = primarySupplierId;
@@ -42,6 +45,8 @@ public sealed class PersonalRoute : AggregateRoot
     private PersonalRoute() : base(Guid.NewGuid()) { }
 
     public Guid EmployeeId { get; private set; }
+    public Guid? ModelDefinitionId { get; private set; }
+    public ModelDefinition? ModelDefinition { get; private set; }
     public string ModelName { get; private set; } = string.Empty;
     public RouteStrategy Strategy { get; private set; }
     public Guid PrimarySupplierId { get; private set; }

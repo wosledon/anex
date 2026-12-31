@@ -13,6 +13,7 @@
 // Modified for the soot and lime console redesign (2026-12-23).
 // Modified to translate authentication provider and password sign-in copy (2026-12-24).
 // Modified to translate device authorization copy (2026-12-25).
+// Modified to translate keyboard instructions, audit filters and personal route management (2026-12-31).
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhExtra } from './zh-extra'
@@ -131,6 +132,7 @@ const zh: Record<string, string> = {
   'Text': '文本',
   'Tools': '工具',
   'Embedding': '向量化',
+  'Embeddings': '向量化',
   'Rerank': '重排序',
   'Audio': '音频',
   'Configure supplier connections and their models in one place. models.dev provides the initial catalog template; custom settings always take precedence.':
@@ -286,6 +288,39 @@ const zh: Record<string, string> = {
   'Test connection': '测试连接',
   'Test model': '测试模型',
   'Use in route': '用于路由',
+  'Press Enter or Space on a cell to open its details.': '在单元格上按 Enter 或空格键查看详情。',
+  'No audit records match these filters': '没有符合筛选条件的审计记录',
+  'No audit records yet': '暂无审计记录',
+  'Select personal route': '选择个人路由',
+  'Personal route DAG': '个人路由拓扑图',
+  'Personal policy': '个人策略',
+  'Available for personal routes': '可用于个人路由',
+  '{count} model': '{count} 个模型',
+  Company: '公司',
+  'No compatible supplier is available for this model.': '此模型暂无协议兼容的可用供应商。',
+  'Choose a company model to see compatible suppliers.': '选择公司模型后，将显示协议兼容的供应商。',
+  'Showing the first {count} routes.': '显示前 {count} 条路由。',
+  'Enable a supplier with at least one model and an accepted data policy before creating a route.': '请先启用至少有一个模型且已确认数据使用政策的供应商，再创建路由。',
+  'No company models are available for personal routes.': '当前没有可用于个人路由的公司模型。',
+  'Choose an available model and primary supplier.': '请选择可用的模型和主供应商。',
+  'Choose an available backup supplier and model.': '请选择可用的备用供应商和模型。',
+  'Choose an available primary supplier and model.': '请选择可用的主供应商和模型。',
+  'Create a new route to use a different model.': '如需使用其他模型，请新建路由。',
+  'Model → model routing strategy → primary supplier → optional backup supplier.': '模型 → 模型路由策略 → 主供应商 → 备用供应商（可选）。',
+  'This route has an unavailable model or supplier. Edit the route to choose available options before enabling it.': '此路由引用的模型或供应商不可用。请编辑路由并选择可用选项后再启用。',
+  'This personal route no longer exists.': '此个人路由已不存在。',
+  'Could not save this route. Your changes have been kept.': '无法保存路由，已保留你的修改。',
+  'Could not change the route status. Please try again.': '无法更改路由状态，请重试。',
+  'Could not delete this route. Please try again.': '无法删除此路由，请重试。',
+  'Route stopped.': '路由已停止。',
+  'Route enabled.': '路由已启用。',
+  'Backup:': '备用：',
+  'Backup supplier': '备用供应商',
+  'Stopped': '已停止',
+  'Unavailable': '不可用',
+  'disabled-by-employee': '你已停用此路由。',
+  'referenced-model-or-supplier-unavailable': '引用的模型或供应商已停用、删除或不再可用。',
+  'Clear filters': '清除筛选',
   'View models': '查看模型',
   'View approval audit': '查看审批审计',
   'Open diagnostics': '打开诊断',

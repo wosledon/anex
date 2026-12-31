@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to forward router state when rendering a button as a link (2026-12-31).
 
 import { forwardRef, type MouseEvent, type ReactNode } from 'react'
 import Button, { type ButtonProps } from '@mui/material/Button'
@@ -19,6 +20,7 @@ export type AppButtonProps = ButtonProps & {
   loading?: boolean
   loadingLabel?: ReactNode
   to?: string
+  state?: unknown
   href?: string
   target?: string
 }

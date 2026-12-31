@@ -9,8 +9,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to name detail dialogs and keep long identifiers clear of the close control (2026-12-31).
 
-import { type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import Box from '@mui/material/Box'
 import Drawer from '@mui/material/Drawer'
 import IconButton from '@mui/material/IconButton'
@@ -35,26 +36,47 @@ export function DetailDrawer({
   actions?: ReactNode
 }) {
   const { t } = useI18n()
+  const titleId = useId()
+  const subtitleId = useId()
+  const opener = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }, [open])
+
   return (
     <Drawer
       anchor="right"
       open={open}
       onClose={onClose}
-      PaperProps={{ sx: { width: { xs: '100%', sm: 500 }, p: 3, overflowY: 'auto' } }}
-      aria-label={t(title)}
+      disableRestoreFocus
+      slotProps={{
+        transition: {
+          onExited: () => {
+            if (opener.current?.isConnected) opener.current.focus({ preventScroll: true })
+            opener.current = null
+          },
+        },
+      }}
+      PaperProps={{
+        role: 'dialog',
+        'aria-modal': true,
+        'aria-labelledby': titleId,
+        'aria-describedby': subtitle ? subtitleId : undefined,
+        sx: { width: { xs: '100%', sm: 500 }, p: 3, overflowY: 'auto', overflowWrap: 'anywhere' },
+      }}
     >
       <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2} sx={{ mb: 3 }}>
-        <Box>
-          <Typography variant="h2" component="h2">
+        <Box sx={{ minWidth: 0 }}>
+          <Typography id={titleId} variant="h2" component="h2">
             {t(title)}
           </Typography>
           {subtitle ? (
-            <Typography color="text.secondary" variant="body2" sx={{ mt: 0.5 }}>
-              {t(subtitle)}
+            <Typography id={subtitleId} color="text.secondary" variant="body2" sx={{ mt: 0.5 }}>
+              {subtitle}
             </Typography>
           ) : null}
         </Box>
-        <IconButton onClick={onClose} aria-label={t('Close')}>
+        <IconButton onClick={onClose} aria-label={t('Close')} sx={{ flexShrink: 0 }}>
           <CloseIcon />
         </IconButton>
       </Stack>

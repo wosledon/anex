@@ -16,6 +16,7 @@
 // Modified to keep the browser document title aligned with the active route (2026-12-29).
 // Modified to use the shared workspace destination and prevent duplicate sign-out actions (2026-12-30).
 // Modified to keep mobile breadcrumbs and language controls readable on narrow screens (2026-12-30).
+// Modified to retain personal route context when opening the model center (2026-12-31).
 
 import { Suspense, useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
@@ -167,7 +168,13 @@ function NavigationItem({ item, depth = 0, onNavigate }: { item: NavItem; depth?
       <ListItemButton
         {...(item.children
           ? { component: 'button' as const, type: 'button' as const }
-          : { component: Link, to: item.path })}
+          : {
+              component: Link,
+              to: item.path,
+              state: item.path === '/employee/models' && location.pathname === '/employee/routing'
+                ? { from: location.pathname + location.search }
+                : undefined,
+            })}
         onClick={() => {
           if (item.children) setOpenState((current) => ({ ...current, open: !current.open }))
           else onNavigate?.()

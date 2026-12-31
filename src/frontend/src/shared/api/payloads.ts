@@ -12,6 +12,7 @@
 // Modified to add scoped API key authentication (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to send personal supplier model pricing including cached input prices (2026-12-25).
+// Modified to preserve the catalog model ID on personal route creation (2026-12-31).
 
 import type { components } from '../api-schema'
 import type { DagEdge, DagNode, RouteGraphView } from './view-models'
@@ -211,7 +212,6 @@ export function alertRuleRequest(values: AlertRuleFormValues): Schema['CreateAle
 
 export function personalRouteRequest(
   values: PersonalRouteFormValues,
-  modelId: string,
   editing = false,
 ): Schema['CreatePersonalRouteRequest'] | Schema['UpdatePersonalRouteRequest'] {
   const common = {
@@ -229,7 +229,7 @@ export function personalRouteRequest(
     backupModelId: values.backupModel || null,
     status: enumString<Schema['EntityStatus']>(values.enabled ? 'active' : 'inactive'),
   }
-  return editing ? common : { ...common, modelId }
+  return editing ? common : { ...common, modelId: values.modelId }
 }
 
 export function personalSupplierRequest(

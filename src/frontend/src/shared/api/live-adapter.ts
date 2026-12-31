@@ -14,6 +14,7 @@
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to map personal supplier model pricing and cached input prices (2026-12-25).
 // Modified to map admin-managed identity providers (2026-12-25).
+// Modified to separate personal route labels, catalog IDs, and supplier offers (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -171,43 +172,10 @@ type RouteWire = {
   edges: Schema['RouteEdge'][]
   reliability: Schema['ReliabilityPolicy']
 }
-type PersonalRouteWire = {
-  id: string
-  modelId: string
-  modelName: string
-  strategy: string
-  primarySupplierId: string
-  primarySupplierName: string
-  backupSupplierId?: string | null
-  backupSupplierName?: string | null
-  status: string
-  stopReason?: string | null
-}
-type PersonalRouteDetailWire = { route: PersonalRouteWire; primaryModelId: string; backupModelId?: string | null }
-type PersonalSupplierWire = {
-  id: string
-  name: string
-  protocol: string
-  status: string
-  isEnterpriseDefault: boolean
-  credentialConfigured: boolean
-  modelIds: string[]
-  healthy?: boolean | null
-}
-type PersonalSupplierDetailWire = {
-  supplier: PersonalSupplierWire
-  endpoint?: string | null
-  models: {
-    modelId: string
-    displayName: string
-    price?: {
-      inputPerMillionTokens: number | string
-      outputPerMillionTokens: number | string
-      cachedInputPerMillionTokens?: number | string | null
-      currency?: string | null
-    } | null
-  }[]
-}
+type PersonalRouteWire = Schema['PersonalRouteSummary']
+type PersonalRouteDetailWire = Schema['PersonalRouteDetail']
+type PersonalSupplierWire = Schema['PersonalSupplierSummary']
+type PersonalSupplierDetailWire = Schema['PersonalSupplierDetail']
 type QuotaWire = Omit<Pick<Schema['CreateQuotaRequest'], 'name' | 'subjectType' | 'subjectId'>, never> & {
   id: string
   dimension: string
@@ -417,13 +385,22 @@ function mapModel(value: ModelWire, detail?: ModelDetailWire | null): ModelView 
   }
 }
 
-function mapEmployeeModel(value: ModelWire): EmployeeModelView {
+function mapEmployeeModel(value: Schema['EmployeeModelSummary']): EmployeeModelView {
   references.models.set(value.id, value.logicalName)
-  if (value.upstreamModelId) references.modelCodes.set(value.id, value.upstreamModelId)
+  const name = value.displayName?.trim() || value.logicalName
+  const nativeProtocols = {
+    openAiChatCompletions: 'openai',
+    openAiResponses: 'openai-responses',
+    anthropicMessages: 'anthropic',
+    embeddings: 'embeddings',
+    rerank: 'rerank',
+  } as const
+  const protocol = value.protocol ? nativeProtocols[value.protocol] : undefined
   return {
     id: value.id,
-    name: value.logicalName,
+    name,
     code: value.logicalName,
+    protocol,
     capabilities: capabilities(value.capabilities),
     contextLength: numeric(value.capabilities.contextWindow),
     health: 'healthy',
@@ -435,9 +412,9 @@ function mapEmployeeModel(value: ModelWire): EmployeeModelView {
         : value.status.toLowerCase() === 'maintenance'
           ? 'maintenance'
           : 'disabled',
-    description: l('Authorized {protocol} model with {context} token context.')
-      .replace('{protocol}', value.protocol)
-      .replace('{context}', numeric(value.capabilities.contextWindow).toLocaleString()),
+    description: value.description && value.description !== name && value.description !== value.logicalName
+      ? value.description
+      : '',
   }
 }
 
@@ -1179,22 +1156,37 @@ function mapAudit(value: AuditWire): AuditView {
   }
 }
 
+const offerIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
+function legacyPersonalOffer(value?: string | null) {
+  if (!value) return { name: '', id: undefined }
+  return offerIdPattern.test(value) ? { name: '', id: value } : { name: value, id: undefined }
+}
+
 function mapPersonalRoute(value: PersonalRouteWire, detail?: PersonalRouteDetailWire | null): PersonalRouteView {
+  const modelCode = value.modelCode ?? value.modelName
+  const primary = legacyPersonalOffer(detail?.primaryModelId)
+  const backup = legacyPersonalOffer(detail?.backupModelId)
   return {
     id: value.id,
     name: value.modelName,
-    model: value.modelName,
-    modelCode: value.modelId,
+    modelId: value.modelId,
+    model: modelCode,
+    modelCode,
     strategy:
       value.strategy.toLowerCase() === 'lowestcost'
         ? 'lowest-cost'
         : value.strategy.toLowerCase() === 'lowestlatency'
           ? 'lowest-latency'
           : 'priority',
+    primarySupplierId: value.primarySupplierId,
     primarySupplier: value.primarySupplierName,
-    primaryModel: detail?.primaryModelId ?? value.primarySupplierName,
+    primaryModel: value.primaryModelName ?? primary.name,
+    primaryOfferId: primary.id,
+    backupSupplierId: value.backupSupplierId ?? undefined,
     backupSupplier: value.backupSupplierName ?? '',
-    backupModel: detail?.backupModelId ?? '',
+    backupModel: value.backupModelName ?? backup.name,
+    backupOfferId: backup.id,
     status: entityStatus(value.status) === 'active' ? 'active' : 'stopped',
     reason: value.stopReason ?? undefined,
   }
@@ -1203,7 +1195,11 @@ function mapPersonalRoute(value: PersonalRouteWire, detail?: PersonalRouteDetail
 async function adaptPersonalRoutes(payload: unknown, request: RawRequest) {
   const routes = items<PersonalRouteWire>(payload)
   const details = await Promise.all(
-    routes.map((route) => request<PersonalRouteDetailWire>(`/api/v1/me/routes/${route.id}`).catch(() => null)),
+    routes.map((route) =>
+      route.primaryModelName != null && (!route.backupSupplierId || route.backupModelName != null)
+        ? null
+        : request<PersonalRouteDetailWire>(`/api/v1/me/routes/${route.id}`).catch(() => null),
+    ),
   )
   const mapped = routes.map((route, index) => mapPersonalRoute(route, details[index]))
   return { items: mapped, total: mapped.length }
@@ -1213,7 +1209,9 @@ async function adaptPersonalSuppliers(payload: unknown, request: RawRequest) {
   const suppliers = items<PersonalSupplierWire>(payload)
   const details = await Promise.all(
     suppliers.map((supplier) =>
-      request<PersonalSupplierDetailWire>(`/api/v1/me/suppliers/${supplier.id}`).catch(() => null),
+      supplier.isEnterpriseDefault
+        ? null
+        : request<PersonalSupplierDetailWire>(`/api/v1/me/suppliers/${supplier.id}`).catch(() => null),
     ),
   )
   const mapped = suppliers.map((supplier, index): PersonalSupplierView => {
@@ -1244,7 +1242,7 @@ async function adaptPersonalSuppliers(payload: unknown, request: RawRequest) {
           : [],
       ),
       status: entityStatus(supplier.status) === 'active' ? 'active' : 'stopped',
-      dataPolicyAccepted: !supplier.isEnterpriseDefault,
+      dataPolicyAccepted: supplier.policyConfirmed ?? !supplier.isEnterpriseDefault,
     }
   })
   return { items: mapped }
@@ -1324,7 +1322,7 @@ async function adaptEmployeeOverview(payload: unknown, request: RawRequest): Pro
   const user = record(root.user)
   const workspace = record(root.workspace) as unknown as WorkspaceWire
   const [modelsPage, devicesPage, budgetPage, callsPage] = await Promise.all([
-    request<Page<ModelWire>>('/api/v1/me/models'),
+    request<Page<Schema['EmployeeModelSummary']>>('/api/v1/me/models'),
     request<Page<DeviceWire>>('/api/v1/me/devices'),
     request<Page<BudgetWire>>('/api/v1/me/budgets'),
     request<Page<CallWire>>('/api/v1/me/usage'),
@@ -1353,7 +1351,7 @@ async function adaptEmployeeOverview(payload: unknown, request: RawRequest): Pro
       tokensToday: quotaItems.reduce((sum, item) => sum + numeric(item.used), 0),
       costToday: Number(calls.reduce((sum, call) => sum + money(call.cost), 0).toFixed(2)),
       budgetRemaining: budget ? 100 - numeric(budget.usagePercent) : 0,
-      availableModels: numeric(root.availableModelCount, items<ModelWire>(modelsPage).length),
+      availableModels: numeric(root.availableModelCount, items(modelsPage).length),
     },
     recent: calls
       .slice(0, 5)
@@ -1826,7 +1824,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
                   ? '/v1/rerank'
                   : '/v1/chat/completions',
         })),
-        models: items<ModelWire>(root.models).map(mapEmployeeModel),
+        models: items<Schema['EmployeeModelSummary']>(root.models).map(mapEmployeeModel),
         workload: {
           name: workload?.name ?? l('No workload assigned'),
           owner: workload?.ownerEmployeeId ?? '—',
@@ -1886,7 +1884,7 @@ export async function adaptLiveResponse<T>(path: string, payload: unknown, reque
           : { name: l('No workspace reported'), projectCode: '—', lastSeen: '', status: 'missing', reportedPath: false }
       break
     case '/api/v1/me/models':
-      adapted = { items: items<ModelWire>(payload).map(mapEmployeeModel), total: numeric(record(payload).totalCount) }
+      adapted = { items: items<Schema['EmployeeModelSummary']>(payload).map(mapEmployeeModel), total: numeric(record(payload).totalCount) }
       break
     case '/api/v1/me/routes':
       adapted = await adaptPersonalRoutes(payload, request)

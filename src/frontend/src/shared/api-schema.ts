@@ -8,6 +8,7 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ * Modified to include employee model protocols and personal routing contracts (2026-12-31).
  */
 
 /**
@@ -8528,6 +8529,495 @@ export interface paths {
                     "application/json": components["schemas"]["UpdateWorkloadIdentityRequest"];
                     "text/json": components["schemas"]["UpdateWorkloadIdentityRequest"];
                     "application/*+json": components["schemas"]["UpdateWorkloadIdentityRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/identity-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    page?: number | string;
+                    pageSize?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CreateIdentityProviderRequest"];
+                    "text/json": components["schemas"]["CreateIdentityProviderRequest"];
+                    "application/*+json": components["schemas"]["CreateIdentityProviderRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/identity-providers/{providerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    providerId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UpdateIdentityProviderRequest"];
+                    "text/json": components["schemas"]["UpdateIdentityProviderRequest"];
+                    "application/*+json": components["schemas"]["UpdateIdentityProviderRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/identity-providers/{providerId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    providerId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+                /** @description Internal Server Error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["OpenApiProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/identity-providers/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReorderIdentityProvidersRequest"];
+                    "text/json": components["schemas"]["ReorderIdentityProvidersRequest"];
+                    "application/*+json": components["schemas"]["ReorderIdentityProvidersRequest"];
                 };
             };
             responses: {
@@ -20235,7 +20725,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfPersonalRouteSummary"];
+                        "application/json": components["schemas"]["PagedResponseOfPersonalRouteSummary"];
+                        "text/json": components["schemas"]["PagedResponseOfPersonalRouteSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -20324,6 +20818,17 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PersonalRouteSummary"];
+                        "application/json": components["schemas"]["PersonalRouteSummary"];
+                        "text/json": components["schemas"]["PersonalRouteSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -20419,7 +20924,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PersonalRouteDetail"];
+                        "application/json": components["schemas"]["PersonalRouteDetail"];
+                        "text/json": components["schemas"]["PersonalRouteDetail"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -20508,7 +21017,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PersonalRouteSummary"];
+                        "application/json": components["schemas"]["PersonalRouteSummary"];
+                        "text/json": components["schemas"]["PersonalRouteSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -20688,7 +21201,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PagedResponseOfPersonalSupplierSummary"];
+                        "application/json": components["schemas"]["PagedResponseOfPersonalSupplierSummary"];
+                        "text/json": components["schemas"]["PagedResponseOfPersonalSupplierSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -20872,7 +21389,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PersonalSupplierDetail"];
+                        "application/json": components["schemas"]["PersonalSupplierDetail"];
+                        "text/json": components["schemas"]["PersonalSupplierDetail"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -22651,6 +23172,22 @@ export interface components {
             content: Record<string, never>;
             description?: null | string;
         };
+        CreateIdentityProviderRequest: {
+            id: string;
+            displayName: string;
+            kind: string;
+            clientId: string;
+            clientSecret?: null | string;
+            authority?: null | string;
+            scopes?: null | string;
+            enabled: boolean;
+            /** Format: int32 */
+            sortOrder: number | string;
+            tenantRestriction?: null | string;
+            subjectClaim?: null | string;
+            emailClaim?: null | string;
+            displayNameClaim?: null | string;
+        };
         CreateLegalHoldRequest: {
             resourceType: string;
             resourceId: string;
@@ -22965,6 +23502,7 @@ export interface components {
             /** Format: double */
             averageLatencyMilliseconds?: null | number | string;
             usageScenarios: string[];
+            protocol?: null | components["schemas"]["ModelProtocol"];
         };
         EmployeeOverviewResponse: {
             user: components["schemas"]["UserInfoResponse"];
@@ -23367,18 +23905,104 @@ export interface components {
             hasPrevious?: boolean;
             hasNext?: boolean;
         };
+        PagedResponseOfPersonalRouteSummary: {
+            items: components["schemas"]["PersonalRouteSummary"][];
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            /** Format: int64 */
+            totalCount: number | string;
+            /** Format: int32 */
+            totalPages?: number | string;
+            hasPrevious?: boolean;
+            hasNext?: boolean;
+        };
+        PagedResponseOfPersonalSupplierSummary: {
+            items: components["schemas"]["PersonalSupplierSummary"][];
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            /** Format: int64 */
+            totalCount: number | string;
+            /** Format: int32 */
+            totalPages?: number | string;
+            hasPrevious?: boolean;
+            hasNext?: boolean;
+        };
         PasswordLoginRequest: {
             username: string;
             password: string;
             clientId?: null | string;
             deviceId?: null | string;
         };
+        PersonalRouteDetail: {
+            route: components["schemas"]["PersonalRouteSummary"];
+            primaryModelId: string;
+            backupModelId?: null | string;
+            nodes: components["schemas"]["PersonalRouteNode"][];
+            edges: components["schemas"]["PersonalRouteEdge"][];
+        };
+        PersonalRouteEdge: {
+            id: string;
+            fromNodeId: string;
+            toNodeId: string;
+            /** Format: int32 */
+            failoverOrder?: null | number | string;
+        };
+        PersonalRouteNode: {
+            id: string;
+            kind: components["schemas"]["RouteNodeKind"];
+            name: string;
+            modelId?: null | string;
+            supplierId?: null | string;
+            strategy?: null | components["schemas"]["PersonalRouteStrategy"];
+            position?: null | components["schemas"]["RouteNodePosition"];
+        };
         /** @enum {string} */
         PersonalRouteStrategy: "priority" | "lowestCost" | "lowestLatency";
+        PersonalRouteSummary: {
+            id: string;
+            employeeId: string;
+            modelId: string;
+            modelName: string;
+            strategy: components["schemas"]["PersonalRouteStrategy"];
+            primarySupplierId: string;
+            primarySupplierName: string;
+            backupSupplierId?: null | string;
+            backupSupplierName?: null | string;
+            status: components["schemas"]["EntityStatus"];
+            stopReason?: null | string;
+            modelCode?: null | string;
+            primaryModelName?: null | string;
+            backupModelName?: null | string;
+        };
+        PersonalSupplierDetail: {
+            supplier: components["schemas"]["PersonalSupplierSummary"];
+            endpoint?: null | string;
+            authenticationMethod: components["schemas"]["SupplierAuthenticationMethod"];
+            region?: null | string;
+            models: components["schemas"]["PersonalSupplierModel"][];
+            dataPolicy?: null | components["schemas"]["SupplierDataPolicy"];
+        };
         PersonalSupplierModel: {
             modelId: string;
             displayName: string;
             price?: null | components["schemas"]["ModelPrice"];
+        };
+        PersonalSupplierSummary: {
+            id: string;
+            employeeId: string;
+            name: string;
+            protocol: components["schemas"]["ModelProtocol"];
+            status: components["schemas"]["EntityStatus"];
+            isEnterpriseDefault: boolean;
+            credentialConfigured: boolean;
+            modelIds: string[];
+            healthy?: null | boolean;
+            /** @default false */
+            policyConfirmed: boolean;
         };
         PromoteAssetRequest: {
             observationId: string;
@@ -23469,6 +24093,9 @@ export interface components {
             /** Format: int32 */
             queueCapacity: number | string;
             degradationOrder: string[];
+        };
+        ReorderIdentityProvidersRequest: {
+            providerIds: string[];
         };
         ReplaceSupplierCredentialRequest: {
             secret?: null | string;
@@ -23827,6 +24454,21 @@ export interface components {
             /** Format: double */
             hardLimitPercent: number | string;
             overQuotaPolicy: components["schemas"]["OverQuotaPolicy"];
+        };
+        UpdateIdentityProviderRequest: {
+            displayName: string;
+            kind: string;
+            clientId: string;
+            clientSecret?: null | string;
+            authority?: null | string;
+            scopes?: null | string;
+            enabled: boolean;
+            /** Format: int32 */
+            sortOrder: number | string;
+            tenantRestriction?: null | string;
+            subjectClaim?: null | string;
+            emailClaim?: null | string;
+            displayNameClaim?: null | string;
         };
         UpdateModelRequest: {
             logicalName: string;

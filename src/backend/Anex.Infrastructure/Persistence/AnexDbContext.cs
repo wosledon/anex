@@ -10,6 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to preserve the catalog model reference on named personal routes (2026-12-31).
 // Modified to persist admin-managed identity providers (2026-12-25).
 // Modified to map reservation optimistic concurrency (2026-12-25).
 // Modified to scope model codes to their supplier (2026-12-22).
@@ -257,6 +258,7 @@ public class AnexDbContext(DbContextOptions options) : DbContext(options)
         {
             entity.ToTable("PersonalRoutes");
             entity.HasIndex(e => new { e.EmployeeId, e.ModelName });
+            entity.HasOne(e => e.ModelDefinition).WithMany().HasForeignKey(e => e.ModelDefinitionId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(e => e.Employee!).WithMany().HasForeignKey(e => e.EmployeeId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne(e => e.PrimarySupplier!).WithMany().HasForeignKey(e => e.PrimarySupplierId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne(e => e.PrimaryModelOffer!).WithMany().HasForeignKey(e => e.PrimaryModelOfferId).OnDelete(DeleteBehavior.NoAction);

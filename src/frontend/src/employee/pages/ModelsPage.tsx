@@ -11,10 +11,10 @@
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified for the responsive dialog system (2026-12-23).
 // Modified for localized model counts and heading hierarchy (2026-12-30).
-import { useI18n } from '../../shared/i18n'
+// Modified to link to personal routing by stable, URL-encoded model ID (2026-12-31).
 
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Grid from '@mui/material/Grid2'
 import Stack from '@mui/material/Stack'
@@ -29,14 +29,29 @@ import { FilterBar } from '../../shared/components/FilterBar'
 import { useApiQuery, useApiMutation } from '../../shared/api/hooks'
 import { queryKeys } from '../../shared/api/queryKeys'
 import { number, percent } from '../../shared/format'
+import { useI18n } from '../../shared/i18n'
 import { useSnackbar } from '../../components/ui/SnackbarProvider'
+import { safeReturnPath } from '../../shared/permissions'
 import type { EmployeeModelView, PersonalRouteView, PersonalSupplierView, QueryPage } from '../../shared/api/view-models'
 import { tokens } from '../../theme/tokens'
 import { modelTestRequest } from '../../shared/api/payloads'
+import { availableRouteSuppliers } from '../personal-route'
+
+const protocolLabels = {
+  openai: 'OpenAI Chat Completions',
+  'openai-responses': 'OpenAI Responses',
+  anthropic: 'Anthropic Messages',
+  embeddings: 'Embeddings',
+  rerank: 'Rerank',
+}
 
 export function ModelsPage() {
   const { t } = useI18n()
-
+  const { state } = useLocation()
+  const from = safeReturnPath((state as { from?: string } | null)?.from)
+  const routeId = from?.startsWith('/employee/routing?')
+    ? new URLSearchParams(from.slice(from.indexOf('?') + 1)).get('route')
+    : null
   const [searchParams] = useSearchParams()
   const [search, setSearch] = useState(searchParams.get('model') ?? '')
   const [category, setCategory] = useState('')
@@ -44,21 +59,24 @@ export function ModelsPage() {
   const [testError, setTestError] = useState<string | null>(null)
   const { showSnackbar } = useSnackbar()
   const models = useApiQuery<QueryPage<EmployeeModelView>>(queryKeys.employee('models'), '/api/v1/me/models')
-  const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes')
-  const suppliers = useApiQuery<QueryPage<PersonalSupplierView>>(queryKeys.employee('suppliers'), '/api/v1/me/suppliers')
+  const routes = useApiQuery<QueryPage<PersonalRouteView>>(queryKeys.employee('routes'), '/api/v1/me/routes?pageSize=500')
+  const suppliers = useApiQuery<QueryPage<PersonalSupplierView>>(queryKeys.employee('suppliers'), '/api/v1/me/suppliers?pageSize=500')
+  const availableSuppliers = useMemo(() => availableRouteSuppliers(suppliers.data?.items ?? []), [suppliers.data])
   const test = useApiMutation<ReturnType<typeof modelTestRequest>>({
     path: '/v1/chat/completions',
     method: 'POST',
     invalidate: [queryKeys.employee('usage'), queryKeys.employee('quotas')],
   })
+  const query = search.trim().toLowerCase()
   const rows = useMemo(
     () =>
-      models.data?.items.filter((model) => {
-        const matchesSearch =
-          !search ||
-          `${model.name} ${model.code} ${model.capabilities.join(' ')} ${t(String(model.description))}`
-            .toLowerCase()
-            .includes(search.toLowerCase())
+      models.data?.items.flatMap((model) => {
+        const description = model.description ? t(model.description) : t('Authorized {protocol} model with {context} token context.', {
+          protocol: model.protocol ? t(protocolLabels[model.protocol]) : t('Company'),
+          context: number(model.contextLength),
+        })
+        const matchesSearch = !query ||
+          `${model.name} ${model.code} ${model.capabilities.join(' ')} ${description}`.toLowerCase().includes(query)
         const inferred = model.capabilities.includes('embedding')
           ? 'general'
           : /code/.test(model.code)
@@ -66,9 +84,11 @@ export function ModelsPage() {
             : /reason/.test(model.code)
               ? 'reasoning'
               : 'general'
-        return matchesSearch && (!category || inferred === category)
+        if (!matchesSearch || (category && inferred !== category)) return []
+        const canRoute = model.status === 'active' && availableRouteSuppliers(availableSuppliers, model).length > 0
+        return [{ model, description, canRoute }]
       }) ?? [],
-    [models.data, search, category, t],
+    [models.data, availableSuppliers, query, category, t],
   )
 
   return (
@@ -79,7 +99,11 @@ export function ModelsPage() {
           'Company-authorized models and their capabilities. Company route mappings, upstream suppliers, company call volume and company costs are intentionally hidden.',
         )}
         actions={
-          <AppButton component={Link} to="/employee/routing" variant="outlined">
+          <AppButton
+            component={Link}
+            to={routeId ? `/employee/routing?route=${encodeURIComponent(routeId)}` : '/employee/routing'}
+            variant="outlined"
+          >
             {t('Manage personal routes')}
           </AppButton>
         }
@@ -95,7 +119,7 @@ export function ModelsPage() {
         </Typography>
         <Typography variant="body2" color="text.secondary">
           {t('{count} available suppliers', {
-            count: suppliers.data?.items.filter((supplier) => supplier.status === 'active').length ?? 0,
+            count: availableSuppliers.length,
           })}
         </Typography>
       </Stack>
@@ -125,7 +149,7 @@ export function ModelsPage() {
         <EmptyState title={t('No models match your search')} detail={t('Try a different capability or category.')} />
       ) : (
         <Grid container spacing={2.5} sx={{ mt: 0.5 }}>
-          {rows.map((model) => (
+          {rows.map(({ model, description, canRoute }) => (
             <Grid key={model.id} size={{ xs: 12, sm: 6, xl: 4 }}>
               <Box
                 sx={{
@@ -154,7 +178,7 @@ export function ModelsPage() {
                   <StatusChip label={model.health} variant="outlined" />
                 </Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, flexGrow: 1 }}>
-                  {t(String(model.description))}
+                  {description}
                 </Typography>
                 <Stack direction="row" spacing={0.75} flexWrap="wrap" sx={{ my: 2 }}>
                   {model.capabilities.map((capability) => (
@@ -190,10 +214,21 @@ export function ModelsPage() {
                   <AppButton size="small" variant="outlined" onClick={() => { setTestError(null); setTesting(model) }}>
                     {t('Test model')}
                   </AppButton>
-                  <AppButton size="small" component={Link} to={`/employee/routing?model=${model.code}`}>
+                  <AppButton
+                    size="small"
+                    component={Link}
+                    to={`/employee/routing?model=${encodeURIComponent(model.id)}`}
+                    state={{ from: `/employee/routing${searchParams.size ? `?${searchParams}` : ''}` }}
+                    disabled={!canRoute}
+                  >
                     {t('Use in route')}
                   </AppButton>
                 </Stack>
+                {model.status === 'active' && !canRoute ? (
+                  <Typography variant="caption" color="text.secondary" sx={{ mt: 1 }}>
+                    {suppliers.isError ? t('This view could not be loaded') : t('No compatible supplier is available for this model.')}
+                  </Typography>
+                ) : null}
               </Box>
             </Grid>
           ))}

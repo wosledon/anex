@@ -12,6 +12,7 @@
 // limitations under the License.
 // Modified for buyer acceptance and live journey hardening (2026-12-22).
 // Modified to verify personal supplier offer persistence across updates (2026-12-25).
+// Modified to exercise renamed personal routes and their employee API projections (2026-12-31).
 
 using System.Net;
 using System.Net.Http.Headers;
@@ -446,11 +447,25 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
         var supplierUnitOfWork = supplierScope.ServiceProvider.GetRequiredService<Anex.Application.Common.IUnitOfWork>();
         var supplier = supplierUnitOfWork.Repository<Anex.Domain.Catalog.PersonalSupplier>()
             .Query(s => s.Models).Single(s => s.Name == "Personal precedence");
+        var modelId = logicalModel.GetProperty("id").GetString()!;
         using var routeResponse = await client.PostAsJsonAsync("/api/v1/me/routes", new CreatePersonalRouteRequest(
-            logicalModel.GetProperty("id").GetString()!, "company-default", PersonalRouteStrategy.Priority,
-            supplier.Id.ToString(), supplier.Models.Single().ModelName));
+            modelId, "Daily coding", PersonalRouteStrategy.Priority, supplier.Id.ToString(), supplier.Models.Single().ModelName));
         routeResponse.EnsureSuccessStatusCode();
+        var route = (await routeResponse.Content.ReadFromJsonAsync<PersonalRouteSummary>(ContractJson.DefaultOptions))!;
+        Assert.Equal(modelId, route.ModelId);
+        Assert.Equal("company-default", route.ModelCode);
+        Assert.Equal("offer", route.PrimaryModelName);
+        using var updateResponse = await client.PutAsJsonAsync($"/api/v1/me/routes/{route.Id}",
+            new UpdatePersonalRouteRequest("Renamed route", PersonalRouteStrategy.Priority,
+                supplier.Id.ToString(), "offer", EntityStatus.Active));
+        updateResponse.EnsureSuccessStatusCode();
         client.DefaultRequestHeaders.Remove("Idempotency-Key");
+        var detail = (await client.GetFromJsonAsync<PersonalRouteDetail>($"/api/v1/me/routes/{route.Id}", ContractJson.DefaultOptions))!;
+        Assert.Equal("Renamed route", detail.Route.ModelName);
+        Assert.Equal(modelId, detail.Route.ModelId);
+        Assert.Equal("company-default", detail.Route.ModelCode);
+        Assert.Equal(supplier.Models.Single().Id.ToString(), detail.PrimaryModelId);
+        Assert.DoesNotContain("upstream", detail.Route.PrimarySupplierName, StringComparison.OrdinalIgnoreCase);
         using var invocation = await client.PostAsJsonAsync("/v1/chat/completions", new
         {
             model = "company-default",
@@ -462,7 +477,20 @@ public sealed class GatewayRegressionTests(GatewayFactory factory) : IClassFixtu
         var unitOfWork = scope.ServiceProvider.GetRequiredService<Anex.Application.Common.IUnitOfWork>();
         var call = unitOfWork.Repository<CallRecord>().Query().Single(record => record.TraceId == traceId);
         Assert.Contains("Employee personal route", call.RouteDecisionJson);
+        Assert.Contains(route.Id, call.RouteDecisionJson);
         Assert.Equal(supplier.Id, call.SupplierId);
+
+        using var stop = await client.PutAsJsonAsync($"/api/v1/me/routes/{route.Id}",
+            new UpdatePersonalRouteRequest("Renamed route", PersonalRouteStrategy.Priority,
+                supplier.Id.ToString(), "offer", EntityStatus.Inactive));
+        stop.EnsureSuccessStatusCode();
+        var stopped = (await client.GetFromJsonAsync<PersonalRouteDetail>($"/api/v1/me/routes/{route.Id}", ContractJson.DefaultOptions))!;
+        Assert.Equal(EntityStatus.Disabled, stopped.Route.Status);
+        Assert.Equal(modelId, stopped.Route.ModelId);
+        using var deleted = await client.DeleteAsync($"/api/v1/me/routes/{route.Id}");
+        deleted.EnsureSuccessStatusCode();
+        using var missing = await client.GetAsync($"/api/v1/me/routes/{route.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     [Fact]

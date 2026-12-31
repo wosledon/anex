@@ -13,6 +13,7 @@
 // Modified for the mind-map routing hierarchy (2026-12-23).
 // Modified for organization and user CRUD (2026-12-23).
 // Modified to map admin-managed identity providers (2026-12-25).
+// Modified to cover named personal routes, legacy offers and supplier policy readiness (2026-12-31).
 
 import { describe, expect, it } from 'vitest'
 import { adaptLiveResponse } from './live-adapter'
@@ -270,7 +271,7 @@ describe('live API adapters', () => {
       },
       request,
     )
-    expect(result.items[0]).toMatchObject({ name: 'aurora', successRate: 100, capabilities: ['text', 'tools'] })
+    expect(result.items[0]).toMatchObject({ name: 'aurora', protocol: 'openai-responses', successRate: 100, capabilities: ['text', 'tools'] })
     expect(result.items[0]).not.toHaveProperty('supplierName')
   })
 
@@ -571,6 +572,32 @@ describe('live API adapters', () => {
     expect(result.items[0]).not.toHaveProperty('organizationId')
   })
 
+  it('uses personal route summaries without exposing offer GUIDs as upstream model names', async () => {
+    const primaryOfferId = '3c0959eb-d816-4bcc-b3f8-cb0df146fe12'
+    const backupOfferId = '3c0959eb-d816-4bcc-b3f8-cb0df146fe13'
+    const route = {
+      id: 'route', modelId: 'catalog-id', modelName: 'Daily coding', modelCode: 'company-code',
+      strategy: 'priority', primarySupplierId: 'ps-1', primarySupplierName: 'Personal', status: 'active',
+      primaryModelName: 'upstream-code',
+    }
+    const result = await adaptLiveResponse<QueryPage<PersonalRouteView>>(
+      '/api/v1/me/routes',
+      { totalCount: 1, items: [route] },
+      async <T>(path: string): Promise<T> => { throw new Error(`Unexpected detail request: ${path}`) },
+    )
+    expect(result.total).toBe(1)
+    expect(result.items[0]).toMatchObject({
+      name: 'Daily coding', modelCode: 'company-code', modelId: 'catalog-id',
+      primarySupplierId: 'ps-1', primaryModel: 'upstream-code',
+    })
+    const legacy = await adaptLiveResponse<QueryPage<PersonalRouteView>>(
+      '/api/v1/me/routes',
+      { items: [{ ...route, modelId: primaryOfferId, modelCode: null, primaryModelName: null }] },
+      async <T>() => ({ primaryModelId: primaryOfferId, backupModelId: backupOfferId }) as T,
+    )
+    expect(legacy.items[0]).toMatchObject({ primaryModel: '', primaryOfferId, backupModel: '', backupOfferId })
+  })
+
   it('hides the enterprise default endpoint while mapping personal supplier details', async () => {
     const supplierRequest = async <T>(path: string): Promise<T> => {
       if (path === '/api/v1/me/suppliers/default')
@@ -599,6 +626,7 @@ describe('live API adapters', () => {
             credentialConfigured: true,
             modelIds: ['reasoner'],
             healthy: true,
+            policyConfirmed: false,
           },
           endpoint: 'https://personal.internal',
           models: [{ modelId: 'reasoner', displayName: 'Reasoner' }],
@@ -628,6 +656,7 @@ describe('live API adapters', () => {
             credentialConfigured: true,
             modelIds: ['reasoner'],
             healthy: true,
+            policyConfirmed: false,
           },
         ],
       },
@@ -635,6 +664,7 @@ describe('live API adapters', () => {
     )
     expect(result.items[0].endpoint).toBeUndefined()
     expect(result.items[1].endpoint).toBe('https://personal.internal')
+    expect(result.items[1].dataPolicyAccepted).toBe(false)
   })
 
   it('maps catalog, identity, resource, asset and device summaries', async () => {
