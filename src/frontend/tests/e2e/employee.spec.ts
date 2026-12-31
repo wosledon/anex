@@ -22,6 +22,7 @@
 // Modified to verify mobile page search and preservation of personal route context (2026-12-31).
 // Modified to cover model discovery, URL restoration and native model test feedback (2026-12-31).
 // Modified to verify daily metrics, personal activity and trace-linked approvals (2026-12-31).
+// Modified to check legacy keyword filters across activity pages and exports (2026-12-31).
 
 import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
@@ -659,6 +660,22 @@ test('employee usage records remain personal and filterable', async ({ page }) =
   const drawer = page.locator('.MuiDrawer-paper').last()
   await expect(drawer).toContainText(/Resource ID: \S/)
   await expect(drawer).toContainText(/Tokens: .* · Cost: /)
+})
+
+test('employee activity keeps legacy keyword filters when paging and exporting', async ({ page }) => {
+  await loginAs(page, 'employee')
+  await page.goto('/employee/usage?q=RES-')
+  await expect(page.getByText('1–10 of 13')).toBeVisible()
+  await page.getByRole('button', { name: 'Go to next page' }).click()
+  await expect(page.getByText('11–13 of 13')).toBeVisible()
+  await expect(page).toHaveURL(/search=RES-/)
+  await expect(page.getByLabel('Resource or Trace ID')).toHaveValue('RES-')
+  const ready = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export usage' }).click()
+  const download = await ready
+  const csv = await readFile((await download.path())!, 'utf8')
+  expect(csv.trim().split('\n')).toHaveLength(14)
+  expect(csv).not.toContain('aurora-4.1')
 })
 
 test('employee activity remains readable and usable on a narrow phone', async ({ page }) => {

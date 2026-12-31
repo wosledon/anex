@@ -11,6 +11,7 @@
 // Modified to keep analysis tabs reachable on narrow screens (2026-12-29).
 // Modified to space detail values and align drawer headings (2026-12-30).
 // Modified to align scoped analytics, filters, CSV and route evidence (2026-12-31).
+// Modified to preserve all-time and slow filters across model choices and exports (2026-12-31).
 
 import { useId, useState } from 'react'
 import { keepPreviousData } from '@tanstack/react-query'
@@ -58,13 +59,13 @@ function CallFilters({ activity, modelNames }: { activity: ActivityQuery; modelN
   const optionsQuery = new URLSearchParams(activity.query)
   optionsQuery.delete('model')
   optionsQuery.delete('outcome')
-  optionsQuery.delete('status')
+  if (activity.tab !== 'slow') optionsQuery.delete('status')
   const modelOptions = useApiQuery<QueryPage<ModelUsageView>>(queryKeys.admin('calls', `model-options:${optionsQuery}`),
     `/api/v1/admin/calls/models?${optionsQuery}&pageSize=100`, { enabled: activity.tab !== 'models' })
   const models = (modelOptions.data?.items.map((row) => row.model) ?? modelNames).map((name) => ({ value: name, label: name }))
   const filters: SelectFilter[] = [
     { name: 'range', label: t('Time range'), value: activity.range, width: 155,
-      onChange: (value) => activity.setFilter('range', value === 'all' ? '' : value), options: [
+      onChange: (value) => activity.setFilter('range', value), options: [
         { value: '24h', label: t('Last 24 hours') }, { value: '7d', label: t('Last 7 days') },
         { value: '30d', label: t('Last 30 days') }, { value: 'all', label: t('All time') },
       ] },

@@ -174,7 +174,7 @@ aud, exp, iat, jti, auth_time, amr
 | GET | `/api/v1/admin/calls/{traceId}` |
 | GET | `/api/v1/admin/developer-portal` |
 
-调用明细、统计分析、模型用量、慢请求列表和 CSV 导出共用查询字段：`from`（含）、`to`（不含）、`organizationId`、`model`、`supplierId`、`status`、`outcome`、`traceId`、`search`。`search` 不区分大小写，匹配调用人、组织、模型、供应商或 Trace ID 的一部分；`traceId` 仍为精确匹配。`status=success`、`failed` 按调用结果筛选，`status=slow` 按总耗时至少 10 秒筛选，不改变成功或失败状态。慢请求列表始终保留至少 10 秒的条件，可用 `outcome=success` 或 `outcome=failed` 进一步区分结果。未传时间范围时，以上接口查询全部可见记录，管理端界面默认选择最近 7 天。列表支持 `page` 和 `pageSize`，`totalCount` 为应用筛选后的总数；CSV 包含全部匹配记录。`slowRequestRate` 使用与慢请求列表相同的 10 秒边界。汇总按报告币种使用已锁定金额；原记账币种不同的记录按调用时生效的汇率换算。明细的 `employeeName`、`organizationName` 和 `supplierName` 为当前可见记录的显示名，员工视图不返回供应商名称。
+调用明细、统计分析、模型用量、慢请求列表和 CSV 导出共用查询字段：`from`（含）、`to`（不含）、`organizationId`、`model`、`supplierId`、`status`、`outcome`、`traceId`、`search`。`search` 不区分大小写，匹配调用人、组织、模型、供应商或 Trace ID 的一部分；供应商改名后，调用时的名称快照和当前名称均可命中；`traceId` 仍为精确匹配。`status=success`、`failed` 按调用结果筛选，`status=slow` 按总耗时至少 10 秒筛选，不改变成功或失败状态。慢请求列表始终保留至少 10 秒的条件，可用 `outcome=success` 或 `outcome=failed` 进一步区分结果。未传时间范围时，以上接口查询全部可见记录，管理端界面默认选择最近 7 天。列表支持 `page` 和 `pageSize`，`totalCount` 为应用筛选后的总数；CSV 包含全部匹配记录。`slowRequestRate` 使用与慢请求列表相同的 10 秒边界。汇总按报告币种使用已锁定金额；原记账币种不同的记录按调用时生效的汇率换算。明细的 `employeeName`、`organizationName` 和 `supplierName` 为当前可见记录的显示名，员工视图不返回供应商名称。
 
 `/api/v1/admin/overview` 接受可选的 `from`、`to` ISO 8601 时间参数，概览 KPI 与模型排行使用同一时间范围。未提供时返回全部可用统计。
 

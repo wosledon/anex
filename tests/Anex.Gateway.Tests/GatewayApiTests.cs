@@ -16,6 +16,7 @@
 // Modified to test transient supplier health recovery (2026-12-25).
 // Modified to cover configured personal-route cost selection and failover (2026-12-25).
 // Modified to require confirmed supplier policies for personal route targets (2026-12-31).
+// Modified to exercise call outcome filters and historical supplier names through HTTP (2026-12-31).
 // Modified to cover streaming concurrency permit lifetime (2026-12-25).
 // Modified to verify device tokens retain the approving session's authentication context (2026-12-25).
 // Modified to cover organization sync conflicts and departed users (2026-12-25).
@@ -1223,7 +1224,11 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
     [Fact]
     public async Task CallAnalysisAppliesScopedQueryParametersAndRejectsInvalidStatus()
     {
-        using var factory = new GatewayFactory();
+        var postgres = Environment.GetEnvironmentVariable("ANEX_TEST_POSTGRES_CONNECTION");
+        using var template = new GatewayFactory();
+        using var configured = string.IsNullOrWhiteSpace(postgres) ? null : template.WithWebHostBuilder(builder =>
+            builder.UseSetting("Database:Provider", "Postgres").UseSetting("Database:ConnectionString", postgres));
+        using var factory = configured ?? template;
         using var client = factory.CreateClient();
         var login = await LoginAsync(client, "dev-platform-admin");
         client.DefaultRequestHeaders.Authorization = new("Bearer", login.AccessToken);
@@ -1242,22 +1247,24 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
                 Rate = 4m,
                 EffectiveAt = started.AddHours(-1)
             });
-            foreach (var (index, latency) in new[] { 100, 10_000, 12_000 }.Index())
+            foreach (var (index, latency) in new[] { 100, 10_000, 12_000, 13_000 }.Index())
             {
-                var at = started.AddSeconds(index);
+                var at = index == 3 ? started.AddDays(-8) : started.AddSeconds(index);
                 var record = new CallRecord(Guid.NewGuid(), index == 1 ? trace : $"{trace}-{index}",
-                    Anex.Domain.ModelProtocol.OpenAiResponses, model.Code, index == 2 ? 500 : 200, at, at.AddMilliseconds(latency));
+                    Anex.Domain.ModelProtocol.OpenAiResponses, model.Code, index >= 2 ? 500 : 200, at, at.AddMilliseconds(latency));
                 record.SetIdentity(employee.Id, null, null, employee.OrganizationId);
-                record.SetRoute(supplier.Id, supplier.Name, model.UpstreamModelId, "{}");
+                record.SetRoute(supplier.Id, index == 3 ? "Former supplier" : supplier.Name, model.UpstreamModelId, "{}");
                 record.SetLatency(20, latency);
                 record.RecordUsage(100, 200, 0, 0, 1m, index switch { 1 => "CAD", 2 => "EUR", _ => "CNY" },
                     exchangeRate: index switch { 1 => 7m, 2 => 2m, _ => 1m }, baseCurrency: index == 2 ? "EUR" : "CNY");
                 await unitOfWork.Repository<CallRecord>().AddAsync(record);
             }
             await unitOfWork.SaveChangesAsync();
-            var rows = unitOfWork.Repository<CallRecord>().Query().Where(c => c.TraceId.StartsWith(trace));
-            Assert.Equal(10m, rows.Sum(c => c.NormalizedCost));
-            Assert.Equal(8m, rows.Where(c => c.BaseCurrency == "CNY").Sum(c => c.NormalizedCost));
+            string[] traces = [trace, $"{trace}-0", $"{trace}-2", $"{trace}-3"];
+            var rows = unitOfWork.Repository<CallRecord>().Query().Where(c => traces.Contains(c.TraceId));
+            Assert.Equal(4, rows.Count());
+            Assert.Equal(11m, rows.Sum(c => c.NormalizedCost));
+            Assert.Equal(9m, rows.Where(c => c.BaseCurrency == "CNY").Sum(c => c.NormalizedCost));
         }
         var from = Uri.EscapeDataString(started.AddMinutes(-1).ToString("O"));
         var filter = $"?from={from}&traceId={trace}&pageSize=1";
@@ -1285,9 +1292,24 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         var slow = await client.GetFromJsonAsync<PagedResponse<CallDetail>>("/api/v1/admin/calls/slow" + query, ContractJson.DefaultOptions);
         Assert.Equal(2, slow!.TotalCount);
         Assert.Equal($"{trace}-2", Assert.Single(slow.Items).TraceId);
+        var failedQuery = query.Replace("status=success", "status=slow&outcome=failed");
         var slowFailures = await client.GetFromJsonAsync<PagedResponse<CallDetail>>(
-            "/api/v1/admin/calls/slow" + query.Replace("status=success", "outcome=failed"), ContractJson.DefaultOptions);
+            "/api/v1/admin/calls/slow" + failedQuery, ContractJson.DefaultOptions);
         Assert.Equal($"{trace}-2", Assert.Single(slowFailures!.Items).TraceId);
+        var failedSummary = await client.GetFromJsonAsync<CallAnalyticsSummary>(
+            "/api/v1/admin/calls/analytics" + failedQuery, ContractJson.DefaultOptions);
+        Assert.Equal((1, 0, 12000m), (failedSummary!.RequestCount, failedSummary.SuccessCount, failedSummary.P95DurationMilliseconds));
+        var failedModels = await client.GetFromJsonAsync<PagedResponse<ModelUsageSummary>>(
+            "/api/v1/admin/calls/models" + failedQuery, ContractJson.DefaultOptions);
+        Assert.Equal(1, Assert.Single(failedModels!.Items).CallCount);
+        var failedCsv = await client.GetStringAsync("/api/v1/admin/calls/export" + failedQuery);
+        Assert.Equal(2, failedCsv.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+        Assert.Contains($"{trace}-2", failedCsv);
+        var archive = await client.GetFromJsonAsync<PagedResponse<CallDetail>>(
+            "/api/v1/admin/calls?search=FORMER%20SUPPLIER", ContractJson.DefaultOptions);
+        Assert.Equal("Former supplier", Assert.Single(archive!.Items).SupplierName);
+        using var invalidOutcome = await client.GetAsync("/api/v1/admin/calls/slow?outcome=unknown");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidOutcome.StatusCode);
         client.DefaultRequestHeaders.Authorization = new("Bearer", (await LoginAsync(client, "dev-employee")).AccessToken);
         var personal = await client.GetFromJsonAsync<PagedResponse<CallDetail>>("/api/v1/me/usage" + filter, ContractJson.DefaultOptions);
         var ownCall = Assert.Single(personal!.Items);

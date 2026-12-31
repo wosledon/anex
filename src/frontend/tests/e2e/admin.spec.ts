@@ -25,6 +25,7 @@
 // Modified to cover independent slow outcomes, full-result metrics and filtered export (2026-12-31).
 // Modified to verify Chinese pagination and tabs on narrow screens (2026-12-31).
 // Modified to check focus continuity after enabling an account (2026-12-31).
+// Modified to cover all-time analysis, slow outcomes and legacy search pagination (2026-12-31).
 
 import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
@@ -265,7 +266,7 @@ test('call analysis separates slow outcomes and restores filtered full-result me
   await expect(grid.getByText('Failed', { exact: true })).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('combobox', { name: 'Outcome' })).toHaveText('Success')
-  await expect(grid.getByText('Slow · 10,000 ms')).toBeVisible()
+  await expect(grid.getByText('Slow · 10,000 ms')).toHaveCount(3)
   await page.getByRole('button', { name: 'Reset', exact: true }).click()
   await page.getByRole('tab', { name: 'Model usage' }).click()
   await expect(grid.getByRole('row', { name: /^aurora-4\.1 View requests → 4 / })).toBeVisible()
@@ -278,6 +279,42 @@ test('call analysis separates slow outcomes and restores filtered full-result me
   await expect(page.getByText('No calls match these filters')).toBeVisible()
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await expect(page.getByText('1–10 of 24')).toBeVisible()
+})
+
+test('call analysis retains legacy search on pagination and restores an explicit all-time range', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/calls?q=01K8X')
+  await expect(page.getByText('1–10 of 24')).toBeVisible()
+  await page.getByRole('button', { name: 'Go to next page' }).click()
+  await expect(page.getByText('11–20 of 24')).toBeVisible()
+  await expect(page).toHaveURL(/search=01K8X/)
+  await expect(page.getByLabel('Actor, trace, model or supplier')).toHaveValue('01K8X')
+  await page.getByRole('combobox', { name: 'Time range' }).click()
+  await page.getByRole('option', { name: 'All time' }).click()
+  await expect(page.getByText('1–10 of 25')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('combobox', { name: 'Time range' })).toHaveText('All time')
+  await expect(page.getByText('1–10 of 25')).toBeVisible()
+})
+
+test('slow request metrics and export share the list outcome and time filters', async ({ page }) => {
+  await loginAs(page, 'admin')
+  await page.goto('/admin/calls?tab=slow&outcome=failed')
+  await expect(page.getByText('1–3 of 3')).toBeVisible()
+  const requests = page.getByRole('listitem').filter({ has: page.getByText('Requests', { exact: true }) })
+  await expect(requests.getByText('3', { exact: true })).toBeVisible()
+  const ready = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export results' }).click()
+  const download = await ready
+  const csv = await readFile((await download.path())!, 'utf8')
+  expect(csv.trim().split('\n')).toHaveLength(4)
+  expect(csv).not.toContain('"success"')
+  await page.getByRole('combobox', { name: 'Time range' }).click()
+  await page.getByRole('option', { name: 'All time' }).click()
+  await expect(page.getByText('1–4 of 4')).toBeVisible()
+  await expect(requests.getByText('4', { exact: true })).toBeVisible()
+  await page.getByLabel('Actor, trace, model or supplier').fill('01K8XARCHIVE01')
+  await expect(page.getByText('1–1 of 1')).toBeVisible()
 })
 
 test('call analysis keeps Chinese tabs and pagination readable on a narrow phone', async ({ page }) => {

@@ -12,6 +12,7 @@
 // Modified to space detail values (2026-12-30).
 // Modified to show currency-aware usage costs (2026-12-31).
 // Modified to show scoped daily metrics and searchable, paginated personal activity (2026-12-31).
+// Modified to keep the all-time selection explicit in shared activity URLs (2026-12-31).
 
 import { useMemo, useState } from 'react'
 import { personalQuotaSummary } from '../personal-quota'
@@ -152,7 +153,7 @@ export function UsagePage() {
                   { value: 'success', label: t('Success') }, { value: 'failed', label: t('Failed') }, { value: 'slow', label: t('Slow (≥10 s)') },
                 ] },
               { name: 'range', label: t('Time range'), value: activity.range, width: 155,
-                onChange: (value) => activity.setFilter('range', value === 'all' ? '' : value), options: [
+                onChange: (value) => activity.setFilter('range', value), options: [
                   { value: '24h', label: t('Last 24 hours') }, { value: '7d', label: t('Last 7 days') },
                   { value: '30d', label: t('Last 30 days') }, { value: 'all', label: t('All time') },
                 ] },

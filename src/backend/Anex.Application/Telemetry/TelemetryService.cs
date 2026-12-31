@@ -15,6 +15,7 @@
 // Modified to persist reservation links for reliable expiry settlement (2026-12-29).
 // Modified to page call records in the database before mapping DTOs (2026-12-29).
 // Modified to distinguish slow calls from failures and share scoped analytics filters (2026-12-31).
+// Modified to honor independent outcomes, date bounds and supplier snapshots (2026-12-31).
 
 using System.Security.Cryptography;
 using System.Text;
@@ -156,16 +157,7 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
         }
         if (filter.From is { } from) query = query.Where(c => c.StartedAt >= from);
         if (filter.To is { } to) query = query.Where(c => c.StartedAt < to);
-        query = FilterCallStatus(query, filter.Status);
-        if (filter.Outcome is { } outcome)
-        {
-            query = outcome.Trim().ToLowerInvariant() switch
-            {
-                "success" or "succeeded" => query.Where(c => c.Success),
-                "failed" or "failure" => query.Where(c => !c.Success),
-                _ => throw new ApplicationException(400, "invalid-call-outcome", "Choose success or failed.")
-            };
-        }
+        query = FilterCallStatusAndOutcome(query, filter);
         if (!string.IsNullOrWhiteSpace(filter.Model)) query = query.Where(c => c.ModelCode == filter.Model);
         if (!string.IsNullOrWhiteSpace(filter.TraceId)) query = query.Where(c => c.TraceId == filter.TraceId);
         if (!string.IsNullOrWhiteSpace(filter.Search))
@@ -203,17 +195,28 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
             _ => throw new ApplicationException(400, "invalid-call-status", "Choose success, failed or slow.")
         };
 
-    private IQueryable<CallRecord> FilteredCalls(CallQuery filter, bool defaultPeriod)
+    private static IQueryable<CallRecord> FilterCallStatusAndOutcome(IQueryable<CallRecord> query, CallQuery filter)
+    {
+        query = FilterCallStatus(query, filter.Status);
+        return filter.Outcome is { } outcome
+            ? outcome.Trim().ToLowerInvariant() switch
+            {
+                "success" or "succeeded" => query.Where(c => c.Success),
+                "failed" or "failure" => query.Where(c => !c.Success),
+                _ => throw new ApplicationException(400, "invalid-call-outcome", "Choose success or failed.")
+            }
+            : query;
+    }
+
+    private IQueryable<CallRecord> FilteredCalls(CallQuery filter)
     {
         if (filter.From > filter.To)
         {
             throw new ApplicationException(400, "invalid-period", "The start must precede the end of the period.");
         }
 
-        var now = Clock.UtcNow;
-        var query = ScopedCalls(filter.From ?? (defaultPeriod ? now.AddDays(-7) : DateTimeOffset.MinValue),
-            filter.To ?? (defaultPeriod ? now : DateTimeOffset.MaxValue), filter.OrganizationId);
-        query = FilterCallStatus(query, filter.Status);
+        var query = ScopedCalls(filter.From ?? DateTimeOffset.MinValue, filter.To ?? DateTimeOffset.MaxValue, filter.OrganizationId);
+        query = FilterCallStatusAndOutcome(query, filter);
         if (!string.IsNullOrWhiteSpace(filter.Model)) query = query.Where(c => c.ModelCode == filter.Model);
         if (!string.IsNullOrWhiteSpace(filter.SupplierId))
         {
@@ -225,6 +228,7 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
         {
             var term = filter.Search.Trim().ToLowerInvariant();
             query = query.Where(c => c.TraceId.ToLower().Contains(term) || c.ModelCode.ToLower().Contains(term) ||
+                (c.SupplierName != null && c.SupplierName.ToLower().Contains(term)) ||
                 (c.EmployeeId.HasValue && UnitOfWork.Repository<User>().Query().Any(u =>
                     u.Id == c.EmployeeId && u.DisplayName.ToLower().Contains(term))) ||
                 UnitOfWork.Repository<Organization>().Query().Any(o =>
@@ -238,14 +242,14 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
     public Task<Result<PagedResponse<CallDetail>>> GetCallsAsync(CallQuery filter) =>
         ExecuteAsync(() =>
         {
-            var calls = OrderCalls(FilteredCalls(filter, defaultPeriod: false), filter);
+            var calls = OrderCalls(FilteredCalls(filter), filter);
             return PageAsync(CallRows(calls, employeeView: false), filter.Page, filter.PageSize, row => ToCallDetail(row, false));
         }, Anex.Domain.Permissions.CallRead);
 
     public Task<Result<CallAnalyticsSummary>> GetAnalyticsAsync(CallQuery filter) =>
         ExecuteAsync(async () =>
         {
-            var calls = FilteredCalls(filter, defaultPeriod: true);
+            var calls = FilteredCalls(filter);
             var totals = calls.GroupBy(_ => 1).Select(group => new
             {
                 Count = group.LongCount(),
@@ -271,7 +275,7 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
     public Task<Result<PagedResponse<ModelUsageSummary>>> GetModelUsageAsync(CallQuery filter) =>
         ExecuteAsync(async () =>
         {
-            var calls = FilteredCalls(filter, defaultPeriod: true);
+            var calls = FilteredCalls(filter);
             var models = calls.GroupBy(c => c.ModelCode).Select(group => new
             {
                 Model = group.Key,
@@ -375,7 +379,7 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
     public Task<Result<string>> ExportCallsAsync(CallQuery filter) =>
         ExecuteAsync(() =>
         {
-            var calls = FilteredCalls(filter, defaultPeriod: false);
+            var calls = FilteredCalls(filter);
             return Task.FromResult(ExportCsv(calls, filter));
         }, Anex.Domain.Permissions.CallRead);
 

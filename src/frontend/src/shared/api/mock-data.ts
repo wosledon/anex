@@ -22,6 +22,7 @@
 // Modified to model individual sign-outs, other sessions and device-wide revocation (2026-12-31).
 // Modified to return native employee model test responses (2026-12-31).
 // Modified to honor scoped call filters, server pagination and filtered exports (2026-12-31).
+// Modified to exercise all-time requests and fast results near the slow threshold (2026-12-31).
 
 import type { components } from '../api-schema'
 import { collectDescendants } from '../organization-tree'
@@ -326,14 +327,15 @@ const calls: CallView[] = Array.from({ length: 24 }, (_, index) => ({
     pathNodeIds: ['request', `route-${index % 2 ? 'atlas' : 'aurora'}`, `model-${index % models.length + 1}`, suppliers[index % suppliers.length].id],
     explanation: index % 2 ? 'Highest priority supplier available' : 'Primary route selected',
   },
-  status: index % 11 === 0 ? 'failed' : index % 7 === 0 ? 'slow' : 'success',
+  status: index % 11 === 0 ? 'failed' : index % 7 === 0 || index === 8 ? 'slow' : 'success',
   tokens: 1400 + ((index * 811) % 14000),
   cost: 0.18 + ((index * 37) % 260) / 100,
-  latency: index % 11 === 0 ? 12_400 : index % 7 === 0 ? 9_440 + index * 80 : 420 + ((index * 173) % 2600),
+  latency: index % 11 === 0 ? 12_400 : index === 14 ? 9_999 : index % 7 === 0 || index === 8 ? 10_000 : 420 + ((index * 173) % 2600),
   traceId: `01K8X${String(index + 1).padStart(10, '0')}`,
   errorCode: index % 11 === 0 ? 'upstream_rate_limited' : undefined,
   retries: index % 11 === 0 ? 2 : index % 7 === 0 ? 1 : 0,
 }))
+calls.push({ ...calls[0], id: 'call-archive', occurredAt: iso(12, 13, 54), traceId: '01K8XARCHIVE01' })
 
 let routeGraph: RouteGraphView = {
   routeId: 'route-aurora',

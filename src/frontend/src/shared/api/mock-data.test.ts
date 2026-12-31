@@ -19,6 +19,7 @@
 // Modified to verify reviewed migrations, impact counts and membership invariants (2026-12-31).
 // Modified to verify owner-only session actions and multi-session devices (2026-12-31).
 // Modified to check scoped call totals, pagination and complete filtered exports (2026-12-31).
+// Modified to cover historical calls and slow outcome combinations (2026-12-31).
 
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '../api-schema'
@@ -82,20 +83,20 @@ describe('mock API fixture coverage', () => {
   it('uses full filtered calls for analytics and export, not just the requested page', () => {
     const calls = '/api/v1/admin/calls'
     const second = getMockResponse<QueryPage<{ traceId: string }>>(`${calls}?page=2&pageSize=1`)
-    expect(second.total).toBe(24)
+    expect(second.total).toBe(25)
     expect(second.items).toHaveLength(1)
     const all = getMockResponse<{ requests: number; successes: number; slow: number; p95: number }>(`${calls}/analytics`)
-    expect(all).toMatchObject({ requests: 24, successes: 21, slow: 6 })
-    expect(getMockResponse<typeof all>(`${calls}/analytics?status=failed`)).toMatchObject({ requests: 3, successes: 0, slow: 3 })
+    expect(all).toMatchObject({ requests: 25, successes: 21, slow: 7 })
+    expect(getMockResponse<typeof all>(`${calls}/analytics?status=failed`)).toMatchObject({ requests: 4, successes: 0, slow: 4 })
     const summary = getMockResponse<typeof all>(`${calls}/analytics?status=slow&pageSize=1`)
-    expect(summary).toMatchObject({ requests: 6, successes: 3, p95: 12400 })
+    expect(summary).toMatchObject({ requests: 7, successes: 3, p95: 12400 })
     expect(getMockResponse<QueryPage<unknown>>(`${calls}/slow?pageSize=1`).total).toBe(summary.requests)
     expect(summary.requests).toBeGreaterThan(summary.successes)
     const csv = getMockResponse<string>(`${calls}/export?status=slow&pageSize=1`)
-    expect(csv.trim().split('\n')).toHaveLength(7)
-    expect(csv.match(/"failure"/g)).toHaveLength(3)
+    expect(csv.trim().split('\n')).toHaveLength(8)
+    expect(csv.match(/"failure"/g)).toHaveLength(4)
     const failed = getMockResponse<string>(`${calls}/export?status=slow&outcome=failed`)
-    expect(failed.match(/"failure"/g)).toHaveLength(3)
+    expect(failed.match(/"failure"/g)).toHaveLength(4)
     expect(failed).not.toContain('"success"')
     expect(getMockResponse<QueryPage<unknown>>('/api/v1/me/activity?search=RES-2').total).toBeGreaterThan(0)
     const filtered = getMockResponse<{ todayCount: number; successRate: number }>('/api/v1/me/activity?eventType=tool')

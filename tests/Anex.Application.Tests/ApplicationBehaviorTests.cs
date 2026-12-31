@@ -26,6 +26,7 @@
 // Modified to exercise explicit personal supplier price inputs (2026-12-31).
 // Modified to verify migration impact, stale confirmations and member-only transfers (2026-12-31).
 // Modified to cover slow outcomes, scoped call filtering and full-period percentiles (2026-12-31).
+// Modified to cover renamed suppliers and unbounded call analysis (2026-12-31).
 // Modified to verify private activity, call summaries, filtering and export (2026-12-31).
 
 using System.Linq.Expressions;
@@ -533,10 +534,26 @@ public sealed class ApplicationBehaviorTests
         Assert.Equal("trace-2", Assert.Single(slow.Value.Items).TraceId);
         var failed = await telemetry.GetCallsAsync(new CallQuery(Status: "failed", Search: "Northstar"));
         Assert.Equal("trace-3", Assert.Single(failed.Value.Items).TraceId);
+        var renamed = fixture.UnitOfWork.Repository<Supplier>().Query().Single(item => item.Id == supplier);
+        renamed.UpdateConnection("Zenith", renamed.Endpoint, null, "None", renamed.Status, null, false, fixture.Clock.UtcNow);
+        var snapshot = await telemetry.GetCallsAsync(new CallQuery(Status: "slow", Outcome: "failed", Search: "NORTHSTAR"));
+        Assert.Equal("trace-3", Assert.Single(snapshot.Value.Items).TraceId);
+        Assert.Equal(4, (await telemetry.GetCallsAsync(new CallQuery(Search: "zenith"))).Value.TotalCount);
         var own = await telemetry.GetMyCallsAsync(new CallQuery(Page: 1, PageSize: 1, Search: "TRACE-3"));
         Assert.Equal("trace-3", Assert.Single(own.Value.Items).TraceId);
         Assert.Empty((await telemetry.GetCallsAsync(new CallQuery(Search: "excluded"))).Value.Items);
         Assert.Equal(0, (await telemetry.GetAnalyticsAsync(new CallQuery(Model: "none"))).Value.RequestCount);
+        var historical = new CallQuery(Search: "historic");
+        var started = fixture.Clock.UtcNow.AddDays(-8);
+        var older = new CallRecord(Guid.NewGuid(), "historic", Anex.Domain.ModelProtocol.OpenAiCompletions,
+            "archive", 200, started, started.AddMinutes(1));
+        older.SetIdentity(employee, null, null, organization);
+        await fixture.UnitOfWork.Repository<CallRecord>().AddAsync(older);
+        Assert.Equal("historic", Assert.Single((await telemetry.GetCallsAsync(historical)).Value.Items).TraceId);
+        Assert.Equal(1, (await telemetry.GetAnalyticsAsync(historical)).Value.RequestCount);
+        Assert.Equal(1, Assert.Single((await telemetry.GetModelUsageAsync(historical)).Value.Items).CallCount);
+        Assert.Contains("historic", (await telemetry.ExportCallsAsync(historical)).Value);
+        Assert.Equal(0, (await telemetry.GetAnalyticsAsync(historical with { From = started.AddDays(1) })).Value.RequestCount);
     }
 
     [Fact]

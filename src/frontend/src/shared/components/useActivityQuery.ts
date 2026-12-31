@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to keep activity filters, paging and CSV exports on the same query (2026-12-31).
+// Modified to retain slow thresholds and normalize legacy search parameters (2026-12-31).
 
 import { startTransition, useEffect, useMemo, useOptimistic, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -50,7 +51,7 @@ export function useActivityQuery(area: ActivityArea) {
   const requestedStatus = approvals ? rawStatus : tab === 'failures' ? 'failed'
     : visibleParams.get(statusKey) ?? (tab === 'slow' && rawStatus === 'slow' ? '' : rawStatus)
   const status = approvals ? requestedStatus
-    : requestedStatus === 'success' || requestedStatus === 'failed' || requestedStatus === 'slow' ? requestedStatus : ''
+    : requestedStatus === 'success' || requestedStatus === 'failed' || (tab !== 'slow' && requestedStatus === 'slow') ? requestedStatus : ''
   const eventType = visibleParams.get('eventType') ?? ''
   const type = ['model', 'tool', 'mcp', 'approval'].includes(eventType) ? eventType : ''
   const search = visibleParams.get('search') ?? visibleParams.get('q') ?? ''
@@ -78,7 +79,10 @@ export function useActivityQuery(area: ActivityArea) {
     if (model) next.set('model', model)
     if (organizationId) next.set('organizationId', organizationId)
     if (supplierId) next.set('supplierId', supplierId)
-    if (status) next.set(tab === 'slow' && status !== 'slow' ? 'outcome' : 'status', status)
+    if (tab === 'slow') {
+      next.set('status', 'slow')
+      if (status) next.set('outcome', status)
+    } else if (status) next.set('status', status)
     if (type) next.set('eventType', type)
     return next.toString()
   }, [approvals, asOf, range, search, traceId, model, organizationId, supplierId, status, tab, type])
@@ -89,8 +93,10 @@ export function useActivityQuery(area: ActivityArea) {
     window.clearTimeout(timer.current)
     setDraft(undefined)
     const next = new URLSearchParams(visibleParams)
-    next.delete('page')
+    const legacySearch = next.get('q')
+    if (legacySearch !== null && !next.has('search')) next.set('search', legacySearch)
     next.delete('q')
+    next.delete('page')
     change(next)
     startTransition(() => {
       setVisibleParams(next)
