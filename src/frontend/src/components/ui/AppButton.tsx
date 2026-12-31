@@ -20,6 +20,7 @@ import { useOptionalSnackbar } from './SnackbarProvider'
 export type AppButtonProps = ButtonProps & {
   loading?: boolean
   loadingLabel?: ReactNode
+  preserveFocusWhileLoading?: boolean
   to?: string
   state?: unknown
   href?: string
@@ -27,14 +28,16 @@ export type AppButtonProps = ButtonProps & {
 }
 
 export const AppButton = forwardRef<HTMLButtonElement, AppButtonProps>(function AppButton(
-  { loading = false, loadingLabel = 'Working…', disabled, children, startIcon, onClick, ...props },
+  { loading = false, loadingLabel = 'Working…', preserveFocusWhileLoading, disabled, children, startIcon, onClick, ...props },
   ref,
 ) {
   const { t } = useI18n()
   const snackbar = useOptionalSnackbar()
   const [pending, setPending] = useState(false)
+  const busy = loading || pending
+  const keepFocus = preserveFocusWhileLoading && loading && !disabled
   const handleClick = async (event: MouseEvent<HTMLButtonElement>) => {
-    if (!onClick || pending) return
+    if (!onClick || disabled || busy) return
     const result: unknown = onClick(event)
     if (!result || typeof (result as PromiseLike<unknown>).then !== 'function') return
     setPending(true)
@@ -52,12 +55,13 @@ export const AppButton = forwardRef<HTMLButtonElement, AppButtonProps>(function 
   }
   return (
     <Button
+      {...(keepFocus && { 'aria-disabled': true })}
       {...props}
       onClick={handleClick}
       ref={ref}
-      disabled={disabled || loading || pending}
-      aria-busy={loading || pending || undefined}
-      startIcon={loading || pending ? <CircularProgress color="inherit" size={16} /> : startIcon}
+      disabled={keepFocus ? false : disabled || busy}
+      aria-busy={busy || undefined}
+      startIcon={busy ? <CircularProgress color="inherit" size={16} /> : startIcon}
     >
       {loading
         ? typeof loadingLabel === 'string'

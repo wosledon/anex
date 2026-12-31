@@ -13,6 +13,7 @@
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
 // Modified to preserve organization filters and route employee transfers through review (2026-12-31).
 // Modified to retain selected organizations while directory results refresh (2026-12-31).
+// Modified to preserve keyboard focus when enabling an account from its detail drawer (2026-12-31).
 
 import { useI18n } from '../../shared/i18n'
 
@@ -455,10 +456,10 @@ export function UsersPage() {
               </AppButton>
               <AppButton
                 variant="outlined"
-                key={selected.status}
                 color={selected.status === 'disabled' ? 'primary' : 'error'}
                 loading={statusMutation.isPending}
-                onClick={() => void toggleStatus(selected)}
+                preserveFocusWhileLoading
+                onClick={() => toggleStatus(selected)}
               >
                 {selected.status === 'disabled' ? t('Enable account') : t('Disable account')}
               </AppButton>

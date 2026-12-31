@@ -24,6 +24,7 @@
 // Modified to verify compact sidebar groups and keyboard page search (2026-12-31).
 // Modified to cover independent slow outcomes, full-result metrics and filtered export (2026-12-31).
 // Modified to verify Chinese pagination and tabs on narrow screens (2026-12-31).
+// Modified to check focus continuity after enabling an account (2026-12-31).
 
 import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
@@ -746,8 +747,9 @@ test('user management creates, edits, disables and deletes users', async ({ page
   await row.click()
   const drawer = page.getByRole('dialog', { name: updatedName })
   await expect(drawer).toContainText('disabled')
-  await drawer.getByRole('button', { name: 'Enable account', exact: true }).click()
+  await drawer.getByRole('button', { name: 'Enable account', exact: true }).press('Enter')
   await expect(drawer).toContainText('active')
+  await expect(drawer.getByRole('button', { name: 'Disable account', exact: true })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(drawer).not.toBeVisible()
   await expect(row).toContainText('active')

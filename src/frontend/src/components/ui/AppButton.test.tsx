@@ -28,6 +28,26 @@ it('blocks a repeated submission until the action settles and recovers after rej
   expect(button).toBeEnabled()
 })
 
+it('can preserve keyboard focus without accepting activation while loading', () => {
+  const toggle = vi.fn()
+  const action = (loading: boolean) => (
+    <AppButton disableRipple preserveFocusWhileLoading loading={loading} onClick={toggle}>
+      {loading ? 'Enable' : 'Disable'}
+    </AppButton>
+  )
+  const { rerender } = render(action(false))
+  const button = screen.getByRole('button')
+  act(() => button.focus())
+  rerender(action(true))
+  expect(button).toHaveFocus()
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(button)
+  expect(toggle).not.toHaveBeenCalled()
+  rerender(action(false))
+  fireEvent.click(button)
+  expect(toggle).toHaveBeenCalledOnce()
+})
+
 it('does not temporarily disable synchronous navigation actions', () => {
   const navigate = vi.fn()
   render(<AppButton onClick={navigate}>Next</AppButton>)
