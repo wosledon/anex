@@ -23,6 +23,7 @@
 // Modified to cover auxiliary pagination, bounded cursor queries, and download disposal (2026-12-30).
 // Modified to verify model grant revocation stops bound personal routes (2026-12-31).
 // Modified to cover legacy route identity and compatible supplier protocols (2026-12-31).
+// Modified to exercise explicit personal supplier price inputs (2026-12-31).
 
 using System.Linq.Expressions;
 using System.Net;
@@ -125,7 +126,7 @@ public sealed class ApplicationBehaviorTests
         var service = fixture.GetService<CatalogService>(s => s.AddScoped<ICatalogService, CatalogService>());
         var request = new CreatePersonalSupplierRequest("Personal", Anex.Contracts.Catalog.ModelProtocol.OpenAiChatCompletions,
             "http://127.0.0.1:8787/v1", SupplierAuthenticationMethod.BearerToken, "super-secret", null,
-            [new PersonalSupplierModel("offer", "model", null)], true);
+            [new PersonalSupplierOfferInput("offer", "model", null)], true);
 
         var created = await service.CreatePersonalSupplierAsync(request);
         Assert.True(created.IsSuccess);
@@ -870,8 +871,7 @@ public sealed class ApplicationBehaviorTests
         var catalog = fixture.GetService<CatalogService>(s => s.AddScoped<ICatalogService, CatalogService>());
         var request = new UpdatePersonalSupplierRequest("Personal", "http://127.0.0.1:8787/v1",
             SupplierAuthenticationMethod.BearerToken, "personal", null,
-            [new PersonalSupplierModel("model-a", "model-a",
-                new ModelPrice("price", "model-a", 3m, 4m, 1m, "USD", now))],
+            [new PersonalSupplierOfferInput("model-a", "model-a", new PersonalSupplierPriceInput(3m, 4m, 1m, "USD"))],
             Anex.Contracts.Common.EntityStatus.Disabled, true);
 
         var updated = await catalog.UpdatePersonalSupplierAsync(supplier.Id.ToString(), request);

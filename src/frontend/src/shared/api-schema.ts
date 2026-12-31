@@ -1891,7 +1891,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["SupplierHealthResponse"];
+                        "application/json": components["schemas"]["SupplierHealthResponse"];
+                        "text/json": components["schemas"]["SupplierHealthResponse"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -21295,6 +21299,17 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PersonalSupplierSummary"];
+                        "application/json": components["schemas"]["PersonalSupplierSummary"];
+                        "text/json": components["schemas"]["PersonalSupplierSummary"];
+                    };
+                };
                 /** @description Bad Request */
                 400: {
                     headers: {
@@ -21482,7 +21497,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["PersonalSupplierSummary"];
+                        "application/json": components["schemas"]["PersonalSupplierSummary"];
+                        "text/json": components["schemas"]["PersonalSupplierSummary"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -21663,7 +21682,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["SupplierHealthResponse"];
+                        "application/json": components["schemas"]["SupplierHealthResponse"];
+                        "text/json": components["schemas"]["SupplierHealthResponse"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -23252,7 +23275,7 @@ export interface components {
             authenticationMethod: components["schemas"]["SupplierAuthenticationMethod"];
             secret?: null | string;
             region?: null | string;
-            models: components["schemas"]["PersonalSupplierModel"][];
+            models: components["schemas"]["PersonalSupplierOfferInput"][];
             dataPolicyAccepted: boolean;
         };
         CreateQuotaRequest: {
@@ -23991,6 +24014,21 @@ export interface components {
             displayName: string;
             price?: null | components["schemas"]["ModelPrice"];
         };
+        PersonalSupplierOfferInput: {
+            modelId: string;
+            displayName: string;
+            price?: null | components["schemas"]["PersonalSupplierPriceInput"];
+        };
+        PersonalSupplierPriceInput: {
+            /** Format: double */
+            inputPerMillionTokens?: null | number | string;
+            /** Format: double */
+            outputPerMillionTokens?: null | number | string;
+            /** Format: double */
+            cachedInputPerMillionTokens?: null | number | string;
+            /** @default CNY */
+            currency: string;
+        };
         PersonalSupplierSummary: {
             id: string;
             employeeId: string;
@@ -24349,6 +24387,17 @@ export interface components {
             retentionDays?: null | number | string;
             complianceStatement?: null | string;
         };
+        SupplierHealthResponse: {
+            supplierId: string;
+            healthy: boolean;
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: int64 */
+            latencyMilliseconds?: null | number | string;
+            /** Format: double */
+            errorRate?: null | number | string;
+            message?: null | string;
+        };
         SupplierSummary: {
             id: string;
             name: string;
@@ -24504,7 +24553,7 @@ export interface components {
             authenticationMethod: components["schemas"]["SupplierAuthenticationMethod"];
             region?: null | string;
             secret?: null | string;
-            models: components["schemas"]["PersonalSupplierModel"][];
+            models: components["schemas"]["PersonalSupplierOfferInput"][];
             status: components["schemas"]["EntityStatus"];
             dataPolicyAccepted: boolean;
         };

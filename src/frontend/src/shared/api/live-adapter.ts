@@ -15,6 +15,7 @@
 // Modified to map personal supplier model pricing and cached input prices (2026-12-25).
 // Modified to map admin-managed identity providers (2026-12-25).
 // Modified to separate personal route labels, catalog IDs, and supplier offers (2026-12-31).
+// Modified to preserve personal supplier connection settings in the editor (2026-12-31).
 
 import type { components } from '../api-schema'
 import { getLocale, translate } from '../i18n'
@@ -1222,6 +1223,8 @@ async function adaptPersonalSuppliers(payload: unknown, request: RawRequest) {
       kind: supplier.isEnterpriseDefault ? 'enterprise-default' : 'personal',
       protocol: protocol(supplier.protocol),
       endpoint: supplier.isEnterpriseDefault ? undefined : (detail?.endpoint ?? undefined),
+      authenticationMethod: supplier.isEnterpriseDefault ? undefined : detail?.authenticationMethod,
+      region: supplier.isEnterpriseDefault ? undefined : detail?.region ?? undefined,
       credentialStatus: supplier.credentialConfigured ? 'configured' : 'not-configured',
       health: health(supplier.healthy),
       models: supplier.modelIds.length ? supplier.modelIds : (detail?.models.map((model) => model.modelId) ?? []),

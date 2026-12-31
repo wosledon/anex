@@ -14,6 +14,7 @@
 // Modified to confirm before discarding unsaved supplier details or credentials (2026-12-29).
 // Modified to hide the editor beneath discard confirmations (2026-12-29).
 // Modified to space supplier labels and align supplier headings (2026-12-30).
+// Modified to preserve native supplier protocol and authentication values (2026-12-31).
 import { useI18n } from '../../shared/i18n'
 
 import { useState } from 'react'
@@ -57,6 +58,7 @@ const emptySupplier: PersonalSupplierFormValues = {
   name: '',
   protocol: 'openai',
   endpoint: '',
+  authenticationMethod: 'apiKeyHeader',
   region: 'personal',
   credential: '',
   models: [emptyModel],
@@ -129,9 +131,10 @@ export function SuppliersPage() {
         ...personalSupplierRequest(
           {
             name: supplier.name,
-            protocol: supplier.protocol === 'anthropic' ? 'anthropic' : 'openai',
+            protocol: supplier.protocol,
             endpoint: supplier.endpoint ?? '',
-            region: 'personal',
+            authenticationMethod: supplier.authenticationMethod ?? 'apiKeyHeader',
+            region: supplier.region || 'personal',
             credential: '',
             models: modelRows(supplier),
             dataPolicyAccepted: supplier.dataPolicyAccepted,
@@ -156,9 +159,10 @@ export function SuppliersPage() {
     setEditing(supplier)
     form.reset({
       name: supplier.name,
-      protocol: supplier.protocol === 'openai-responses' ? 'openai' : supplier.protocol,
+      protocol: supplier.protocol,
       endpoint: supplier.endpoint ?? '',
-      region: 'personal',
+      authenticationMethod: supplier.authenticationMethod ?? 'apiKeyHeader',
+      region: supplier.region || 'personal',
       credential: '',
       models: modelRows(supplier),
       dataPolicyAccepted: supplier.dataPolicyAccepted,

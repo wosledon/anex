@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // Modified to publish personal routing and supplier response schemas (2026-12-31).
+// Modified to describe supplier writes and health probe results in OpenAPI (2026-12-31).
 
 using Anex.Application.Catalog;
 using Anex.Application.Cost;
@@ -113,15 +114,18 @@ public sealed class EmployeeController(IAuthenticationService authentication, IC
     public Task<ActionResult> SupplierAsync(string id) => Handle(catalog.GetPersonalSupplierAsync(id));
 
     [HttpPost("me/suppliers")]
+    [ProducesResponseType(typeof(PersonalSupplierSummary), StatusCodes.Status201Created)]
     public Task<ActionResult> CreateSupplierAsync(CreatePersonalSupplierRequest request) => Handle(catalog.CreatePersonalSupplierAsync(request), 201);
 
     [HttpPut("me/suppliers/{id}")]
+    [ProducesResponseType(typeof(PersonalSupplierSummary), StatusCodes.Status200OK)]
     public Task<ActionResult> UpdateSupplierAsync(string id, UpdatePersonalSupplierRequest request) => Handle(catalog.UpdatePersonalSupplierAsync(id, request));
 
     [HttpDelete("me/suppliers/{id}")]
     public Task<ActionResult> DeleteSupplierAsync(string id) => Handle(catalog.DeletePersonalSupplierAsync(id));
 
     [HttpPost("me/suppliers/{id}/test")]
+    [ProducesResponseType(typeof(SupplierHealthResponse), StatusCodes.Status200OK)]
     public Task<ActionResult> TestSupplierAsync(string id) => Handle(catalog.TestPersonalSupplierAsync(id));
 
     [HttpGet("me/usage")]
