@@ -12,6 +12,7 @@
 // limitations under the License.
 
 // Modified for organization and user CRUD (2026-12-23).
+// Modified to publish the organization migration preview and execution contracts (2026-12-31).
 
 using Anex.Application.Iam;
 using Anex.Contracts.Auth;
@@ -45,9 +46,11 @@ public sealed class AdminIdentityController(IIdentityService identity, IAuthenti
     public Task<ActionResult> DeleteOrganizationAsync(string id) => Handle(identity.DeleteOrganizationAsync(id));
 
     [HttpPost("admin/organizations/migration/preview")]
+    [ProducesResponseType(typeof(OrganizationMigrationPreview), StatusCodes.Status200OK)]
     public Task<ActionResult> PreviewMigrationAsync(OrganizationMigrationPreviewRequest request) => Handle(identity.PreviewMigrationAsync(request));
 
     [HttpPost("admin/organizations/migration/execute")]
+    [ProducesResponseType(typeof(OrganizationMigrationResult), StatusCodes.Status200OK)]
     public Task<ActionResult> ExecuteMigrationAsync(ExecuteOrganizationMigrationRequest request) => Handle(identity.ExecuteMigrationAsync(request));
 
     [HttpPost("admin/organizations/sync")]

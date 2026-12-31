@@ -8,6 +8,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+// Modified to distinguish employee transfers from subtree moves and confirm their actual impact (2026-12-31).
 
 using System.Text.Json.Serialization;
 using Anex.Contracts.Common;
@@ -83,8 +84,10 @@ public sealed record MoveOrganizationNodeRequest(
 
 public sealed record OrganizationMigrationPreviewRequest(
     [property: JsonPropertyName("organizationNodeId")] string OrganizationNodeId,
-    [property: JsonPropertyName("targetParentId")] string? TargetParentId,
-    [property: JsonPropertyName("employeeIds")] IReadOnlyList<string>? EmployeeIds = null);
+    [property: JsonPropertyName("targetParentId")] string? TargetParentId = null,
+    [property: JsonPropertyName("employeeIds")] IReadOnlyList<string>? EmployeeIds = null,
+    [property: JsonPropertyName("targetOrganizationId")] string? TargetOrganizationId = null,
+    [property: JsonPropertyName("sortOrder")] int? SortOrder = null);
 
 public sealed record OrganizationMigrationPreview(
     [property: JsonPropertyName("previewId")] string PreviewId,
@@ -92,7 +95,12 @@ public sealed record OrganizationMigrationPreview(
     [property: JsonPropertyName("affectedEmployeeCount")] int AffectedEmployeeCount,
     [property: JsonPropertyName("affectedResourceCount")] int AffectedResourceCount,
     [property: JsonPropertyName("changes")] IReadOnlyList<OrganizationMigrationChange> Changes,
-    [property: JsonPropertyName("requiresConfirmation")] bool RequiresConfirmation);
+    [property: JsonPropertyName("requiresConfirmation")] bool RequiresConfirmation,
+    [property: JsonPropertyName("confirmationToken")] string ConfirmationToken,
+    [property: JsonPropertyName("expiresAt")] DateTimeOffset ExpiresAt,
+    [property: JsonPropertyName("affectedSessionCount")] int AffectedSessionCount,
+    [property: JsonPropertyName("sourceOrganizationName")] string SourceOrganizationName,
+    [property: JsonPropertyName("targetOrganizationName")] string TargetOrganizationName);
 
 public sealed record OrganizationMigrationChange(
     [property: JsonPropertyName("entityType")] string EntityType,

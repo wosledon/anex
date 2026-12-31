@@ -5988,7 +5988,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["OrganizationMigrationPreview"];
+                        "application/json": components["schemas"]["OrganizationMigrationPreview"];
+                        "text/json": components["schemas"]["OrganizationMigrationPreview"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -6090,7 +6094,11 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "text/plain": components["schemas"]["OrganizationMigrationResult"];
+                        "application/json": components["schemas"]["OrganizationMigrationResult"];
+                        "text/json": components["schemas"]["OrganizationMigrationResult"];
+                    };
                 };
                 /** @description Bad Request */
                 400: {
@@ -23872,10 +23880,47 @@ export interface components {
             inheritsSecurityPolicy: boolean;
             overrides: string[];
         };
+        OrganizationMigrationChange: {
+            entityType: string;
+            entityId: string;
+            fromOrgNodeId?: null | string;
+            toOrgNodeId?: null | string;
+            description: string;
+        };
+        OrganizationMigrationPreview: {
+            previewId: string;
+            /** Format: int32 */
+            affectedOrganizationCount: number | string;
+            /** Format: int32 */
+            affectedEmployeeCount: number | string;
+            /** Format: int32 */
+            affectedResourceCount: number | string;
+            changes: components["schemas"]["OrganizationMigrationChange"][];
+            requiresConfirmation: boolean;
+            confirmationToken: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: int32 */
+            affectedSessionCount: number | string;
+            sourceOrganizationName: string;
+            targetOrganizationName: string;
+        };
         OrganizationMigrationPreviewRequest: {
             organizationNodeId: string;
             targetParentId?: null | string;
             employeeIds?: null | string[];
+            targetOrganizationId?: null | string;
+            /** Format: int32 */
+            sortOrder?: null | number | string;
+        };
+        OrganizationMigrationResult: {
+            migrationId: string;
+            /** Format: date-time */
+            executedAt: string;
+            /** Format: int32 */
+            affectedOrganizationCount: number | string;
+            /** Format: int32 */
+            affectedEmployeeCount: number | string;
         };
         OrganizationSyncSettings: {
             source: string;

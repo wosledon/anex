@@ -28,6 +28,7 @@
 // Modified to cover multi-provider linking and local-password authentication (2026-12-24).
 // Modified to verify scoped sign-in failure metrics exclude other authentication failures (2026-12-29).
 // Modified to cover admin-managed identity provider configuration and discovery (2026-12-25).
+// Modified to verify reviewed employee transfers and session invalidation (2026-12-31).
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -1096,6 +1097,50 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
         Assert.Equal(HttpStatusCode.OK, deleteUser.StatusCode);
         var deletedUser = await deleteUser.Content.ReadFromJsonAsync<DeleteResponse>();
         Assert.True(deletedUser!.Deleted);
+    }
+
+    [Fact]
+    public async Task EmployeeMigrationUsesThePreviewTokenAndRevokesOnlyTheTransferredEmployee()
+    {
+        using var admin = _factory.CreateClient();
+        using var employee = _factory.CreateClient();
+        var adminLogin = await LoginAsync(admin, "dev-platform-admin");
+        var employeeLogin = await LoginAsync(employee, "dev-employee");
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", adminLogin.AccessToken);
+        employee.DefaultRequestHeaders.Authorization = new("Bearer", employeeLogin.AccessToken);
+        using var scope = _factory.Services.CreateScope();
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var user = unitOfWork.Repository<User>().Query().Single(item => item.Subject == "dev-employee");
+        var root = unitOfWork.Repository<Organization>().Query().Single(item => item.ParentId == null);
+        var destination = new Organization(Guid.NewGuid(), "Transfer destination", Guid.NewGuid().ToString("N"), root.Id, 12);
+        await unitOfWork.Repository<Organization>().AddAsync(destination);
+        await unitOfWork.SaveChangesAsync();
+        var originalOrganization = user.OrganizationId;
+
+        using var bypass = await admin.PutAsJsonAsync($"/api/v1/admin/users/{user.Id}", new UpdateUserRequest(
+            user.DisplayName, user.Email, destination.Id.ToString(), [], UserStatus.Active));
+        Assert.Equal(HttpStatusCode.Conflict, bypass.StatusCode);
+        using var previewResponse = await admin.PostAsJsonAsync("/api/v1/admin/organizations/migration/preview",
+            new OrganizationMigrationPreviewRequest(originalOrganization.ToString(), EmployeeIds: [user.Id.ToString()],
+                TargetOrganizationId: destination.Id.ToString()));
+        Assert.Equal(HttpStatusCode.OK, previewResponse.StatusCode);
+        var preview = await previewResponse.Content.ReadFromJsonAsync<OrganizationMigrationPreview>(ContractJson.DefaultOptions);
+        Assert.Equal(1, preview!.AffectedEmployeeCount);
+        Assert.Equal(1, preview.AffectedSessionCount);
+        Assert.Equal(destination.Id.ToString(), Assert.Single(preview.Changes).ToOrgNodeId);
+        using var execution = await admin.PostAsJsonAsync("/api/v1/admin/organizations/migration/execute",
+            new ExecuteOrganizationMigrationRequest(preview.PreviewId, preview.ConfirmationToken));
+        Assert.Equal(HttpStatusCode.OK, execution.StatusCode);
+        using var retry = await admin.PostAsJsonAsync("/api/v1/admin/organizations/migration/execute",
+            new ExecuteOrganizationMigrationRequest(preview.PreviewId, preview.ConfirmationToken));
+        Assert.Equal(HttpStatusCode.BadRequest, retry.StatusCode);
+        var moved = await admin.GetFromJsonAsync<UserDetail>($"/api/v1/admin/users/{user.Id}", ContractJson.DefaultOptions);
+        Assert.Equal(destination.Id.ToString(), moved!.User.OrgNodeId);
+        var parent = await admin.GetFromJsonAsync<OrganizationNodeDetail>(
+            $"/api/v1/admin/organizations/{originalOrganization}", ContractJson.DefaultOptions);
+        Assert.Equal(root.Id.ToString(), parent!.Node.ParentId);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await employee.GetAsync("/api/v1/me/devices")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/v1/admin/users")).StatusCode);
     }
 
     [Fact]
