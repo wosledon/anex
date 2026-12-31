@@ -1409,7 +1409,9 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
 
         var ownApprovals = await client.GetFromJsonAsync<PagedResponse<ApprovalEventSummary>>(
             $"/api/v1/me/approval-events?traceId={trace}", ContractJson.DefaultOptions);
-        Assert.Equal("source-1", Assert.Single(ownApprovals!.Items).SourceApprovalId);
+        var ownApproval = Assert.Single(ownApprovals!.Items);
+        Assert.Equal("source-1", ownApproval.SourceApprovalId);
+        Assert.Null(ownApproval.EmployeeName);
         using var personalAudit = await client.GetAsync($"/v1/approval-events?traceId={trace}");
         Assert.Equal(HttpStatusCode.Forbidden, personalAudit.StatusCode);
         client.DefaultRequestHeaders.Authorization = new("Bearer", (await LoginAsync(client, "dev-platform-admin")).AccessToken);
@@ -1417,6 +1419,7 @@ public sealed class GatewayApiTests : IClassFixture<GatewayFactory>
             $"/v1/approval-events?traceId={trace}", ContractJson.DefaultOptions);
         var audit = Assert.Single(audited!.Items);
         Assert.Equal(("source-1", "source-policy", "v2"), (audit.SourceApprovalId, audit.SourcePolicyId, audit.SourcePolicyVersion));
+        Assert.False(string.IsNullOrWhiteSpace(audit.EmployeeName));
         var adminPersonal = await client.GetFromJsonAsync<PagedResponse<ApprovalEventSummary>>(
             $"/api/v1/me/approval-events?traceId={trace}", ContractJson.DefaultOptions);
         Assert.Empty(adminPersonal!.Items);

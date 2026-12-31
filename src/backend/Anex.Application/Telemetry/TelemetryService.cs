@@ -342,15 +342,23 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
             if (context.WorkloadIdentityId is not null) throw new UnauthorizedAccessException();
             var query = UnitOfWork.Repository<ApprovalEvent>().Query();
             if (!context.IsPlatformAdmin) query = query.Where(e => context.OrganizationScope.Contains(e.OrganizationId));
-            return ApprovalPageAsync(query, status, traceId, page, pageSize);
+            return ApprovalPageAsync(query, status, traceId, page, pageSize, includeEmployeeNames: true);
         }, Anex.Domain.Permissions.AuditRead);
 
-    private static Task<PagedResponse<ApprovalEventSummary>> ApprovalPageAsync(IQueryable<ApprovalEvent> query,
-        string? status, string? traceId, int page, int pageSize)
+    private Task<PagedResponse<ApprovalEventSummary>> ApprovalPageAsync(IQueryable<ApprovalEvent> query,
+        string? status, string? traceId, int page, int pageSize, bool includeEmployeeNames = false)
     {
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(e => e.Status == status);
         if (!string.IsNullOrWhiteSpace(traceId)) query = query.Where(e => e.TraceId == traceId);
-        return PageAsync(query.OrderByDescending(e => e.RequestedAt).ThenByDescending(e => e.Id), page, pageSize, ToApprovalSummary);
+        var ordered = query.OrderByDescending(e => e.RequestedAt).ThenByDescending(e => e.Id);
+        if (!includeEmployeeNames) return PageAsync(ordered, page, pageSize, row => ToApprovalSummary(row));
+        var users = UnitOfWork.Repository<User>().Query();
+        var rows = ordered.Select(e => new
+        {
+            Event = e,
+            EmployeeName = users.Where(u => u.Id == e.EmployeeId).Select(u => u.DisplayName).FirstOrDefault()
+        });
+        return PageAsync(rows, page, pageSize, row => ToApprovalSummary(row.Event, row.EmployeeName));
     }
 
     public Task<Result<PagedResponse<ResourceUsageRecord>>> GetResourceUsageAsync(string? resourceId, int page, int pageSize) =>
@@ -703,11 +711,11 @@ public sealed partial class TelemetryService(IUnitOfWork unitOfWork, IPermission
         }
     }
 
-    private static ApprovalEventSummary ToApprovalSummary(ApprovalEvent approval) =>
+    private static ApprovalEventSummary ToApprovalSummary(ApprovalEvent approval, string? employeeName = null) =>
         new(approval.EventId, approval.SourceApprovalId, approval.TraceId, approval.EmployeeId.ToString(), approval.OrganizationId.ToString(),
             approval.ToolName, approval.McpServer, approval.McpTool, approval.RiskLevel, approval.Status, approval.ApproverId,
             approval.Reason, approval.RequestedAt, approval.ResolvedAt, approval.SourceSystem, approval.SignatureOrHash,
-            approval.SourcePolicyId, approval.SourcePolicyVersion);
+            approval.SourcePolicyId, approval.SourcePolicyVersion, employeeName);
 
     private static decimal Percentile(IQueryable<decimal> orderedDurations, long count, decimal percentile)
     {

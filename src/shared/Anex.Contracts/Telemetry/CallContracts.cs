@@ -163,4 +163,5 @@ public sealed record ApprovalEventSummary(
     [property: JsonPropertyName("sourceSystem")] string SourceSystem,
     [property: JsonPropertyName("signatureOrHash")] string SignatureOrHash,
     [property: JsonPropertyName("sourcePolicyId")] string? SourcePolicyId = null,
-    [property: JsonPropertyName("sourcePolicyVersion")] string? SourcePolicyVersion = null);
+    [property: JsonPropertyName("sourcePolicyVersion")] string? SourcePolicyVersion = null,
+    [property: JsonPropertyName("employeeName")] string? EmployeeName = null);

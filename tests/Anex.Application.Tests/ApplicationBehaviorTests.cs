@@ -667,6 +667,7 @@ public sealed class ApplicationBehaviorTests
         var employee = fixture.EmployeeContext();
         var organization = employee.OrganizationId!.Value;
         var telemetry = fixture.GetService<TelemetryService>(_ => { });
+        await fixture.UnitOfWork.Repository<User>().AddAsync(new User(employee.SubjectId, "reporter", "Lin Wei", "", organization));
         foreach (var org in new[] { organization, Guid.NewGuid() })
         {
             await fixture.UnitOfWork.Repository<ApprovalEvent>().AddAsync(new ApprovalEvent(Guid.NewGuid(), org.ToString(),
@@ -678,7 +679,8 @@ public sealed class ApplicationBehaviorTests
         var auditor = employee with { Permissions = [Anex.Domain.Permissions.AuditRead], OrganizationScope = [organization] };
         fixture.Permissions.Current = auditor;
         var visible = await telemetry.GetApprovalEventsAsync("approved", "shared-trace", 1, 10);
-        Assert.Equal(organization.ToString(), Assert.Single(visible.Value.Items).OrgNodeId);
+        var audited = Assert.Single(visible.Value.Items);
+        Assert.Equal((organization.ToString(), "Lin Wei"), (audited.OrgNodeId, audited.EmployeeName));
         Assert.Single((await telemetry.GetMyApprovalEventsAsync(null, null, 1, 10)).Value.Items);
         fixture.Permissions.Current = auditor with { WorkloadIdentityId = Guid.NewGuid(), Scope = DataScopeKind.Workload };
         Assert.True((await telemetry.GetApprovalEventsAsync(null, null, 1, 10)).IsFailure);

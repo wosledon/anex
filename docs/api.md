@@ -352,7 +352,7 @@ aud, exp, iat, jti, auth_time, amr
 | GET | `/api/v1/me/help` |
 | GET | `/api/v1/cli/connector/status` |
 
-`/me/activity` 返回 `records` 分页对象以及 `todayCount`、`successRate`、`todayCost`。按 `eventType=model|tool|mcp|approval`、`search`、`traceId`、`model`、`from`、`to`、`status`、`outcome`、`page`、`pageSize` 查询；`/me/activity/export` 使用相同条件导出全部匹配记录。`/me/usage` 和 `/me/usage/export` 保留模型调用语义。个人活动只限当前身份，工作负载不能继承所有者的员工事件。`/me/approval-events` 仅返回本人的来源审批事件；`/v1/approval-events` 是独立的审计查询，需要 `audit:read`，非平台管理员只能读取授权组织范围内的事件，工作负载不能查询。两者均可按 Trace ID 精确查询，返回来源策略 ID 和版本（如有）；`requested` 显示为待处理，Anex 不推断审批结果。
+`/me/activity` 返回 `records` 分页对象以及 `todayCount`、`successRate`、`todayCost`。按 `eventType=model|tool|mcp|approval`、`search`、`traceId`、`model`、`from`、`to`、`status`、`outcome`、`page`、`pageSize` 查询；`/me/activity/export` 使用相同条件导出全部匹配记录。`/me/usage` 和 `/me/usage/export` 保留模型调用语义。个人活动只限当前身份，工作负载不能继承所有者的员工事件。`/me/approval-events` 仅返回本人的来源审批事件；`/v1/approval-events` 是独立的审计查询，需要 `audit:read`，非平台管理员只能读取授权组织范围内的事件，工作负载不能查询。两者均可按 Trace ID 精确查询，返回来源策略 ID 和版本（如有）；审计查询为可见记录附带 `employeeName`，无需加载用户目录；`requested` 显示为待处理，Anex 不推断审批结果。
 
 UTC 当日调用量与预估成本包含本人模型、工具和 MCP 终态调用，成本只累计模型；不受列表条件、结果筛选或分页影响。成功率覆盖筛选后的全部已完成非审批调用，排除审批并忽略状态筛选，无样本时为 `null`。明细 `cost` 为 `null` 表示没有费用记录。
 
